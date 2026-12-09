@@ -2,6 +2,8 @@
 
 A macOS menu-bar app and command-line tool that keeps master credentials out of the reach of AI agents. The agent gets a short-lived derived token under a time-boxed grant that a human approved with biometry. The master key is never returned to any caller.
 
+**Download:** [Gate425.dmg](https://github.com/heaven-8/acu-lux-files/raw/main/gate425/Gate425.dmg) (version 0.3.0, Developer ID signed and notarized; checksum in [Gate425.dmg.sha256](https://github.com/heaven-8/acu-lux-files/raw/main/gate425/Gate425.dmg.sha256)). Open the image and drag Gate425 to Applications.
+
 ## Why
 
 With heavy, everyday use of AI agents, the Confused Deputy Problem shows up: your agent is authorized to do everything you can do, so anything you can read, it can read.
@@ -15,8 +17,7 @@ Gate425 moves the storage into the macOS Keychain, gated by biometry, and adds a
 **Alpha.** It works end to end on a Mac with Touch ID: import a credential, approve a request, get a derived token through MCP or the CLI. Interfaces and the on-disk format may still change. Not yet done:
 
 - the grant log is local and an agent running as the same user could in principle tamper with it; a write-once log is planned;
-- importing a kubeconfig that is already a single ServiceAccount (today only a cluster-admin kubeconfig is supported);
-- not distributed as a signed binary; build it yourself.
+- importing a kubeconfig that is already a single ServiceAccount (today only a cluster-admin kubeconfig is supported).
 
 ## Features
 

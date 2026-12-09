@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The embedded gate425 tool. These three entitlements and nothing else.
+
+	     Not com.apple.security.inherit: the tool is run from a terminal or by an agent,
+	     not spawned by the app, so there is no sandboxed parent to inherit from. A tool
+	     signed with inherit and launched any other way is killed at startup. Plain
+	     app-sandbox needs a bundle id, which the Info.plist section in the binary provides.
+
+	     The app group is the same id the app claims, so the sandbox allows the tool to
+	     reach the group container.
+
+	     The home-relative exception is the delivery=file root. It must stay equal to
+	     MCPTokenFileDelivery.homeRelativeRoot: the agent host cannot read the tool's own
+	     container, so the tool writes outside it. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>2ZZ7AW39AW.app.gate425</string>
+	</array>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Caches/gate425-tokens/</string>
+	</array>
+</dict>
+</plist>

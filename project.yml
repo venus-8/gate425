@@ -1,0 +1,229 @@
+name: Gate425
+
+options:
+  bundleIdPrefix: app
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "27.0"
+  # String Catalog: development language en only; translations come later.
+  # (xcodegen has no knownRegions option; en lands via developmentLanguage + the catalog.)
+  developmentLanguage: en
+  # The generated project is gitignored. These two hooks plus the
+  # "Verify Generated Project" phase and the git hooks keep a checkout
+  # from building a project that was generated from a different project.yml or a
+  # different set of source files.
+  #   preGenCommand  -> Config/Version.xcconfig (tag, commit count, short SHA).
+  #   postGenCommand -> stamp of project.yml and the globbed source-path set.
+  # The build phase refuses a stale project instead of regenerating: Xcode has
+  # already read the stale project's settings. See scripts/project-generation.sh.
+  preGenCommand: ./scripts/project-generation.sh xcconfig
+  postGenCommand: ./scripts/project-generation.sh stamp
+
+# Version values are build settings in the generated xcconfig, never a
+# post-build plist patch (that would invalidate the signature) and never keys
+# under settings: (those would shadow this base configuration).
+configFiles:
+  Debug: Config/Version.xcconfig
+  Release: Config/Version.xcconfig
+
+# Public packages over HTTPS. App target only. No SSH.
+packages:
+  SharedIOS:
+    url: https://github.com/denisitpro/shared-ios.git
+    from: 0.10.1
+  # secp256k1 for EVM test wallets (Ethereum dictates the curve). Product P256K.
+  secp256k1:
+    url: https://github.com/21-DOT-DEV/swift-secp256k1
+    exactVersion: 0.25.1
+
+targets:
+  Gate425:
+    type: application
+    platform: macOS
+    sources:
+      # Every directory under Sources/ compiles into the app unless excluded; a file both targets need goes in Sources/Shared or a directory added to Gate425CLI.sources, and a new test directory must be excluded from the app.
+      - path: Sources
+        excludes:
+          - CLI/main.swift
+          - Gate425Tests/**
+          - Gate425UITests/**
+      # AppIcon: pre-masked 824 px rounded square on a 1024 canvas.
+      - Resources/Assets.xcassets
+      # String Catalog: source language en. Hand-maintained; checked by
+      # `make l10n-check`. SWIFT_EMIT_LOC_STRINGS stays NO: extract-on-build
+      # would rewrite the catalog on every xcodebuild and dirty the tree. The CLI target stays
+      # unlocalized (machine-readable output); tests off.
+      - Resources/Localizable.xcstrings
+      # Bundled grant policy: CUE → policy/policy.json; agent cannot widen it.
+      - path: policy/policy.json
+        buildPhase: resources
+    dependencies:
+      - package: SharedIOS
+        product: BuildInfo
+      - package: secp256k1
+        product: P256K
+      # Contents/MacOS/gate425. codeSign: false keeps the tool's own
+      # entitlements; the app's signature then seals the nested binary.
+      - target: Gate425CLI
+        embed: true
+        codeSign: false
+        copy:
+          destination: executables
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleName: Gate425
+        CFBundleDisplayName: Gate425
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        LSMinimumSystemVersion: "27.0"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        GitRevision: $(GIT_REVISION)
+        NSLocalNetworkUsageDescription: "Gate425 finds your iPhone and paired Macs on the local network for Face ID approval and remote-gate relay."
+        NSBonjourServices:
+          - _passsumo-approve._tcp
+          - _passsumo-pair._tcp
+          - _gate425-relay._tcp
+          - _gate425-pair._tcp
+    settings:
+      base:
+        # Unsigned make targets override APP_BUNDLE_ID with app.gate425.unsigned.
+        # An ad-hoc binary must not run as app.gate425: that id's container and
+        # keychain items belong to the team 2ZZ7AW39AW build.
+        APP_BUNDLE_ID: app.gate425
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        PRODUCT_NAME: Gate425
+        # The tool binary is `gate425` in this same Contents/MacOS. On a
+        # case-insensitive volume those two names are one directory entry, so
+        # the copy of the tool replaces the app executable (measured: same
+        # inode). The bundle stays Gate425.app; the executable is Gate425Main.
+        EXECUTABLE_NAME: Gate425Main
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: "NO"
+        # NO: see Localizable.xcstrings note under sources. Catalog is maintained by hand /
+        # exportLocalizations, never rewritten by a command-line build.
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 2ZZ7AW39AW
+        ENABLE_HARDENED_RUNTIME: "YES"
+        CODE_SIGN_ENTITLEMENTS: Resources/Gate425.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    preBuildScripts:
+      - name: "Verify Generated Project"
+        script: |
+          #!/bin/sh
+          "${SRCROOT}/scripts/project-generation.sh" check
+        basedOnDependencyAnalysis: false
+    # Contents/MacOS/gate425-k8s. Handshake is Go crypto/tls with the kubeconfig CA,
+    # CGO off. Unsigned builds skip codesign. inherit keeps the helper in the app
+    # sandbox; Xcode's sign of the app seals the nested binary.
+    postCompileScripts:
+      - name: Embed Go Kubernetes transport
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          out="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/MacOS/gate425-k8s"
+          mkdir -p "$(dirname "$out")"
+          export GOCACHE="${DERIVED_FILE_DIR}/gocache"
+          export GOMODCACHE="${DERIVED_FILE_DIR}/gomodcache"
+          export GOPROXY=off
+          export GOTOOLCHAIN=local
+          export CGO_ENABLED=0
+          /opt/homebrew/bin/go build -C "${SRCROOT}/go/k8shttp" -trimpath -ldflags="-s -w" -o "$out" .
+          if [ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
+            /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp=none \
+              --entitlements "${SRCROOT}/go/k8shttp/inherit.entitlements" "$out"
+          fi
+
+  # Embedded CLI. The target is Gate425CLI, not gate425: Xcode's intermediate
+  # directory is $(TARGET_NAME).build, and on a case-insensitive volume that
+  # collides with the app target's Gate425.build (one file list, each target
+  # compiles the other's sources). PRODUCT_NAME stays gate425, so the embedded
+  # binary is still Contents/MacOS/gate425.
+  #
+  # Sandboxed with its own bundle id in an Info.plist section: without that id
+  # a sandboxed tool dies in __libsecinit_appsandbox before main.
+  # SKIP_INSTALL: it ships inside the app, not as its own product.
+  Gate425CLI:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/CLI
+      - path: Sources/Shared
+      # Shared with the app. Server/ is the app's half; the tool never links it.
+      - path: Sources/AgentChannel
+        excludes:
+          - Server/**
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gate425.gate425
+        PRODUCT_NAME: gate425
+        # Default module name `gate425` collides with the app module `Gate425`:
+        # both write DerivedData/.../Gate425.swiftmodule, one directory entry
+        # on a case-insensitive volume, and the tool then links the app.
+        PRODUCT_MODULE_NAME: Gate425CLI
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+        CREATE_INFOPLIST_SECTION_IN_BINARY: "YES"
+        SKIP_INSTALL: "YES"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 2ZZ7AW39AW
+        CODE_SIGN_ENTITLEMENTS: Resources/Gate425CLI.entitlements
+        # Both configurations carry the same three entitlements. Leaving the
+        # default on would add get-task-allow to Debug.
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
+        ENABLE_HARDENED_RUNTIME: "YES"
+
+  Gate425Tests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Sources/Gate425Tests
+    dependencies:
+      - target: Gate425
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gate425.unittests
+        PRODUCT_NAME: Gate425Tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 2ZZ7AW39AW
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Gate425.app/Contents/MacOS/Gate425Main
+        BUNDLE_LOADER: $(TEST_HOST)
+
+  # UI tests. Run in the repo's own Tart guest g425-e2e, never on the host
+  # (they take mouse, keyboard and focus). Launches the built Gate425.app.
+  Gate425UITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: Sources/Gate425UITests
+    dependencies:
+      - target: Gate425
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gate425.uitests
+        PRODUCT_NAME: Gate425UITests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 2ZZ7AW39AW
+
+schemes:
+  Gate425:
+    build:
+      targets:
+        Gate425: all
+        Gate425Tests: [test]
+        Gate425UITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - Gate425Tests
+        - Gate425UITests

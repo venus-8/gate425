@@ -1,0 +1,2081 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    " Approving from an iPhone is unavailable." : {
+
+    },
+    "“%@” is paired." : {
+
+    },
+    "%@ · %@ (TTL %@ h)" : {
+
+    },
+    "%@ · %@ (TTL %@ min)" : {
+
+    },
+    "%@ · %@ h login" : {
+
+    },
+    "%@ · Policy ceiling %@ h" : {
+
+    },
+    "%@ / all repositories" : {
+
+    },
+    "%@ active grants" : {
+
+    },
+    "%@ GitHub" : {
+
+    },
+    "%@ GitHub Apps" : {
+
+    },
+    "%@ h" : {
+
+    },
+    "%@ Infisical" : {
+
+    },
+    "%@ iPhones are already paired. Remove one in Settings > iPhone to pair another." : {
+
+    },
+    "%@ iPhones are paired, the maximum." : {
+
+    },
+    "%@ keys (%@%@)" : {
+
+    },
+    "%@ Kubernetes" : {
+
+    },
+    "%@ Macs are paired, the maximum." : {
+
+    },
+    "%@ min" : {
+
+    },
+    "%@ R2" : {
+
+    },
+    "%@ s" : {
+
+    },
+    "%@ s left" : {
+
+    },
+    "%@ s limit" : {
+
+    },
+    "%@ tools" : {
+
+    },
+    "%@ works · installed on %@ · test token revoked" : {
+
+    },
+    "%@-bit" : {
+
+    },
+    "%@: OK · %@" : {
+
+    },
+    "%@: OK · %@ keys" : {
+
+    },
+    "%@: OK · 1 key" : {
+
+    },
+    "%@h" : {
+
+    },
+    "%@h %@m" : {
+
+    },
+    "%@m" : {
+
+    },
+    "%@m %@s" : {
+
+    },
+    "%@s" : {
+
+    },
+    "⌘⇧E" : {
+
+    },
+    "1 active grant" : {
+
+    },
+    "1 key (%@)" : {
+
+    },
+    "1. Kubeconfig" : {
+
+    },
+    "1. Source Type" : {
+
+    },
+    "2. Detected Cluster & Identity" : {
+
+    },
+    "3. Token for Agent" : {
+
+    },
+    "a short-lived ServiceAccount token" : {
+
+    },
+    "a temporary AWS credential" : {
+
+    },
+    "Access key id" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add a BIP-39 test wallet" : {
+
+    },
+    "Add a GitHub App" : {
+
+    },
+    "Add a Kubernetes cluster from a kubeconfig" : {
+
+    },
+    "Add an Infisical machine identity" : {
+
+    },
+    "Add AWS Profile" : {
+
+    },
+    "Add cluster…" : {
+
+    },
+    "Add GitHub App Key" : {
+
+    },
+    "Add identity…" : {
+
+    },
+    "Add Infisical Identity" : {
+
+    },
+    "Add Kubernetes Cluster" : {
+
+    },
+    "Add KV Source" : {
+
+    },
+    "Add Source" : {
+
+    },
+    "Add Source…" : {
+
+    },
+    "Add Test Wallet" : {
+
+    },
+    "Add to ~/.cursor/mcp.json" : {
+
+    },
+    "Add wallet…" : {
+
+    },
+    "Admin / Root" : {
+
+    },
+    "Agents cannot raise Settings above the bundled signed policy ceiling (%@ h). Any MCP request asking for a longer TTL is clamped before biometry is prompted." : {
+
+    },
+    "Agents discover full MCP schemas automatically on connect." : {
+
+    },
+    "Agents on this Mac use the gate425 MCP server; their requests appear here." : {
+
+    },
+    "Agents usually need two or three repositories. Deny and ask the agent to name them." : {
+
+    },
+    "AI agents" : {
+
+    },
+    "AKIA…" : {
+
+    },
+    "Alias" : {
+
+    },
+    "Alias (optional)" : {
+
+    },
+    "All (%@)" : {
+
+    },
+    "All Macs" : {
+
+    },
+    "all repositories" : {
+
+    },
+    "All repositories" : {
+
+    },
+    "all repositories of %@" : {
+
+    },
+    "All repositories of %@" : {
+
+    },
+    "All three pairing tries were used. Choose Pair iPhone… to start again." : {
+
+    },
+    "Allow elevated access with Touch ID" : {
+
+    },
+    "Allowed lifetime (hours)" : {
+
+    },
+    "an access token of this machine identity" : {
+
+    },
+    "Another cluster already has that alias." : {
+
+    },
+    "Another identity already has that name." : {
+
+    },
+    "Another source already uses that name." : {
+
+    },
+    "Answer within %@ s." : {
+
+    },
+    "Answer within %@ s. Tries left: %@." : {
+
+    },
+    "API Server" : {
+
+    },
+    "App" : {
+
+    },
+    "App %@" : {
+
+    },
+    "App ID" : {
+
+    },
+    "App ID %@" : {
+
+    },
+    "App ID is digits only; the alias is at most 100 characters, no control characters." : {
+
+    },
+    "Approve on Paired iPhone" : {
+
+    },
+    "Approve or deny on %@." : {
+
+    },
+    "Approve with Touch ID, or wait for phone checks." : {
+
+    },
+    "Approved by you" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approved by you"
+          }
+        }
+      }
+    },
+    "Approved Permissions" : {
+
+    },
+    "Approved Via" : {
+
+    },
+    "Approving opens a %@ h login for %@" : {
+
+    },
+    "Approving opens a %@ h login for this cluster" : {
+
+    },
+    "Approving opens a %@ h login for this identity" : {
+
+    },
+    "Approving opens a %@ h login for this KV source" : {
+
+    },
+    "Approving opens a %@ h login for this wallet" : {
+
+    },
+    "Approving opens a %@ min login for this profile" : {
+
+    },
+    "Asks for" : {
+
+    },
+    "Assigned on import" : {
+
+    },
+    "At least one paired phone is reachable." : {
+
+    },
+    "Auth-provider plugins are not accepted. Import a client certificate or a token." : {
+
+    },
+    "Auto-denies on timeout · Esc to deny" : {
+
+    },
+    "Avatar (optional)" : {
+
+    },
+    "Avatar saved." : {
+
+    },
+    "Avatar set" : {
+
+    },
+    "Avatar: %@" : {
+
+    },
+    "AWS" : {
+
+    },
+    "AWS credential window (minutes)" : {
+
+    },
+    "AWS minutes" : {
+
+    },
+    "AWS temporary credentials default to %@ min (1…%@). A live grant keeps the minutes shown at approval." : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Change avatar…" : {
+
+    },
+    "Check" : {
+
+    },
+    "Check AWS profile in gate425" : {
+
+    },
+    "Check did not run." : {
+
+    },
+    "Check GitHub App in gate425" : {
+
+    },
+    "Check KV secrets in gate425" : {
+
+    },
+    "Check needs Touch ID; phone checks come later" : {
+
+    },
+    "Check Report · %@" : {
+
+    },
+    "Check the App's installation permissions on GitHub (metadata: read is enough for Check)." : {
+
+    },
+    "Checked %@" : {
+
+    },
+    "Checking…" : {
+
+    },
+    "Choose a kubeconfig file" : {
+
+    },
+    "Choose a PEM file to seal." : {
+
+    },
+    "Choose file…" : {
+
+    },
+    "Choose File…" : {
+
+    },
+    "Choose Image…" : {
+
+    },
+    "chosen at first token" : {
+
+    },
+    "Claude Code" : {
+
+    },
+    "Clear session token" : {
+
+    },
+    "Click to copy" : {
+
+    },
+    "Client certificate data is incomplete." : {
+
+    },
+    "Client certificate import needs the keychain entitlement." : {
+
+    },
+    "Client ID" : {
+
+    },
+    "Client path" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client path"
+          }
+        }
+      }
+    },
+    "Client Secret" : {
+
+    },
+    "Clipboard has no kubeconfig text." : {
+
+    },
+    "Codes Match" : {
+
+    },
+    "Configured GitHub Apps" : {
+
+    },
+    "Configured Sources (%@)" : {
+
+    },
+    "Confirm both Macs display this exact verification code before continuing." : {
+
+    },
+    "Confirm the App ID matches the key's App on GitHub → Developer settings → GitHub Apps." : {
+
+    },
+    "Confirm the same code is shown on the gate Mac." : {
+
+    },
+    "Connect an AI Client" : {
+
+    },
+    "Connected" : {
+
+    },
+    "Connected Relay Macs (%@)" : {
+
+    },
+    "Connecting…" : {
+
+    },
+    "Context" : {
+
+    },
+    "Copied" : {
+
+    },
+    "Copied access key id." : {
+
+    },
+    "Copied key names." : {
+
+    },
+    "Copied name." : {
+
+    },
+    "Copied UID." : {
+
+    },
+    "Copy" : {
+
+    },
+    "Could not import this wallet. Use 12 or 24 English BIP-39 words and try again." : {
+
+    },
+    "Could not read that file." : {
+
+    },
+    "Could not remove this AWS profile." : {
+
+    },
+    "Could not remove this test wallet." : {
+
+    },
+    "Could not rename this test wallet." : {
+
+    },
+    "Covers" : {
+
+    },
+    "Create agents/gate-agent" : {
+
+    },
+    "Creates namespace agents, ServiceAccount gate-agent, and ClusterRole gate-agent. In every namespace that role can get, list, watch, create, delete, patch, and update namespaces, pods, pods/log, services, configmaps, and secrets. It can create pods/exec. It can get, list, and watch events. Not cluster-admin." : {
+
+    },
+    "Cursor" : {
+
+    },
+    "default" : {
+
+    },
+    "default permissions" : {
+
+    },
+    "Denied" : {
+
+    },
+    "Deny" : {
+
+    },
+    "Deny Request" : {
+
+    },
+    "Doesn't match" : {
+
+    },
+    "Doesn't Match" : {
+
+    },
+    "e.g. acme-ci-broker" : {
+
+    },
+    "e.g. app-secrets" : {
+
+    },
+    "e.g. prod-ci" : {
+
+    },
+    "e.g. profile_aaa" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit AWS Profile" : {
+
+    },
+    "Edit KV Source" : {
+
+    },
+    "Elevated access requested" : {
+
+    },
+    "Elevated access requested from" : {
+
+    },
+    "Elevation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elevation"
+          }
+        }
+      }
+    },
+    "Encrypted PEM keys are not supported: export an unencrypted key." : {
+
+    },
+    "End" : {
+
+    },
+    "End %@ · %@ — %@" : {
+
+    },
+    "End All" : {
+
+    },
+    "End All Grants" : {
+
+    },
+    "End Grant" : {
+
+    },
+    "English BIP-39 only, 12 or 24 words, empty passphrase. The phrase is wiped from this field when the sheet closes and never returned to agents." : {
+
+    },
+    "Enter an alias for this cluster." : {
+
+    },
+    "Enter an Infisical host URL." : {
+
+    },
+    "Enter the Infisical client ID." : {
+
+    },
+    "Enter the Infisical client secret." : {
+
+    },
+    "Environment secrets of this KV source, %@ h login" : {
+
+    },
+    "Error" : {
+
+    },
+    "Error code" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error code"
+          }
+        }
+      }
+    },
+    "Esc · ↩" : {
+
+    },
+    "Exec plugins are not accepted. Import a client certificate or a token." : {
+
+    },
+    "expired" : {
+
+    },
+    "Expires %@:%@" : {
+
+    },
+    "Expires prompt in %@ s" : {
+
+    },
+    "Expires prompt in %@ s · Auto-denies on timeout" : {
+
+    },
+    "Exposed MCP Tools (Read-Only)" : {
+
+    },
+    "Extra permission requested" : {
+
+    },
+    "Extra permission requested from" : {
+
+    },
+    "Face ID required in PassSumo on your iPhone" : {
+
+    },
+    "Fail" : {
+
+    },
+    "failed" : {
+
+    },
+    "Failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        }
+      }
+    },
+    "Fields (Key / Value)" : {
+
+    },
+    "Filter by Mac" : {
+
+    },
+    "Found in GitHub → Developer settings → GitHub Apps → General (not inside the key file)." : {
+
+    },
+    "Fresh cluster: only %@ found. There is no agent ServiceAccount yet." : {
+
+    },
+    "from %@" : {
+
+    },
+    "From %@" : {
+
+    },
+    "Full access of this machine identity" : {
+
+    },
+    "Full access of this machine identity (set in Infisical)" : {
+
+    },
+    "Gate" : {
+
+    },
+    "Gate & Relays" : {
+
+    },
+    "Gate unreachable" : {
+
+    },
+    "Gate425" : {
+
+    },
+    "Gate425 · %@" : {
+
+    },
+    "gate425 Settings" : {
+
+    },
+    "Generic MCP stdio entry" : {
+
+    },
+    "GET /app authenticated" : {
+
+    },
+    "GitHub" : {
+
+    },
+    "GitHub → Settings → Developer settings → GitHub Apps → your App → General → App ID. It is not inside the key file, so it is entered here." : {
+
+    },
+    "GitHub App" : {
+
+    },
+    "GitHub App avatar" : {
+
+    },
+    "GitHub App is not installed on %@" : {
+
+    },
+    "GitHub HTTP %@" : {
+
+    },
+    "GitHub HTTP %@: " : {
+
+    },
+    "GitHub Owner" : {
+
+    },
+    "Grant ID %@ · Active (%@ left)" : {
+
+    },
+    "Grant ID %@ · expired" : {
+
+    },
+    "Grant Lifetime" : {
+
+    },
+    "Grants" : {
+
+    },
+    "Grok" : {
+
+    },
+    "h" : {
+
+    },
+    "History" : {
+
+    },
+    "Host" : {
+
+    },
+    "How long a temporary AWS credential stays valid after Touch ID" : {
+
+    },
+    "I understand this grants access to everything listed above" : {
+
+    },
+    "Idle" : {
+
+    },
+    "Import" : {
+
+    },
+    "Import a GitHub App PEM key in Settings to seal it with Touch ID or your paired iPhone." : {
+
+    },
+    "Import AWS profile into gate425" : {
+
+    },
+    "Import cancelled." : {
+
+    },
+    "Import failed." : {
+
+    },
+    "Import GitHub App key into gate425" : {
+
+    },
+    "Import Infisical identity into gate425" : {
+
+    },
+    "Import Kubernetes cluster into gate425" : {
+
+    },
+    "Import test wallet into gate425" : {
+
+    },
+    "Import the App's private key again in Settings → GitHub Apps." : {
+
+    },
+    "import the GitHub App key into Gate425" : {
+
+    },
+    "imported %@" : {
+
+    },
+    "Imported %@" : {
+
+    },
+    "Imported %@." : {
+
+    },
+    "Imported %@. %@" : {
+
+    },
+    "Importing…" : {
+
+    },
+    "In Infisical, set this identity's Access Token TTL to 1 hour or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL." : {
+
+    },
+    "In PassSumo on the iPhone, choose this Mac." : {
+
+    },
+    "In relay mode this Mac forwards agent requests to a paired Mac that holds the vault." : {
+
+    },
+    "Infisical" : {
+
+    },
+    "Infisical host must not include a query or fragment." : {
+
+    },
+    "Infisical host must not include a username or password." : {
+
+    },
+    "Infisical host must use https." : {
+
+    },
+    "Infisical host URL needs a host name." : {
+
+    },
+    "Infisical Identities" : {
+
+    },
+    "insecure-skip-tls-verify is not accepted." : {
+
+    },
+    "Install the App on at least one account or org on GitHub." : {
+
+    },
+    "iPhone" : {
+
+    },
+    "iPhone: None paired" : {
+
+    },
+    "iPhone: Reachable" : {
+
+    },
+    "iPhone: Unreachable" : {
+
+    },
+    "Its access key is deleted from this Mac. Live grants end." : {
+
+    },
+    "Its client secret is deleted from this Mac. Live grants end." : {
+
+    },
+    "Its key is deleted from this Mac. Live grants end." : {
+
+    },
+    "Its kubeconfig credential is deleted from this Mac. Live grants end." : {
+
+    },
+    "Its recovery phrase is deleted from this Mac. Live grants end." : {
+
+    },
+    "Its sealed secrets are deleted from this Mac." : {
+
+    },
+    "Its trust key is deleted. Live grants for that Mac end." : {
+
+    },
+    "JSON" : {
+
+    },
+    "k8s" : {
+
+    },
+    "Key" : {
+
+    },
+    "key: %@" : {
+
+    },
+    "Keychain could not store or read the key." : {
+
+    },
+    "Keys" : {
+
+    },
+    "kubeconfig loaded · %@ contexts · %@" : {
+
+    },
+    "Kubernetes" : {
+
+    },
+    "Kubernetes Clusters" : {
+
+    },
+    "KV" : {
+
+    },
+    "Last request %@ ago" : {
+
+    },
+    "Leave empty to keep the stored secret" : {
+
+    },
+    "Leave empty to keep the stored token" : {
+
+    },
+    "let %@ get a Kubernetes token for %@ for %@ h" : {
+
+    },
+    "let %@ get an AWS credential for %@ for %@ min" : {
+
+    },
+    "let %@ get an Infisical token for %@ for %@ h" : {
+
+    },
+    "let %@ get GitHub tokens for %@ for %@ h (this request: %@; %@)" : {
+
+    },
+    "let %@ read environment secrets from %@ for %@ h" : {
+
+    },
+    "let %@ use test wallet %@ for %@ h" : {
+
+    },
+    "List installations" : {
+
+    },
+    "Listing namespaces and ServiceAccounts…" : {
+
+    },
+    "Live" : {
+
+    },
+    "Live Grants" : {
+
+    },
+    "LIVE GRANTS (%@)" : {
+
+    },
+    "Load a kubeconfig to list namespaces and ServiceAccounts on the cluster." : {
+
+    },
+    "Load from GitHub" : {
+
+    },
+    "Loading…" : {
+
+    },
+    "Log in to %@" : {
+
+    },
+    "Login" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Login"
+          }
+        }
+      }
+    },
+    "Logins on the gate for this Mac (%@)" : {
+
+    },
+    "Mac is paired." : {
+
+    },
+    "macOS rejected this key." : {
+
+    },
+    "Master config only mints short-lived tokens for this ServiceAccount. Its RBAC is the agent's ceiling." : {
+
+    },
+    "Match" : {
+
+    },
+    "Maximum %@ paired phones. Unpairing a device immediately revokes its ability to unseal keys." : {
+
+    },
+    "Maximum hours" : {
+
+    },
+    "MCP" : {
+
+    },
+    "MCP binary ready" : {
+
+    },
+    "MCP Tools…" : {
+
+    },
+    "Menu Bar" : {
+
+    },
+    "min" : {
+
+    },
+    "Min and max grant duration an agent may request" : {
+
+    },
+    "Minimum hours" : {
+
+    },
+    "Mint + revoke metadata-only token" : {
+
+    },
+    "Mode" : {
+
+    },
+    "Name" : {
+
+    },
+    "Namespace (from cluster)" : {
+
+    },
+    "Namespace and ServiceAccount must be DNS labels." : {
+
+    },
+    "Namespace list was cancelled." : {
+
+    },
+    "Namespaces could not be listed on the cluster." : {
+
+    },
+    "Needs re-pairing." : {
+
+    },
+    "New field" : {
+
+    },
+    "No App with that id." : {
+
+    },
+    "No avatar" : {
+
+    },
+    "No avatar on GitHub for this App ID." : {
+
+    },
+    "No AWS profiles in this filter." : {
+
+    },
+    "No GitHub App key sealed" : {
+
+    },
+    "No GitHub Apps in this filter." : {
+
+    },
+    "No GitHub Apps yet. Add one to import a key." : {
+
+    },
+    "No Infisical identities in this filter." : {
+
+    },
+    "No Infisical identities yet. Add one to import a machine identity." : {
+
+    },
+    "No key imported" : {
+
+    },
+    "No key imported." : {
+
+    },
+    "No Kubernetes clusters in this filter." : {
+
+    },
+    "No Kubernetes clusters yet. Add one to import a kubeconfig." : {
+
+    },
+    "No KV sources in this filter." : {
+
+    },
+    "No live grants" : {
+
+    },
+    "No live grants. An AI client will ask here when it needs a token." : {
+
+    },
+    "No Mac uses this gate" : {
+
+    },
+    "No paired iPhone can hold the key: pair your iPhone again." : {
+
+    },
+    "No paired phone is reachable. Open PassSumo on it." : {
+
+    },
+    "No parameters" : {
+
+    },
+    "no repositories" : {
+
+    },
+    "No requests in the last 30 days" : {
+
+    },
+    "No requests yet" : {
+
+    },
+    "No sources yet." : {
+
+    },
+    "No test wallets in this filter." : {
+
+    },
+    "No test wallets yet. Add one with a 12 or 24 word English recovery phrase." : {
+
+    },
+    "No token values shown" : {
+
+    },
+    "None paired yet." : {
+
+    },
+    "Not a PNG, JPEG, GIF or WebP image under 256 KB." : {
+
+    },
+    "Not in /Applications: install Gate425 there first" : {
+
+    },
+    "not installed anywhere" : {
+
+    },
+    "Not loaded" : {
+
+    },
+    "Not paired" : {
+
+    },
+    "Not paired with a gate" : {
+
+    },
+    "On the iPhone open PassSumo → approver → pair with a Mac." : {
+
+    },
+    "On the other Mac open Gate425 → Settings → Gate → Pair with gate…" : {
+
+    },
+    "On the other Mac, choose Pair with gate… and select this Mac." : {
+
+    },
+    "On your iPhone, approve only if it shows" : {
+
+    },
+    "Only one App can be approved through the iPhone for now." : {
+
+    },
+    "Only RSA private keys are supported." : {
+
+    },
+    "Open AWS profile for editing in gate425" : {
+
+    },
+    "Open for %@ s more. Tries left: %@." : {
+
+    },
+    "Open Gate425" : {
+
+    },
+    "Open grant" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open grant"
+          }
+        }
+      }
+    },
+    "Open KV secrets for editing in gate425" : {
+
+    },
+    "Open PassSumo on your iPhone and confirm both devices display this exact verification code before continuing." : {
+
+    },
+    "Open Settings…" : {
+
+    },
+    "Option A: Create with this root kubeconfig" : {
+
+    },
+    "Option B:" : {
+
+    },
+    "optional" : {
+
+    },
+    "Optional. Skip if this App has no avatar." : {
+
+    },
+    "Organization slug" : {
+
+    },
+    "Organization slug (optional)" : {
+
+    },
+    "Owner" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Owner"
+          }
+        }
+      }
+    },
+    "Pair iPhone…" : {
+
+    },
+    "Pair Mac" : {
+
+    },
+    "Pair Mac…" : {
+
+    },
+    "Pair New iPhone" : {
+
+    },
+    "Pair with gate…" : {
+
+    },
+    "Paired" : {
+
+    },
+    "Paired %@" : {
+
+    },
+    "Paired iPhones (%@ of %@)" : {
+
+    },
+    "Paired with %@." : {
+
+    },
+    "Pairing ended: the numbers were not compared in time. The try is used." : {
+
+    },
+    "Pairing ended: the other device runs a different version of PassSumo. Update PassSumo on both." : {
+
+    },
+    "Pairing ended: the other device says the numbers do not match." : {
+
+    },
+    "Pairing ended: you said the numbers do not match." : {
+
+    },
+    "Pairing with %@" : {
+
+    },
+    "Parent keys stay in the keychain. An agent receives one only for the Touch ID grant." : {
+
+    },
+    "Pass" : {
+
+    },
+    "Paste" : {
+
+    },
+    "Paste a kubeconfig or choose a file." : {
+
+    },
+    "pasted" : {
+
+    },
+    "PENDING AUTHORIZATION" : {
+
+    },
+    "Permissions" : {
+
+    },
+    "Policy ceiling %@ h; default request TTL %@ h clamped to this range." : {
+
+    },
+    "Private Key (.pem)" : {
+
+    },
+    "Process Chain" : {
+
+    },
+    "Prompt Touch ID" : {
+
+    },
+    "Quit Gate425" : {
+
+    },
+    "RBAC of ServiceAccount %@ in %@" : {
+
+    },
+    "Ready for agent requests" : {
+
+    },
+    "Reason shown at approval" : {
+
+    },
+    "Recent requests" : {
+
+    },
+    "Recovery phrase (12 or 24 words)" : {
+
+    },
+    "Relay" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relay"
+          }
+        }
+      }
+    },
+    "Relay · No gate paired" : {
+
+    },
+    "Relay → %@" : {
+
+    },
+    "Relay mode" : {
+
+    },
+    "Relay mode · Keys stay on %@" : {
+
+    },
+    "Relays: %@ Macs" : {
+
+    },
+    "Relays: 1 Mac" : {
+
+    },
+    "Remote Macs" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove %@?" : {
+
+    },
+    "Remove field" : {
+
+    },
+    "Removed %@." : {
+
+    },
+    "Removed Mac" : {
+
+    },
+    "Removing a Mac deletes its trust key. Live grants for that Mac end." : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename AWS profile in gate425" : {
+
+    },
+    "Rename GitHub App" : {
+
+    },
+    "Rename Infisical identity" : {
+
+    },
+    "Rename Infisical identity in gate425" : {
+
+    },
+    "Rename Kubernetes cluster" : {
+
+    },
+    "Rename Kubernetes cluster in gate425" : {
+
+    },
+    "Rename test wallet" : {
+
+    },
+    "Rename test wallet in gate425" : {
+
+    },
+    "Renamed to %@." : {
+
+    },
+    "Renamed." : {
+
+    },
+    "Renaming…" : {
+
+    },
+    "Replace" : {
+
+    },
+    "Replace AWS profile in gate425" : {
+
+    },
+    "Replace Infisical identity" : {
+
+    },
+    "Replace key" : {
+
+    },
+    "Replace Kubernetes cluster" : {
+
+    },
+    "Replace KV secrets in gate425" : {
+
+    },
+    "Repositories" : {
+
+    },
+    "Requested by %@ (%@)" : {
+
+    },
+    "Requests beyond this ask you again." : {
+
+    },
+    "required" : {
+
+    },
+    "Restricted · SA Token" : {
+
+    },
+    "Revoke test token" : {
+
+    },
+    "RSA %@" : {
+
+    },
+    "RSA key is too small (%@ bits)." : {
+
+    },
+    "Run once in Terminal" : {
+
+    },
+    "Run once in Terminal. Also loads MCP servers from ~/.claude.json ([compat.claude])." : {
+
+    },
+    "Save" : {
+
+    },
+    "Saved %@." : {
+
+    },
+    "Saving…" : {
+
+    },
+    "Seal & Import" : {
+
+    },
+    "Seal KV secrets into gate425" : {
+
+    },
+    "Sealed" : {
+
+    },
+    "Sealed Keys (%@)" : {
+
+    },
+    "Sealing…" : {
+
+    },
+    "Searching for a gate…" : {
+
+    },
+    "Secret access key" : {
+
+    },
+    "Secret key" : {
+
+    },
+    "Secret value" : {
+
+    },
+    "Separate from the login · valid for %@ h" : {
+
+    },
+    "Served" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Served"
+          }
+        }
+      }
+    },
+    "Served under an existing grant without a prompt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Served under an existing grant without a prompt"
+          }
+        }
+      }
+    },
+    "Server" : {
+
+    },
+    "ServiceAccount (existing)" : {
+
+    },
+    "Session token" : {
+
+    },
+    "Session token (optional)" : {
+
+    },
+    "Settings → Gate → Pair with gate…" : {
+
+    },
+    "Settings…" : {
+
+    },
+    "SHA256:%@" : {
+
+    },
+    "Short Authentication String" : {
+
+    },
+    "Show in Dock" : {
+
+    },
+    "Shown only here. Leave empty for “App %@”." : {
+
+    },
+    "Sign RS256 JWT with sealed key" : {
+
+    },
+    "Signed policy ceiling enforced" : {
+
+    },
+    "Skip" : {
+
+    },
+    "Sources" : {
+
+    },
+    "Store the GitHub App key (App ID %@) sealed so that only a paired iPhone opens it, after Face ID." : {
+
+    },
+    "Target cluster" : {
+
+    },
+    "Target identity" : {
+
+    },
+    "Target KV source" : {
+
+    },
+    "Target profile" : {
+
+    },
+    "Target repository" : {
+
+    },
+    "Target wallet" : {
+
+    },
+    "test token revoked" : {
+
+    },
+    "Test Wallets" : {
+
+    },
+    "test-wallet send and address" : {
+
+    },
+    "That App is not in the list." : {
+
+    },
+    "That AWS profile is no longer in the list." : {
+
+    },
+    "That client key or certificate type is unsupported." : {
+
+    },
+    "That cluster server URL is not valid." : {
+
+    },
+    "That file is not a PEM private key." : {
+
+    },
+    "That Infisical host URL is not valid." : {
+
+    },
+    "That Infisical identity is not in the list." : {
+
+    },
+    "That kubeconfig credential is not usable." : {
+
+    },
+    "That kubeconfig has no usable context." : {
+
+    },
+    "That kubeconfig is missing its cluster." : {
+
+    },
+    "That kubeconfig is missing its user." : {
+
+    },
+    "That kubeconfig is not valid." : {
+
+    },
+    "That Kubernetes cluster is not in the list." : {
+
+    },
+    "That KV source is no longer in the list." : {
+
+    },
+    "That Namespace or ServiceAccount was not found on the cluster." : {
+
+    },
+    "That profile name is not allowed." : {
+
+    },
+    "That user auth method is not accepted." : {
+
+    },
+    "The access key id is empty." : {
+
+    },
+    "The alias is at most 100 characters, with no control characters." : {
+
+    },
+    "The AWS profile could not be read or written." : {
+
+    },
+    "The certificate-authority file could not be read." : {
+
+    },
+    "The change could not be saved to the keychain." : {
+
+    },
+    "The client certificate could not be installed for the namespace list." : {
+
+    },
+    "The client certificate could not be installed for TokenRequest verify." : {
+
+    },
+    "The client key is encrypted and cannot be imported." : {
+
+    },
+    "The client key or certificate is malformed." : {
+
+    },
+    "The client key or certificate is not PEM." : {
+
+    },
+    "The cluster could not be reached during TokenRequest verify." : {
+
+    },
+    "The cluster host could not be connected." : {
+
+    },
+    "The cluster host could not be found." : {
+
+    },
+    "The cluster namespace list response was not usable." : {
+
+    },
+    "The cluster needs a certificate authority." : {
+
+    },
+    "The cluster redirected the namespace list; import was refused." : {
+
+    },
+    "The cluster redirected the TokenRequest; import was refused." : {
+
+    },
+    "The cluster refused the client certificate." : {
+
+    },
+    "The cluster refused the namespace list (HTTP %@): %@" : {
+
+    },
+    "The cluster refused the namespace list (HTTP %@)." : {
+
+    },
+    "The cluster refused TokenRequest (HTTP %@): %@" : {
+
+    },
+    "The cluster refused TokenRequest (HTTP %@)." : {
+
+    },
+    "The cluster server certificate was refused." : {
+
+    },
+    "The cluster server must use https." : {
+
+    },
+    "The cluster timed out during TokenRequest verify." : {
+
+    },
+    "The cluster timed out while listing namespaces." : {
+
+    },
+    "The cluster TokenRequest response was not usable." : {
+
+    },
+    "The connection to the cluster was lost during TokenRequest verify." : {
+
+    },
+    "The connection to the cluster was lost while listing namespaces." : {
+
+    },
+    "the gate" : {
+
+    },
+    "The import TokenRequest was cancelled." : {
+
+    },
+    "The imported credential is forbidden to list namespaces." : {
+
+    },
+    "The imported credential is forbidden to mint tokens for that ServiceAccount." : {
+
+    },
+    "The imported kubeconfig never leaves this Mac. Agents receive a short-lived ServiceAccount token under a Touch ID grant." : {
+
+    },
+    "The key could not be sealed for your iPhone." : {
+
+    },
+    "The key could not sign." : {
+
+    },
+    "The key file is malformed." : {
+
+    },
+    "The key is not loaded." : {
+
+    },
+    "The key stays as it is and live grants keep running." : {
+
+    },
+    "The KV secrets could not be read or written." : {
+
+    },
+    "The other device disconnected during pairing. No try was used." : {
+
+    },
+    "The other device disconnected during pairing. The try is used." : {
+
+    },
+    "The pairing attempt failed." : {
+
+    },
+    "The pairing could not be saved to the keychain." : {
+
+    },
+    "The pairing window closed. Choose Pair Mac… to start again." : {
+
+    },
+    "The pairing window expired. Choose Pair iPhone… to start again." : {
+
+    },
+    "The pairing window expired. Choose Pair Mac… to start again." : {
+
+    },
+    "The profile name is empty." : {
+
+    },
+    "The recovery phrase stays in the keychain. Agents get addresses and send native coin under a Touch ID login; the phrase is never returned." : {
+
+    },
+    "The secret access key is empty." : {
+
+    },
+    "The test token was minted; revoke it on GitHub if it is still listed." : {
+
+    },
+    "There is no agent ServiceAccount yet outside system namespaces." : {
+
+    },
+    "this App" : {
+
+    },
+    "This App ID is already in the list: use Replace key on it." : {
+
+    },
+    "This app run only" : {
+
+    },
+    "This approval cannot open the key as it is stored on this Mac: import the key again." : {
+
+    },
+    "This approval cannot open the key as it is stored on this Mac." : {
+
+    },
+    "This build cannot use the keychain (missing entitlement)." : {
+
+    },
+    "This build cannot use the keychain: run a signed build." : {
+
+    },
+    "this cluster" : {
+
+    },
+    "this identity" : {
+
+    },
+    "this key belongs to App %@" : {
+
+    },
+    "This kubeconfig looks like an issued ServiceAccount identity. That import path is not this sheet yet." : {
+
+    },
+    "this KV source" : {
+
+    },
+    "This Mac" : {
+
+    },
+    "This Mac has no Touch ID available." : {
+
+    },
+    "This Mac has no Touch ID: pair your iPhone first" : {
+
+    },
+    "This Mac has no Touch ID." : {
+
+    },
+    "This Mac holds keys" : {
+
+    },
+    "This Mac is offline; namespaces could not be listed." : {
+
+    },
+    "This Mac is offline; TokenRequest verify could not reach the cluster." : {
+
+    },
+    "this profile" : {
+
+    },
+    "this wallet" : {
+
+    },
+    "Timed out" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Timed out"
+          }
+        }
+      }
+    },
+    "TLS handshake with the cluster failed." : {
+
+    },
+    "to" : {
+
+    },
+    "today, %@" : {
+
+    },
+    "Token reused from cache" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token reused from cache"
+          }
+        }
+      }
+    },
+    "TokenRequest verify was cancelled." : {
+
+    },
+    "Touch ID" : {
+
+    },
+    "Touch ID / paired iPhone will seal this key in hardware. Gate425 never displays or exports PEM material." : {
+
+    },
+    "Touch ID / paired iPhone will seal this kubeconfig in hardware. Gate425 never displays or exports raw credentials." : {
+
+    },
+    "Touch ID authorization failed." : {
+
+    },
+    "Touch ID listening — rest finger to approve" : {
+
+    },
+    "Touch ID listening — rest finger…" : {
+
+    },
+    "Touch ID paused — click to prompt" : {
+
+    },
+    "Touch ID seals these secrets on this Mac. Agents get them only through gate425 kv-env under a Touch ID grant." : {
+
+    },
+    "Touch ID seals this access key on this Mac. Agents get a temporary credential only through gate425 under a Touch ID grant." : {
+
+    },
+    "Touch ID was cancelled." : {
+
+    },
+    "Touch ID was refused or unavailable." : {
+
+    },
+    "Touch ID will confirm the new name. The client secret stays as it is and live grants keep running." : {
+
+    },
+    "Touch ID will confirm the new name. The kubeconfig credential stays as it is and live grants keep running." : {
+
+    },
+    "Touch ID will confirm the new name. The recovery phrase stays as it is and live grants keep running." : {
+
+    },
+    "Touch ID will seal this identity in the keychain. Gate425 never displays or exports the client secret." : {
+
+    },
+    "Touch ID: Available" : {
+
+    },
+    "Touch ID: Not available" : {
+
+    },
+    "Tries left: %@." : {
+
+    },
+    "Try again" : {
+
+    },
+    "TTL %@ h" : {
+
+    },
+    "UID" : {
+
+    },
+    "UID: %@ · %@" : {
+
+    },
+    "Unattributed" : {
+
+    },
+    "unknown" : {
+
+    },
+    "Unknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown"
+          }
+        }
+      }
+    },
+    "unknown owner" : {
+
+    },
+    "Unknown until Check or Edit reads the sealed key" : {
+
+    },
+    "Unlock sealed key" : {
+
+    },
+    "Unpair" : {
+
+    },
+    "Unreachable" : {
+
+    },
+    "Unseals key and opens %@ h login for %@." : {
+
+    },
+    "Until %@:%@" : {
+
+    },
+    "Unverified" : {
+
+    },
+    "Unverified text" : {
+
+    },
+    "Up to" : {
+
+    },
+    "Update PassSumo on this iPhone." : {
+
+    },
+    "Use either a client certificate or a token, not both." : {
+
+    },
+    "Use gate on another Mac" : {
+
+    },
+    "Username and password auth is not accepted." : {
+
+    },
+    "Using this Mac as gate" : {
+
+    },
+    "Valid for" : {
+
+    },
+    "Value" : {
+
+    },
+    "Verification code" : {
+
+    },
+    "Verified: %@/%@ exists and accepts TokenRequest." : {
+
+    },
+    "via %@" : {
+
+    },
+    "Waiting for iPhone…" : {
+
+    },
+    "Waiting for the iPhone…" : {
+
+    },
+    "Waiting for the other Mac…" : {
+
+    },
+    "Waiting for Touch ID to read the sealed credential…" : {
+
+    },
+    "Waiting for Touch ID to read the sealed values…" : {
+
+    },
+    "Waiting on %@ (%@)" : {
+
+    },
+    "Wallet" : {
+
+    },
+    "When off, Gate425 stays in the menu bar only" : {
+
+    },
+    "Where to find the App ID" : {
+
+    },
+    "Who you are in this config" : {
+
+    },
+    "Why (client-supplied reason)" : {
+
+    },
+    "Why this request is flagged as elevated" : {
+
+    },
+    "Your iPhone did not answer in time." : {
+
+    },
+    "Your iPhone holds too many sealed secrets for this Mac." : {
+
+    },
+    "Your iPhone is not connected: open PassSumo on it and try again." : {
+
+    }
+  },
+  "version" : "1.1"
+}

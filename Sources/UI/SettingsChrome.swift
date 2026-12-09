@@ -1,0 +1,104 @@
+import SwiftUI
+
+/// Shared Settings chrome for Stitch screens 3–6: section headers and inset grouped cards.
+enum SettingsChrome {
+    static func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(Theme.Typography.labelSM)
+            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            .tracking(Theme.Layout.settingsSectionTracking)
+    }
+
+    static func sectionCaption(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.Typography.bodySM)
+            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            .monospacedDigit()
+    }
+}
+
+/// Inset grouped card: `Theme.Colors.card` fill, outline-variant hairline, md radius.
+struct SettingsGroupedCard<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(Theme.Colors.card)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+        )
+    }
+}
+
+/// Compact outline control used for Check / Replace / Add / Copy in Settings.
+struct SettingsOutlineButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var role: ButtonRole? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Theme.Spacing.gutterXS) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
+                }
+                Text(title)
+                    .font(Theme.Typography.labelSM)
+            }
+            .foregroundStyle(role == .destructive ? Theme.Colors.error : Theme.Colors.onSurface)
+            .padding(.horizontal, Theme.Spacing.gutterSM)
+            .padding(.vertical, Theme.Spacing.gutterXXS)
+            .background(Theme.Colors.settingsActionFill)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                    .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Primary filled action (Pair iPhone…, Seal & Import).
+struct SettingsPrimaryButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var isEnabled: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Theme.Spacing.gutterXS) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
+                }
+                Text(title)
+                    .font(Theme.Typography.labelSM)
+            }
+            .foregroundStyle(Theme.Colors.onPrimary)
+            .padding(.horizontal, Theme.Spacing.gutterMD)
+            .padding(.vertical, Theme.Spacing.gutterXS)
+            .background(Theme.Colors.primary)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// Hairline divider inside a grouped card.
+struct SettingsCardDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Theme.Colors.outlineVariant)
+            .frame(height: Theme.Layout.hairline)
+    }
+}

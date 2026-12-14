@@ -2,7 +2,7 @@
 
 A macOS menu-bar app and command-line tool that keeps master credentials out of the reach of AI agents. The agent gets a short-lived derived token under a time-boxed grant that a human approved with biometry. The master key is never returned to any caller.
 
-**Download:** [Gate425.dmg](https://github.com/heaven-8/acu-lux-files/raw/main/gate425/Gate425.dmg) (version 0.3.0, Developer ID signed and notarized; checksum in [Gate425.dmg.sha256](https://github.com/heaven-8/acu-lux-files/raw/main/gate425/Gate425.dmg.sha256)). Open the image and drag Gate425 to Applications.
+**[Download Gate425 0.6.0](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg)** for macOS. The disk image is signed with Developer ID and notarized by Apple. [SHA-256 checksum](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg.sha256). Open the image and drag Gate425 to Applications.
 
 ## Why
 

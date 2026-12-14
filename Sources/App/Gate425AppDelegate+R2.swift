@@ -115,18 +115,26 @@ extension Gate425AppDelegate {
 
     /// Removes the display record and the keychain item, then ends that profile's grants.
     func removeR2Profile(_ id: R2ProfileRecord.ID) async throws {
-        let profileStore = R2ProfileStore(defaults: .standard)
+        try await Self.removeR2Profile(id, defaults: .standard, store: KeychainKeyStore()) {
+            await broker.endGrants(forR2Profile: id)
+        }
+    }
+
+    static func removeR2Profile(
+        _ id: UUID, defaults: UserDefaults, store: any KeyStore, endGrants: () async -> Void
+    ) async throws {
+        let profileStore = R2ProfileStore(defaults: defaults)
         guard let record = profileStore.profiles().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        profileStore.remove(id: id)
-        let secretSource = KeychainR2SecretSource(store: KeychainKeyStore())
+        let secretSource = KeychainR2SecretSource(store: store)
         do {
             try secretSource.remove(for: record)
+            profileStore.remove(id: id)
         } catch {
-            await broker.endGrants(forR2Profile: id)
+            await endGrants()
             throw error
         }
-        await broker.endGrants(forR2Profile: id)
+        await endGrants()
     }
 }

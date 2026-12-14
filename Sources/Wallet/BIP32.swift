@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import CommonCrypto
 import Foundation
 import P256K
@@ -89,3 +90,4 @@ enum BIP32 {
         return mac
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import Foundation
 
 /// Minimal RLP encoder for EIP-1559 transaction fields.
@@ -71,3 +72,4 @@ enum RLPItem: Sendable {
     case bytes(Data)
     case list([RLPItem])
 }
+#endif

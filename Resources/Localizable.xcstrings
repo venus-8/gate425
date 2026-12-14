@@ -67,6 +67,9 @@
     "%@ s limit" : {
 
     },
+    "%@ Sources" : {
+
+    },
     "%@ tools" : {
 
     },
@@ -109,6 +112,9 @@
     "1 key (%@)" : {
 
     },
+    "1 Source" : {
+
+    },
     "1. Kubeconfig" : {
 
     },
@@ -140,6 +146,9 @@
 
     },
     "Add a Kubernetes cluster from a kubeconfig" : {
+
+    },
+    "Add a source in Settings to start approving agent requests." : {
 
     },
     "Add an Infisical machine identity" : {
@@ -269,6 +278,9 @@
 
     },
     "App ID is digits only; the alias is at most 100 characters, no control characters." : {
+
+    },
+    "App ID or alias already in use. Choose a unique alias or rename the conflicting App." : {
 
     },
     "Approve on Paired iPhone" : {
@@ -408,6 +420,9 @@
 
     },
     "Claude Code" : {
+
+    },
+    "Clear search" : {
 
     },
     "Clear session token" : {
@@ -561,6 +576,9 @@
     "Edit KV Source" : {
 
     },
+    "Elevated access for %@" : {
+
+    },
     "Elevated access requested" : {
 
     },
@@ -678,6 +696,9 @@
     "Filter by Mac" : {
 
     },
+    "Filter grants by source, client, or scope…" : {
+
+    },
     "Found in GitHub → Developer settings → GitHub Apps → General (not inside the key file)." : {
 
     },
@@ -741,9 +762,6 @@
     "GitHub HTTP %@: " : {
 
     },
-    "GitHub Owner" : {
-
-    },
     "Grant ID %@ · Active (%@ left)" : {
 
     },
@@ -780,9 +798,6 @@
     "Import" : {
 
     },
-    "Import a GitHub App PEM key in Settings to seal it with Touch ID or your paired iPhone." : {
-
-    },
     "Import AWS profile into gate425" : {
 
     },
@@ -808,6 +823,12 @@
 
     },
     "import the GitHub App key into Gate425" : {
+
+    },
+    "Important" : {
+
+    },
+    "Important source" : {
 
     },
     "imported %@" : {
@@ -1054,6 +1075,12 @@
     "New field" : {
 
     },
+    "Next page" : {
+
+    },
+    "No alias" : {
+
+    },
     "No App with that id." : {
 
     },
@@ -1064,9 +1091,6 @@
 
     },
     "No AWS profiles in this filter." : {
-
-    },
-    "No GitHub App key sealed" : {
 
     },
     "No GitHub Apps in this filter." : {
@@ -1099,6 +1123,9 @@
     "No live grants" : {
 
     },
+    "No live grants match the current filter." : {
+
+    },
     "No live grants. An AI client will ask here when it needs a token." : {
 
     },
@@ -1121,6 +1148,12 @@
 
     },
     "No requests yet" : {
+
+    },
+    "No sources configured" : {
+
+    },
+    "No sources match your search." : {
 
     },
     "No sources yet." : {
@@ -1230,6 +1263,9 @@
         }
       }
     },
+    "Page %@ of %@" : {
+
+    },
     "Pair iPhone…" : {
 
     },
@@ -1294,6 +1330,9 @@
 
     },
     "Policy ceiling %@ h; default request TTL %@ h clamped to this range." : {
+
+    },
+    "Previous page" : {
 
     },
     "Private Key (.pem)" : {
@@ -1480,6 +1519,9 @@
     "Sealing…" : {
 
     },
+    "Search by name, UID, host, or key…" : {
+
+    },
     "Searching for a gate…" : {
 
     },
@@ -1490,9 +1532,6 @@
 
     },
     "Secret value" : {
-
-    },
-    "Separate from the login · valid for %@ h" : {
 
     },
     "Served" : {
@@ -1563,16 +1602,10 @@
     "Target cluster" : {
 
     },
-    "Target identity" : {
-
-    },
     "Target KV source" : {
 
     },
     "Target profile" : {
-
-    },
-    "Target repository" : {
 
     },
     "Target wallet" : {
@@ -1943,6 +1976,9 @@
     "Tries left: %@." : {
 
     },
+    "Triggered by" : {
+
+    },
     "Try again" : {
 
     },
@@ -1987,6 +2023,9 @@
 
     },
     "Unseals key and opens %@ h login for %@." : {
+
+    },
+    "Unseals key and opens %@ min login for %@." : {
 
     },
     "Until %@:%@" : {
@@ -2050,6 +2089,9 @@
 
     },
     "Wallet" : {
+
+    },
+    "What approving grants" : {
 
     },
     "When off, Gate425 stays in the menu bar only" : {

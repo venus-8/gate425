@@ -7,6 +7,7 @@ enum RelayClientFailure: Error, Equatable, Sendable {
     case connectionClosed
     case keyRefused
     case noAnswer
+    case requestTooLarge(limit: Int)
     case cancelled
     /// The gate answered `relayReply` with an error object.
     case remote(code: String, message: String)
@@ -35,6 +36,7 @@ final class RelayClientSession {
     private let now: () -> Date
 
     private var stage = Stage.awaitingHello
+    private var callLimit: ApprovalFraming.Limit = .standard
     /// Last progress for the attach handshake only (hello/attach). Call waits use the coordinator deadline.
     private var lastHelloProgress: Date
     private var pingOutstanding = false
@@ -90,14 +92,19 @@ final class RelayClientSession {
             completion(.failure(.malformed))
             return
         }
+        guard (args?.count ?? 0) <= AgentFrame.requestCap else {
+            completion(.failure(.requestTooLarge(limit: AgentFrame.requestCap)))
+            return
+        }
         guard let envelope = ApprovalRelayWire.relayCall(
             callID: callID,
             op: op,
             args: args,
             identity: identity,
-            reason: reason
+            reason: reason,
+            limit: callLimit
         ) else {
-            completion(.failure(.malformed))
+            completion(.failure(.requestTooLarge(limit: callLimit.bytes)))
             return
         }
         pending[callID] = completion
@@ -184,7 +191,13 @@ final class RelayClientSession {
             deviceName: deviceName
         )
         attach.role = ApprovalRelayWire.role
+        if hello.relayLargeFrames == true { attach.relayLargeFrames = true }
         link.send(attach)
+        guard !isEnded else { return }
+        if attach.relayLargeFrames == true {
+            callLimit = .relayCall
+            link.enableRelayClientFrames()
+        }
         stage = .attached
         lastHelloProgress = now()
         Self.logger.notice("client: attached with role=relay")
@@ -204,12 +217,18 @@ final class RelayClientSession {
         if let errorData = envelope.relayError {
             struct WireError: Codable { let code: String; let message: String }
             if let decoded = try? JSONDecoder().decode(WireError.self, from: errorData) {
+                // #373: the gate's refusal code, on the relay Mac, next to "sent relayCall".
+                Self.logger.error(
+                    "client: relayReply id=\(callID, privacy: .public) error code=\(decoded.code, privacy: .public) message=\(decoded.message, privacy: .public)"
+                )
                 completion(.success((result: nil, error: (decoded.code, decoded.message))))
             } else {
+                Self.logger.error("client: relayReply id=\(callID, privacy: .public) error not decodable; malformed")
                 completion(.failure(.malformed))
             }
             return
         }
+        Self.logger.notice("client: relayReply id=\(callID, privacy: .public) ok")
         completion(.success((result: envelope.relayResult, error: nil)))
     }
 

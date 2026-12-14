@@ -151,9 +151,10 @@ struct GitHubAppsSettingsView: View {
         defer { checkingID = nil }
         statusMessage = nil
         let report = await appDelegate.checkGitHubApp(id: app.id)
+        await reload()
+        guard let report, report.isCurrent(in: apps) else { return }
         statusIsError = !report.succeeded
         statusMessage = report.summaryLine
-        await reload()
     }
 }
 
@@ -776,7 +777,7 @@ struct GitHubAppAvatarSheet: View {
 }
 
 /// Square App icon, or a key glyph when there is nothing to show.
-private struct GitHubAppAvatarMark: View {
+struct GitHubAppAvatarMark: View {
     let data: Data?
     let side: CGFloat
 

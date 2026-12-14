@@ -4,7 +4,7 @@ import Foundation
 /// ACL and data-protection keychain as an Infisical identity.
 /// Account = `record.keychainAccount` (`kubernetes-cluster.<uuid>`).
 protocol KubernetesSecretSource: Sendable {
-    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord) throws
+    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord, authorization: VaultAuthorization?) throws
     /// Reads with `authorization`'s already-evaluated `LAContext` (`interactionNotAllowed`),
     /// exactly like a GitHub key load.
     func load(for record: KubernetesClusterRecord, authorization: VaultAuthorization) throws -> KubernetesCredential
@@ -20,10 +20,10 @@ struct KeychainKubernetesSecretSource: KubernetesSecretSource {
         self.store = store
     }
 
-    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord) throws {
+    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount)
+        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
     }
 
     func load(

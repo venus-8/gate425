@@ -75,8 +75,6 @@ struct InfisicalIdentityImporter {
             credential.wipeSecret()
             throw VaultError.cancelled
         }
-        // Store writes its own ACL; the evaluated context is confirmation only.
-        authorization.invalidate()
 
         let record = InfisicalIdentityRecord(
             id: id,
@@ -87,7 +85,8 @@ struct InfisicalIdentityImporter {
         )
 
         do {
-            try secretSource.store(credential, for: record)
+            defer { authorization.invalidate() }
+            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
         } catch {
             credential.wipeSecret()
             throw error
@@ -128,7 +127,7 @@ struct InfisicalIdentityImporter {
         let loaded = try secretSource.load(for: current, authorization: authorization)
         defer { loaded.wipeSecret() }
         let renamed = try loaded.withAlias(normalized)
-        try secretSource.store(renamed, for: current)
+        try secretSource.store(renamed, for: current, authorization: authorization)
 
         var updated = current
         updated.alias = normalized

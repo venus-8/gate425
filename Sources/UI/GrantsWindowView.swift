@@ -46,11 +46,18 @@ struct GrantsWindowView: View {
     let vault: Vault
     let relayHost: GateRelayHost
     let historyStore: HistoryStore
+    let otherSourceCount: () -> Int
     @Environment(\.openSettings) private var openSettings
 
     @State private var apps: [GitHubAppRecord] = []
+    @State private var avatars: [GitHubAppRecord.ID: Data] = [:]
+    @State private var sourceCount = 0
     @State private var touchIDAvailable = false
     @State private var macFilter: GrantsMacFilter = .all
+    @State private var liveGrantProviderFilter: AuditProvider?
+    @State private var liveGrantQuery = ""
+    @State private var liveGrantsPageIndex = 0
+    @State private var recentRequestsPageIndex = 0
     /// Grant detail (screen 2d) inside this window; nil shows the list.
     @State private var selectedGrantID: GrantSummary.ID?
     /// Recent-request detail; cleared when the row leaves the ring.
@@ -58,7 +65,7 @@ struct GrantsWindowView: View {
     /// 30-day History screen; remounted each open so fetchAll refreshes.
     @State private var showingHistory = false
 
-    private var keyConfigured: Bool { !apps.isEmpty }
+    private var hasSources: Bool { sourceCount > 0 }
     private let policyCeilingHours = PolicyLoader.load(from: .main).grant.maxTTLHours
 
     private var selectedGrant: GrantSummary? {
@@ -149,6 +156,13 @@ struct GrantsWindowView: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: GitHubAppAvatarStore.didChange)) { _ in
+            refreshAvatars()
+        }
+        .onChange(of: macFilter) { _, _ in
+            liveGrantsPageIndex = 0
+            recentRequestsPageIndex = 0
+        }
         .onChange(of: pairedRelays.map(\.relayID)) { _, ids in
             if ids.isEmpty {
                 macFilter = .all
@@ -164,10 +178,12 @@ struct GrantsWindowView: View {
                 set: { _ in }
             )
         ) { item in
+            let current = grantsModel.pendingAuthorizations.first { $0.id == item.id } ?? item
             AuthorizationRequestPanel(
-                item: item,
+                item: current,
                 bindingCode: phoneHost.bindingCode,
                 showsHeader: true,
+                githubAppAvatar: approvalAvatar(for: current.request),
                 biometryAvailable: touchIDAvailable,
                 isVerifying: grantsModel.verifyingRequestIDs.contains(item.id),
                 onAllow: { grantsModel.allow(requestID: item.id) },
@@ -243,7 +259,7 @@ struct GrantsWindowView: View {
     private var statusStrip: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             GrantsStatusStripContent(
-                apps: apps,
+                sourceCount: sourceCount,
                 pairedRelayCount: pairedRelays.count,
                 touchIDAvailable: touchIDAvailable,
                 phonesEmpty: phoneHost.pairedPhones.isEmpty,
@@ -261,14 +277,14 @@ struct GrantsWindowView: View {
         let bindingCode = phoneHost.bindingCode
         let recent = grantsModel.recentRequests
         let idleReady =
-            keyConfigured
+            hasSources
             && grants.isEmpty
             && pending.isEmpty
             && bindingCode == nil
             && pairedRelays.isEmpty
             && recent.isEmpty
 
-        if !keyConfigured && grants.isEmpty && pending.isEmpty && bindingCode == nil
+        if !hasSources && grants.isEmpty && pending.isEmpty && bindingCode == nil
             && pairedRelays.isEmpty && recent.isEmpty
         {
             emptyNoKey
@@ -284,9 +300,14 @@ struct GrantsWindowView: View {
                         bindingCodeCard(code: bindingCode)
                     }
                     LiveGrantsSectionContent(
-                        filtered: grants,
+                        grants: grants,
                         pairedRelays: pairedRelays,
                         macFilter: $macFilter,
+                        pageIndex: $liveGrantsPageIndex,
+                        providerFilter: $liveGrantProviderFilter,
+                        query: $liveGrantQuery,
+                        apps: apps,
+                        avatars: avatars,
                         onSelect: { selectedGrantID = $0 },
                         onEnd: { grantsModel.end($0) }
                     )
@@ -304,6 +325,7 @@ struct GrantsWindowView: View {
                     RecentRequestsSectionContent(
                         filtered: recent.filter { macFilter.matches(host: $0.host) },
                         pairedRelays: pairedRelays,
+                        pageIndex: $recentRequestsPageIndex,
                         onSelect: { selectedRequestID = $0 },
                         onOpenHistory: { showingHistory = true }
                     )
@@ -329,6 +351,7 @@ struct GrantsWindowView: View {
                     item: item,
                     bindingCode: bindingCode,
                     showsHeader: false,
+                    githubAppAvatar: approvalAvatar(for: item.request),
                     biometryAvailable: touchIDAvailable,
                     isVerifying: grantsModel.verifyingRequestIDs.contains(item.id),
                     onAllow: { grantsModel.allow(requestID: item.id) },
@@ -353,10 +376,10 @@ struct GrantsWindowView: View {
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
             }
             VStack(spacing: Theme.Spacing.gutterXS) {
-                Text("No GitHub App key sealed")
+                Text("No sources configured")
                     .font(Theme.Typography.titleSM)
                     .foregroundStyle(Theme.Colors.onSurface)
-                Text("Import a GitHub App PEM key in Settings to seal it with Touch ID or your paired iPhone.")
+                Text("Add a source in Settings to start approving agent requests.")
                     .font(Theme.Typography.bodyMD)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .multilineTextAlignment(.center)
@@ -381,7 +404,7 @@ struct GrantsWindowView: View {
     }
 
     private var emptyReady: some View {
-        GrantsIdleReadyContent(apps: apps)
+        GrantsIdleReadyContent(apps: apps, avatars: avatars)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(Theme.Spacing.gutterXL)
     }
@@ -421,23 +444,44 @@ struct GrantsWindowView: View {
     }
 
     private func refreshStatus() async {
-        apps = await vault.apps()
+        let currentApps = await vault.apps()
+        if currentApps != apps {
+            apps = currentApps
+            refreshAvatars()
+        }
+        sourceCount = currentApps.count + otherSourceCount()
         touchIDAvailable = Biometry.system()
+    }
+
+    private func approvalAvatar(for request: AuthorizationRequest) -> Data? {
+        guard let appID = request.appID,
+              let app = apps.first(where: { $0.appID == appID }) else { return nil }
+        return avatars[app.id]
+    }
+
+    private func refreshAvatars() {
+        guard !apps.isEmpty,
+              let directory = try? GitHubAppAvatarStore.applicationSupportDirectory()
+        else {
+            avatars = [:]
+            return
+        }
+        let store = GitHubAppAvatarStore(directory: directory)
+        avatars = apps.reduce(into: [:]) { $0[$1.id] = store.load($1.id) }
     }
 }
 
 // MARK: - Status strip (renderable)
 
-/// Status strip without TimelineView / live services (ImageRenderer fixtures, /).
-/// Apps are plain text (no capsule); Relays count sits between Apps and Touch ID.
+/// Status strip shared with the main-window render fixtures.
 struct GrantsStatusStripContent: View {
-    let apps: [GitHubAppRecord]
+    let sourceCount: Int
     var pairedRelayCount: Int = 0
     let touchIDAvailable: Bool
     let phonesEmpty: Bool
     let reachable: Bool
 
-    private var keyConfigured: Bool { !apps.isEmpty }
+    private var hasSources: Bool { sourceCount > 0 }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -486,10 +530,12 @@ struct GrantsStatusStripContent: View {
 
     private var appsItem: some View {
         HStack(spacing: Theme.Spacing.gutterXS) {
-            Image(systemName: keyConfigured ? "key" : "key.slash")
+            Image(systemName: hasSources ? "key" : "key.slash")
                 .font(.system(size: Theme.Layout.statusGlyphPointSize))
-                .foregroundStyle(keyConfigured ? Theme.Colors.onSurfaceVariant : Theme.Colors.error)
-            Text(UIFormatting.githubAppsStatusLine(apps: apps))
+                .foregroundStyle(hasSources ? Theme.Colors.onSurfaceVariant : Theme.Colors.error)
+            Text(sourceCount == 1
+                ? String(localized: "1 Source")
+                : String(localized: "\(String(sourceCount)) Sources"))
                 .font(Theme.Typography.bodySM)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .monospacedDigit()
@@ -557,6 +603,7 @@ struct GrantsStatusStripContent: View {
 /// No ScrollView so ImageRenderer draws the Sealed Keys rows.
 struct GrantsIdleReadyContent: View {
     let apps: [GitHubAppRecord]
+    var avatars: [GitHubAppRecord.ID: Data] = [:]
 
     var body: some View {
         VStack(spacing: Theme.Spacing.gutterLG) {
@@ -570,7 +617,7 @@ struct GrantsIdleReadyContent: View {
 
     private var readyHeader: some View {
         VStack(spacing: Theme.Spacing.gutterXS) {
-            if apps.count == 1 {
+            if apps.count <= 1 {
                 ZStack {
                     Circle()
                         .fill(Theme.Colors.surfaceContainer)
@@ -596,7 +643,7 @@ struct GrantsIdleReadyContent: View {
     @ViewBuilder
     private var sealedKeysBlock: some View {
         if apps.count == 1, let app = apps.first {
-            SealedKeyRow(app: app)
+            SealedKeyRow(app: app, avatar: avatars[app.id])
                 .background(Theme.Colors.card)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                 .overlay(
@@ -616,7 +663,7 @@ struct GrantsIdleReadyContent: View {
                                 .fill(Theme.Colors.outlineVariant)
                                 .frame(height: Theme.Layout.hairline)
                         }
-                        SealedKeyRow(app: app)
+                        SealedKeyRow(app: app, avatar: avatars[app.id])
                     }
                 }
                 .background(Theme.Colors.card)
@@ -633,13 +680,19 @@ struct GrantsIdleReadyContent: View {
 
 private struct SealedKeyRow: View {
     let app: GitHubAppRecord
+    let avatar: Data?
 
     var body: some View {
         HStack(spacing: Theme.Spacing.gutterMD) {
             HStack(spacing: Theme.Spacing.gutterSM) {
-                Image(systemName: "key")
-                    .font(.system(size: Theme.Layout.sealedKeyRowGlyphPointSize))
-                    .foregroundStyle(Theme.Colors.primary)
+                if let avatar {
+                    GitHubAppAvatarMark(data: avatar, side: Theme.Layout.githubAppAvatarSide)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "key")
+                        .font(.system(size: Theme.Layout.sealedKeyRowGlyphPointSize))
+                        .foregroundStyle(Theme.Colors.primary)
+                }
                 Text(app.displayName)
                     .font(Theme.Typography.labelLG)
                     .foregroundStyle(Theme.Colors.onSurface)
@@ -668,6 +721,7 @@ private struct SealedKeyRow: View {
 
 private struct GrantRow: View {
     let grant: GrantSummary
+    let avatar: Data?
     let onSelect: () -> Void
     let onEnd: () -> Void
 
@@ -675,6 +729,8 @@ private struct GrantRow: View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             Button(action: onSelect) {
                 HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
+                    providerMark
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
                         HStack(spacing: Theme.Spacing.gutterSM) {
                             providerBadge
@@ -693,7 +749,7 @@ private struct GrantRow: View {
                             .monospacedDigit()
                             .lineLimit(1)
                         }
-                        Text(secondLine)
+                        Text(grant.displayScope)
                             .font(Theme.Typography.monoSM)
                             .foregroundStyle(Theme.Colors.onSurfaceVariant)
                             .lineLimit(2)
@@ -727,83 +783,81 @@ private struct GrantRow: View {
         .padding(.vertical, Theme.Spacing.gutterMD)
     }
 
-    @ViewBuilder
     private var providerBadge: some View {
-        switch grant.provider {
-        case .infisical:
-            Text(UIFormatting.grantProviderBadge(.infisical))
-                .font(Theme.Typography.labelSM)
+        let isGitHub = grant.provider == .github
+        return Text(UIFormatting.grantProviderBadge(grant.provider))
+            .font(Theme.Typography.labelSM)
+            .foregroundStyle(isGitHub ? Theme.Colors.onSecondaryContainer : Theme.Colors.onSurfaceVariant)
+            .padding(.horizontal, Theme.Spacing.gutterSM)
+            .padding(.vertical, Theme.Spacing.gutterXS / 2)
+            .background(isGitHub ? Theme.Colors.secondaryContainer : Theme.Colors.surfaceVariant)
+            .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var providerMark: some View {
+        if grant.provider == .github {
+            GitHubAppAvatarMark(data: avatar, side: Theme.Layout.githubAppAvatarSide)
+        } else {
+            Image(systemName: providerGlyph)
+                .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.surfaceVariant)
-                .clipShape(Capsule())
-        case .kubernetes:
-            Text(UIFormatting.grantProviderBadge(.kubernetes))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.surfaceVariant)
-                .clipShape(Capsule())
-        case .r2:
-            Text(UIFormatting.grantProviderBadge(.r2))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.surfaceVariant)
-                .clipShape(Capsule())
-        case .wallet:
-            Text(UIFormatting.grantProviderBadge(.wallet))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.surfaceVariant)
-                .clipShape(Capsule())
-        case .kv:
-            Text(UIFormatting.grantProviderBadge(.kv))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.surfaceVariant)
-                .clipShape(Capsule())
-        case .github:
-            Text(UIFormatting.grantProviderBadge(.github))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSecondaryContainer)
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXS / 2)
-                .background(Theme.Colors.secondaryContainer)
-                .clipShape(Capsule())
+                .frame(width: Theme.Layout.githubAppAvatarSide, height: Theme.Layout.githubAppAvatarSide)
+                .background(Theme.Colors.surfaceContainer)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+                }
         }
     }
 
-    private var secondLine: String {
+    private var providerGlyph: String {
         switch grant.provider {
+        case .github: "key"
+        case .infisical: "server.rack"
+        case .kubernetes: "shippingbox"
+        case .r2: "cloud"
+        case .wallet: "coloncurrencysign.circle"
+        case .kv: "curlybraces"
+        }
+    }
+}
+
+extension GrantSummary {
+    func avatar(in apps: [GitHubAppRecord], images: [GitHubAppRecord.ID: Data]) -> Data? {
+        guard provider == .github, let appID,
+              let app = apps.first(where: { $0.appID == appID })
+        else { return nil }
+        return images[app.id]
+    }
+
+    func matches(mac: GrantsMacFilter, provider: AuditProvider?, query: String) -> Bool {
+        guard mac.matches(host: host), provider == nil || self.provider == provider else { return false }
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        let fields = [owner, clientProduct, clientName, appAlias ?? "", appID ?? "",
+                      UIFormatting.grantProviderBadge(self.provider), displayScope]
+        return fields.contains { $0.localizedStandardContains(query) }
+    }
+
+    fileprivate var displayScope: String {
+        switch provider {
         case .infisical:
-            let host = grant.infisicalHost ?? ""
-            return UIFormatting.infisicalGrantHostLoginLine(host: host, ttlHours: grant.ttlHours)
+            return UIFormatting.infisicalGrantHostLoginLine(host: infisicalHost ?? "", ttlHours: ttlHours)
         case .kubernetes:
             return UIFormatting.kubernetesGrantScopeLine(
-                namespace: grant.kubernetesNamespace ?? "",
-                serviceAccount: grant.kubernetesServiceAccount ?? ""
+                namespace: kubernetesNamespace ?? "",
+                serviceAccount: kubernetesServiceAccount ?? ""
             )
         case .r2:
-            return UIFormatting.r2GrantScopeLine(
-                ttlMinutes: grant.ttlMinutes
-            )
+            return UIFormatting.r2GrantScopeLine(ttlMinutes: ttlMinutes)
         case .wallet:
-            return UIFormatting.walletGrantScopeLine(ttlHours: grant.ttlHours)
+            return UIFormatting.walletGrantScopeLine(ttlHours: ttlHours)
         case .kv:
-            return UIFormatting.kvGrantScopeLine(ttlHours: grant.ttlHours)
+            return UIFormatting.kvGrantScopeLine(ttlHours: ttlHours)
         case .github:
-            return UIFormatting.scopeText(
-                repositories: grant.repositories,
-                permissions: grant.permissions
-            )
+            return UIFormatting.scopeText(repositories: repositories, permissions: permissions)
         }
     }
 }
@@ -965,13 +1019,19 @@ struct ConnectedRelayMacsSection: View {
 
 /// LIVE GRANTS header, Mac filter, and grant rows. Shared by the real window and ImageRenderer.
 struct LiveGrantsSectionContent: View {
-    let filtered: [GrantSummary]
+    let grants: [GrantSummary]
     let pairedRelays: [PairedRelay]
     @Binding var macFilter: GrantsMacFilter
+    @Binding var pageIndex: Int
+    @Binding var providerFilter: AuditProvider?
+    @Binding var query: String
+    var apps: [GitHubAppRecord] = []
+    var avatars: [GitHubAppRecord.ID: Data] = [:]
     var onSelect: (GrantSummary.ID) -> Void = { _ in }
     var onEnd: (GrantSummary.ID) -> Void = { _ in }
 
     var body: some View {
+        let filtered = grants.filter { $0.matches(mac: macFilter, provider: providerFilter, query: query) }
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
             HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
                 Text("LIVE GRANTS (\(String(filtered.count)))")
@@ -987,35 +1047,71 @@ struct LiveGrantsSectionContent: View {
                 }
             }
 
+            if !grants.isEmpty || providerFilter != nil || !query.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                    providerFilters
+                    FilterSearchField(
+                        query: $query,
+                        prompt: String(localized: "Filter grants by source, client, or scope…")
+                    )
+                }
+            }
+
             if filtered.isEmpty {
-                Text(String(localized: "No live grants"))
+                Text(grants.isEmpty
+                    ? String(localized: "No live grants")
+                    : String(localized: "No live grants match the current filter."))
                     .font(Theme.Typography.bodyMD)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, Theme.Spacing.gutterSM)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, grant in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Theme.Colors.outlineVariant)
-                                .frame(height: Theme.Layout.hairline)
-                        }
-                        GrantRow(
-                            grant: grant,
-                            onSelect: { onSelect(grant.id) },
-                            onEnd: { onEnd(grant.id) }
-                        )
-                    }
+                PaginatedGrantRows(items: filtered, pageSize: 5, fill: Theme.Colors.card, pageIndex: $pageIndex) { grant in
+                    GrantRow(
+                        grant: grant,
+                        avatar: grant.avatar(in: apps, images: avatars),
+                        onSelect: { onSelect(grant.id) },
+                        onEnd: { onEnd(grant.id) }
+                    )
                 }
-                .background(Theme.Colors.card)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                        .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-                )
             }
         }
+        .onChange(of: providerFilter) { _, _ in pageIndex = 0 }
+        .onChange(of: query) { _, _ in pageIndex = 0 }
+        .onChange(of: filtered.isEmpty) { _, isEmpty in
+            if isEmpty { pageIndex = 0 }
+        }
+    }
+
+    private var providerFilters: some View {
+        let providers: [AuditProvider] = [.r2, .kv, .github, .infisical, .kubernetes, .wallet]
+        return HStack(spacing: Theme.Spacing.gutterXS) {
+            filterButton(nil, title: String(localized: "All (\(String(grants.count)))"))
+            ForEach(providers.filter { provider in
+                provider == providerFilter || grants.contains { $0.provider == provider }
+            }, id: \.rawValue) { provider in
+                filterButton(provider, title: UIFormatting.grantProviderBadge(provider))
+            }
+        }
+        .padding(Theme.Spacing.gutterXS)
+        .background(Theme.Colors.surfaceContainer)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+    }
+
+    private func filterButton(_ provider: AuditProvider?, title: String) -> some View {
+        Button {
+            providerFilter = provider
+        } label: {
+            Text(title)
+                .font(Theme.Typography.labelSM)
+                .foregroundStyle(providerFilter == provider ? Theme.Colors.onSurface : Theme.Colors.onSurfaceVariant)
+                .padding(.horizontal, Theme.Spacing.gutterSM)
+                .padding(.vertical, Theme.Spacing.gutterXXS)
+                .background(providerFilter == provider ? Theme.Colors.surfaceContainerLowest : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(providerFilter == provider ? .isSelected : [])
     }
 }
 
@@ -1023,6 +1119,7 @@ struct LiveGrantsSectionContent: View {
 struct RecentRequestsSectionContent: View {
     let filtered: [RecentGateRequest]
     let pairedRelays: [PairedRelay]
+    @Binding var pageIndex: Int
     var onSelect: (RecentGateRequest.ID) -> Void = { _ in }
     /// Opens the 30-day History screen. Nil in ImageRenderer fixtures.
     var onOpenHistory: (() -> Void)? = nil
@@ -1056,40 +1153,89 @@ struct RecentRequestsSectionContent: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, Theme.Spacing.gutterSM)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, request in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Theme.Colors.outlineVariant)
-                                .frame(height: Theme.Layout.hairline)
-                        }
-                        let label = GrantsMacFilter.hostLabel(
-                            host: request.host,
-                            pairedRelays: pairedRelays
-                        )
-                        RecentRequestRowView(
-                            time: request.time,
-                            primaryLabel: UIFormatting.gateRecentPrimaryLine(
-                                macName: UIFormatting.macHostDisplayName(label),
-                                clientProduct: request.clientProduct
-                            ),
-                            detailLine: UIFormatting.gateRecentDetailLine(
-                                op: request.op,
-                                target: request.target
-                            ),
-                            outcome: request.outcome,
-                            onSelect: { onSelect(request.id) }
-                        )
-                    }
+                PaginatedGrantRows(
+                    items: filtered, pageSize: 10, fill: Theme.Colors.surfaceContainerLow, pageIndex: $pageIndex
+                ) { request in
+                    let label = GrantsMacFilter.hostLabel(host: request.host, pairedRelays: pairedRelays)
+                    RecentRequestRowView(
+                        time: request.time,
+                        primaryLabel: UIFormatting.gateRecentPrimaryLine(
+                            macName: UIFormatting.macHostDisplayName(label),
+                            clientProduct: request.clientProduct
+                        ),
+                        detailLine: UIFormatting.gateRecentDetailLine(op: request.op, target: request.target),
+                        outcome: request.outcome,
+                        onSelect: { onSelect(request.id) }
+                    )
                 }
-                .background(Theme.Colors.surfaceContainerLow)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                        .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-                )
             }
         }
+        .onChange(of: filtered.isEmpty) { _, isEmpty in
+            if isEmpty { pageIndex = 0 }
+        }
+    }
+}
+
+/// Page bounds for the filtered list. A shrinking list moves an out-of-range page to the last one.
+struct GrantsPage {
+    let count: Int
+    let index: Int
+    let range: Range<Int>
+
+    init(itemCount: Int, pageSize: Int, requestedIndex: Int) {
+        count = (itemCount + pageSize - 1) / pageSize
+        index = min(max(0, requestedIndex), max(0, count - 1))
+        let start = index * pageSize
+        range = start..<min(start + pageSize, itemCount)
+    }
+}
+
+private struct PaginatedGrantRows<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    let pageSize: Int
+    let fill: Color
+    @Binding var pageIndex: Int
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        let page = GrantsPage(itemCount: items.count, pageSize: pageSize, requestedIndex: pageIndex)
+        VStack(spacing: Theme.Spacing.gutterXS) {
+            VStack(spacing: 0) {
+                ForEach(Array(items[page.range].enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Theme.Colors.outlineVariant)
+                            .frame(height: Theme.Layout.hairline)
+                    }
+                    row(item)
+                }
+            }
+            .background(fill)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+            )
+
+            if page.count > 1 {
+                HStack(spacing: Theme.Spacing.gutterSM) {
+                    Spacer()
+                    Button { pageIndex = page.index - 1 } label: {
+                        Label("Previous page", systemImage: "chevron.left").labelStyle(.iconOnly)
+                    }
+                    .disabled(page.index == 0)
+                    Text("Page \(String(page.index + 1)) of \(String(page.count))")
+                        .font(Theme.Typography.labelSM)
+                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                        .monospacedDigit()
+                    Button { pageIndex = page.index + 1 } label: {
+                        Label("Next page", systemImage: "chevron.right").labelStyle(.iconOnly)
+                    }
+                    .disabled(page.index == page.count - 1)
+                }
+            }
+        }
+        .onChange(of: page.index, initial: true) { _, index in pageIndex = index }
     }
 }
 
@@ -1163,6 +1309,8 @@ struct GrantsGateFooterBar: View {
 /// Composes the same section views as ``GrantsWindowView``.
 struct GrantsGateWindowContent: View {
     let apps: [GitHubAppRecord]
+    let sourceCount: Int
+    var avatars: [GitHubAppRecord.ID: Data] = [:]
     let pairedRelayCount: Int
     let touchIDAvailable: Bool
     let phonesEmpty: Bool
@@ -1178,7 +1326,7 @@ struct GrantsGateWindowContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GrantsStatusStripContent(
-                apps: apps,
+                sourceCount: sourceCount,
                 pairedRelayCount: pairedRelayCount,
                 touchIDAvailable: touchIDAvailable,
                 phonesEmpty: phonesEmpty,
@@ -1186,9 +1334,14 @@ struct GrantsGateWindowContent: View {
             )
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterLG) {
                 LiveGrantsSectionContent(
-                    filtered: grants,
+                    grants: grants,
                     pairedRelays: pairedRelays,
-                    macFilter: .constant(macFilter)
+                    macFilter: .constant(macFilter),
+                    pageIndex: .constant(0),
+                    providerFilter: .constant(nil),
+                    query: .constant(""),
+                    apps: apps,
+                    avatars: avatars
                 )
                 if !pairedRelays.isEmpty {
                     ConnectedRelayMacsSection(
@@ -1201,7 +1354,8 @@ struct GrantsGateWindowContent: View {
                 }
                 RecentRequestsSectionContent(
                     filtered: recentRequests.filter { macFilter.matches(host: $0.host) },
-                    pairedRelays: pairedRelays
+                    pairedRelays: pairedRelays,
+                    pageIndex: .constant(0)
                 )
             }
             .padding(Theme.Spacing.gutterXL)

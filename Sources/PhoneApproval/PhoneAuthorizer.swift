@@ -83,7 +83,9 @@ struct PhoneAuthorizer: Authorizer {
     /// The request as the phone shows it: title `GitHub <owner> (gate425)`, requester the AI
     /// product, reason the app-derived summary then the agent's claim, TTL in minutes.
     static func context(for request: AuthorizationRequest) -> PhoneApprovalRequestContext {
-        var reason = request.summary
+        var reason = request.importantSource
+            ? String(localized: "Important source") + " · " + request.summary
+            : request.summary
         if let claim = request.unverifiedReason, !claim.isEmpty {
             reason += " | agent says (unverified): " + claim
         }

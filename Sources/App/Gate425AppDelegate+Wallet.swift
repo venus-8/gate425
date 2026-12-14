@@ -3,9 +3,10 @@ import Foundation
 /// Test-wallet Settings surface. Removing or replacing a wallet ends only that wallet's grants.
 extension Gate425AppDelegate {
     func wallets() -> [WalletRecord] {
-        WalletStore(defaults: .standard).wallets()
+        WalletBuild.enabled ? WalletStore(defaults: .standard).wallets() : []
     }
 
+#if !GATE425_STORE
     @discardableResult
     func importWallet(
         alias: String,
@@ -50,18 +51,27 @@ extension Gate425AppDelegate {
     }
 
     func removeWallet(_ id: WalletRecord.ID) async throws {
-        let walletStore = WalletStore(defaults: .standard)
+        try await Self.removeWallet(id, defaults: .standard, store: KeychainKeyStore()) {
+            await broker.endGrants(forWallet: id)
+        }
+    }
+
+    static func removeWallet(
+        _ id: UUID, defaults: UserDefaults, store: any KeyStore, endGrants: () async -> Void
+    ) async throws {
+        let walletStore = WalletStore(defaults: defaults)
         guard let record = walletStore.wallets().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        walletStore.remove(id: id)
-        let secretSource = KeychainWalletSecretSource(store: KeychainKeyStore())
+        let secretSource = KeychainWalletSecretSource(store: store)
         do {
             try secretSource.remove(for: record)
+            walletStore.remove(id: id)
         } catch {
-            await broker.endGrants(forWallet: id)
+            await endGrants()
             throw error
         }
-        await broker.endGrants(forWallet: id)
+        await endGrants()
     }
+#endif
 }

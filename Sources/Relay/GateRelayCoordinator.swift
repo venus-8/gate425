@@ -484,6 +484,7 @@ final class GateRelayCoordinator {
         hello.macID = macID
         hello.macName = macName
         hello.attachChallenge = challenge
+        hello.relayLargeFrames = true
         transport.send(hello, to: id)
         attachDeadlines[id] = linkClock.schedule(at: linkClock.now.addingTimeInterval(Self.attachSeconds)) { [weak self] in
             guard let self, self.attachDeadlines.removeValue(forKey: id) != nil else { return }
@@ -559,6 +560,9 @@ final class GateRelayCoordinator {
             attached[older] = nil
             transport.close(older)
         }
+        if envelope.relayLargeFrames == true {
+            transport.enableRelayHostFrames(connection)
+        }
         attached[connection] = claimed
         publishConnectedRelayIDs()
         Self.logger.notice("relay attach: verified relayID=\(claimed.uuidString, privacy: .public)")
@@ -589,19 +593,27 @@ final class GateRelayCoordinator {
             replyError(callID: envelope.callID, code: "bad_request", message: "Malformed relayCall.", to: connection)
             return
         }
+        guard (envelope.relayArgs?.count ?? 0) <= AgentFrame.requestCap else {
+            replyError(callID: callID, code: "protocol_error",
+                       message: "Relay arguments exceed the \(AgentFrame.requestCap)-byte limit.", to: connection)
+            return
+        }
         let hostToken = paired.relayID.uuidString
         let relayName = paired.name
+        let deadline = RelayApprovalBudget()
         Task {
-            await self.dispatch(
-                op: op,
-                callID: callID,
-                envelope: envelope,
-                peer: peer,
-                hostToken: hostToken,
-                relayName: relayName,
-                relayID: relayID,
-                to: connection
-            )
+            await RelayApprovalBudget.$current.withValue(deadline) {
+                await self.dispatch(
+                    op: op,
+                    callID: callID,
+                    envelope: envelope,
+                    peer: peer,
+                    hostToken: hostToken,
+                    relayName: relayName,
+                    relayID: relayID,
+                    to: connection
+                )
+            }
         }
     }
 
@@ -615,6 +627,15 @@ final class GateRelayCoordinator {
         relayID: UUID,
         to connection: ApprovalConnectionID
     ) async {
+        // #373: every relayed call and its outcome on the gate, so a refusal seen on the relay
+        // Mac can be matched here by id. host_status polls every minute and is not traced.
+        let started = ContinuousClock.now
+        let traced = op != "host_status"
+        if traced {
+            Self.logger.notice(
+                "relay dispatch: call id=\(callID, privacy: .public) op=\(op, privacy: .public) relay=\(relayName, privacy: .public) client=\(peer.client.displayName, privacy: .public)"
+            )
+        }
         let outcome: DispatchOutcome
         switch op {
         case "catalog":
@@ -772,6 +793,7 @@ final class GateRelayCoordinator {
             case .failure(let failure):
                 outcome = .failure(code: failure.code.rawValue, message: failure.message)
             }
+#if !GATE425_STORE
         case "wallet_address":
             guard let args = RelayBrokerBridge.args(from: envelope.relayArgs) else {
                 outcome = .failure(code: "bad_request", message: "Malformed args.")
@@ -820,6 +842,7 @@ final class GateRelayCoordinator {
             case .failure(let failure):
                 outcome = .failure(code: failure.code.rawValue, message: failure.message)
             }
+#endif
         case "repositories":
             guard let args = RelayBrokerBridge.args(from: envelope.relayArgs) else {
                 outcome = .failure(code: "bad_request", message: "Malformed args.")
@@ -855,10 +878,20 @@ final class GateRelayCoordinator {
             Self.logger.notice("relay dispatch: dropped, relay no longer paired relayID=\(relayID.uuidString, privacy: .public)")
             return
         }
+        let elapsed = started.duration(to: .now)
+        let ms = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
         switch outcome {
         case .success(let result):
+            if traced {
+                Self.logger.notice(
+                    "relay dispatch: answered id=\(callID, privacy: .public) op=\(op, privacy: .public) ok total=\(ms)ms"
+                )
+            }
             replySuccess(callID: callID, result: result, to: connection)
         case .failure(let code, let message):
+            Self.logger.error(
+                "relay dispatch: answered id=\(callID, privacy: .public) op=\(op, privacy: .public) error code=\(code, privacy: .public) message=\(message, privacy: .public) total=\(ms)ms"
+            )
             replyError(callID: callID, code: code, message: message, to: connection)
         }
     }
@@ -869,19 +902,33 @@ final class GateRelayCoordinator {
     }
 
     private func replySuccess(callID: String, result: AgentJSON, to connection: ApprovalConnectionID) {
-        guard let data = RelayBrokerBridge.encodeResult(result),
-              let envelope = ApprovalRelayWire.relayReply(callID: callID, result: data)
+        let limit = transport.replyLimit(connection)
+        guard let data = RelayBrokerBridge.encodeResult(result) else {
+            replyError(callID: callID, code: "internal_error", message: "Could not encode relay result.", to: connection)
+            return
+        }
+        guard data.count <= AgentFrame.responseCap,
+              let envelope = ApprovalRelayWire.relayReply(callID: callID, result: data, limit: limit)
         else {
-            replyError(callID: callID, code: "internal_error", message: "Reply too large.", to: connection)
+            let cap = data.count > AgentFrame.responseCap ? AgentFrame.responseCap : limit.bytes
+            replyError(callID: callID, code: "protocol_error", message: "Relay reply exceeds the \(cap)-byte limit.", to: connection)
             return
         }
         transport.send(envelope, to: connection)
     }
 
     private func replyError(callID: String?, code: String, message: String, to connection: ApprovalConnectionID) {
-        guard let callID,
-              let envelope = ApprovalRelayWire.relayReply(callID: callID, errorCode: code, message: message)
-        else { return }
+        let limit = transport.replyLimit(connection)
+        guard let callID, let envelope = ApprovalRelayWire.relayReply(
+            callID: callID, errorCode: code, message: message, limit: limit
+        ) ?? ApprovalRelayWire.relayReply(
+            callID: callID, errorCode: "protocol_error",
+            message: "Relay error exceeds the \(limit.bytes)-byte limit.", limit: limit
+        ) else {
+            // A missing or unencodable correlation ID cannot carry even the fallback.
+            transport.close(connection)
+            return
+        }
         transport.send(envelope, to: connection)
     }
 }

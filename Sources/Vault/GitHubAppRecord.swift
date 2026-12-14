@@ -10,12 +10,11 @@ import Foundation
 /// sealed box still needs the phone's K, and a key signing for the wrong App ID is rejected by
 /// GitHub. Rewriting is denial of service only, as it was for the single-App defaults.
 struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
-    /// This record's identity on this Mac (not GitHub's). Names the keychain account of a key
-    /// imported after and is what the UI and the token cache refer.
+    /// Stable local identity for the UI and token cache across key rotations.
     let id: UUID
     /// 1–20 ASCII digits (`VaultConfig.isValidAppID`).
     var appID: String
-    /// Display only; no code path reads it for anything else.
+    /// Optional display name and exact selector for agent requests.
     var alias: String?
     var atRestMode: VaultAtRestMode
     /// The account of the generic-password item that holds this App's key (service
@@ -35,7 +34,7 @@ struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
     static let legacyBiometricAccount = "github-app-private-key"
     static let legacyPhoneSealedAccount = "github-app-private-key.phone-sealed"
 
-    /// `github-app-private-key.<record id>` (biometric) or `…<record id>.phone-sealed`. Never equal
+    /// `github-app-private-key.<uuid>` (new UUID on biometric rotation) or `…<record id>.phone-sealed`. Never equal
     /// to a legacy account, so a migrated App's re-import never lands on the item it replaces.
     static func keychainAccount(for id: UUID, mode: VaultAtRestMode) -> String {
         let base = "github-app-private-key.\(id.uuidString.lowercased())"
@@ -53,6 +52,10 @@ struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
         return value.utf8.allSatisfy {
             (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: ".")
         }
+    }
+
+    func matches(selector: String) -> Bool {
+        appID == selector || alias == selector
     }
 
     /// The alias, or `App <appID>` when there is none.
@@ -100,12 +103,34 @@ struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// The loaded key that signed a Check JWT, and the App configuration it was signed for.
+struct GitHubAppSigningKey: Equatable, Sendable {
+    let recordID: GitHubAppRecord.ID
+    let appID: String
+    let keychainAccount: String
+    let fingerprint: String
+
+    init(app: GitHubAppRecord, fingerprint: String) {
+        recordID = app.id
+        appID = app.appID
+        keychainAccount = app.keychainAccount
+        self.fingerprint = fingerprint
+    }
+
+    func matches(_ app: GitHubAppRecord) -> Bool {
+        recordID == app.id && appID == app.appID && keychainAccount == app.keychainAccount
+            && fingerprint == app.keyFingerprintSHA256
+    }
+}
+
 /// Why a change to the App list was refused. Shown in Settings; never on the wire.
 enum GitHubAppListError: Error, Equatable, Sendable {
     /// No App with that record id.
     case unknownApp
     /// Another App in the list already has this App ID (re-import that App's key instead).
     case duplicateAppID
+    /// An App ID or alias would begin matching more than one App.
+    case ambiguousSelector
     /// Another App is already phone-sealed. The phone holds one seal K for this Mac
     /// (`PhoneSealedSecret.id`) until per-App seals land, and a second seal would replace
     /// the first App's K.

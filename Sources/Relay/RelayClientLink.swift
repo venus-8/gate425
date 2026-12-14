@@ -8,6 +8,7 @@ protocol RelayClientLink: AnyObject {
     var onReady: (() -> Void)? { get set }
     var onEnvelope: ((ApprovalEnvelope) -> Void)? { get set }
     var onClose: (() -> Void)? { get set }
+    func enableRelayClientFrames()
     func start()
     func send(_ envelope: ApprovalEnvelope)
     func close()

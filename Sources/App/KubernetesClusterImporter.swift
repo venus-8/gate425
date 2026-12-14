@@ -95,8 +95,6 @@ struct KubernetesClusterImporter {
             credential.wipeSecret()
             throw VaultError.cancelled
         }
-        // Store writes its own ACL; the evaluated context is confirmation only.
-        authorization.invalidate()
 
         let record = KubernetesClusterRecord(
             id: id,
@@ -109,7 +107,8 @@ struct KubernetesClusterImporter {
         )
 
         do {
-            try secretSource.store(credential, for: record)
+            defer { authorization.invalidate() }
+            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
         } catch {
             credential.wipeSecret()
             throw error
@@ -131,9 +130,9 @@ struct KubernetesClusterImporter {
         guard let record = clusterStore.clusters().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        clusterStore.remove(id: id)
         do {
             try secretSource.remove(for: record)
+            clusterStore.remove(id: id)
         } catch {
             await endClusterGrants(id)
             throw error
@@ -168,7 +167,7 @@ struct KubernetesClusterImporter {
         let loaded = try secretSource.load(for: current, authorization: authorization)
         defer { loaded.wipeSecret() }
         let renamed = try loaded.withAlias(normalized)
-        try secretSource.store(renamed, for: current)
+        try secretSource.store(renamed, for: current, authorization: authorization)
 
         var updated = current
         updated.alias = normalized

@@ -277,7 +277,9 @@ struct WalletTests {
             to: "0x0000000000000000000000000000000000000001",
             valueWei: "1",
             rpcURL: "https://rpc.example",
-            accountIndex: 0
+            accountIndex: 0,
+            queue: WalletSendQueue(),
+            submit: { try await $0() }
         )
         #expect(result.hash == Self.sampleTxHash)
         #expect(result.from == Self.abandonAddress)
@@ -578,5 +580,197 @@ private extension Data {
             index = next
         }
         self = data
+    }
+}
+
+// MARK: - Wallet send lifecycle
+
+struct WalletSendLifecycleTests {
+    private actor DelayedRPC: WalletHTTPClient {
+        let hold: String
+        let gate = FakeGate()
+        private(set) var blocked = false
+        private(set) var chainReads = 0
+        private(set) var nonceReads: [String] = []
+        private(set) var submissions = 0
+        private(set) var accepted = 0
+
+        init(hold: String = "eth_sendRawTransaction") {
+            self.hold = hold
+        }
+
+        func postJSON(url: URL, body: Data) async throws -> Data {
+            guard case .object(let request) = try AgentJSONCoding.decode(AgentJSON.self, from: body),
+                  case .string(let method)? = request["method"],
+                  case .array(let params)? = request["params"] else {
+                throw WalletProviderError.rpcFailed("bad request")
+            }
+            if method == "eth_sendRawTransaction" { submissions += 1 }
+            if method == hold, !blocked {
+                blocked = true
+                guard await gate.wait() else { throw CancellationError() }
+                if url.path == "/fail" { throw WalletProviderError.rpcFailed("rejected") }
+            }
+            let result: AgentJSON
+            switch method {
+            case "eth_chainId":
+                chainReads += 1
+                result = .string(url.path == "/other-chain" ? "0x2" : "0x1")
+            case "eth_getTransactionCount":
+                #expect(params.last == .string("pending"))
+                let nonce = "0x" + String(accepted, radix: 16)
+                nonceReads.append(nonce)
+                result = .string(nonce)
+            case "eth_getBlockByNumber":
+                result = .object(["baseFeePerGas": .string("0x7")])
+            case "eth_maxPriorityFeePerGas":
+                result = .string("0x3")
+            case "eth_sendRawTransaction":
+                accepted += 1
+                result = .string(WalletTests.sampleTxHash)
+            default:
+                throw WalletProviderError.rpcFailed("unexpected method")
+            }
+            return try AgentJSONCoding.encode(AgentJSON.object(["id": .number(1), "result": result]))
+        }
+    }
+
+    private func harness(_ rpc: DelayedRPC) -> BrokerHarness {
+        BrokerHarness(
+            wallets: { [WalletTests.record(WalletTests.walletA)] },
+            makeWalletMinter: { credential, expiry in
+                WalletMinter(credential: credential, grantEndsAt: expiry, makeHTTP: { rpc })
+            }
+        )
+    }
+
+    private func send(
+        _ h: BrokerHarness, index: Int = 0, path: String = ""
+    ) -> Task<Result<WalletSendReply, BrokerFailure>, Never> {
+        Task {
+            await h.walletSend(
+                to: "0x0000000000000000000000000000000000000001", valueWei: "1",
+                rpcURL: "https://rpc.example/" + path, accountIndex: index
+            )
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func acceptedHashSurvivesGrantEnd(expired: Bool) async throws {
+        let rpc = DelayedRPC()
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let transfer = send(h)
+        try await eventually { await rpc.blocked }
+        let original = try #require(await h.broker.snapshot().grants.first)
+        if expired {
+            h.clock.advance(seconds: 86400)
+            await h.broker.endExpiredGrants()
+        } else {
+            await h.broker.endGrant(id: original.id)
+        }
+        #expect(await h.broker.snapshot().grants.isEmpty)
+        rpc.gate.open()
+        let reply = try await transfer.value.get()
+        #expect(reply.result.hash == WalletTests.sampleTxHash)
+        #expect(reply.grantExpiresAt == original.expiresAt)
+        #expect(h.audit.records.map(\.grantID) == [original.id])
+        let snapshot = await h.broker.snapshot()
+        #expect(snapshot.grants.isEmpty)
+        #expect(snapshot.recentRequests.first?.outcome == .served)
+        #expect(await rpc.submissions == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func grantEndsBeforeSubmission(expired: Bool) async throws {
+        let rpc = DelayedRPC(hold: "eth_maxPriorityFeePerGas")
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let transfer = send(h)
+        try await eventually { await rpc.blocked }
+        if expired {
+            // The grant can expire before the scheduled cleanup runs.
+            h.clock.advance(seconds: 86400)
+        } else {
+            await h.broker.endGrants(forWallet: WalletTests.walletA)
+        }
+        rpc.gate.open()
+        #expect(await transfer.value.failure?.code == .denied)
+        #expect(await rpc.submissions == 0)
+        #expect(h.audit.records.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func sameSenderWaitsForPendingNonce(separateGrant: Bool) async throws {
+        let rpc = DelayedRPC()
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let first = send(h)
+        try await eventually { await rpc.blocked }
+        let original = try #require(await h.broker.snapshot().grants.first)
+        if separateGrant { await h.broker.endGrant(id: original.id) }
+        let second = send(h, path: "other-endpoint")
+        try await eventually { await rpc.chainReads == 2 }
+        let current = try #require(await h.broker.snapshot().grants.first)
+        #expect((current.id != original.id) == separateGrant)
+        let before = await rpc.nonceReads
+        #expect(before == ["0x0"])
+        rpc.gate.open()
+        _ = try await second.value.get()
+        let nonces = await rpc.nonceReads
+        #expect(nonces == ["0x0", "0x1"])
+        #expect(await rpc.accepted == 2)
+        _ = try await first.value.get()
+        #expect(h.audit.records.filter { $0.grantID == original.id }.count == (separateGrant ? 1 : 2))
+        if separateGrant {
+            #expect(h.audit.records.first { $0.grantID == current.id }?.cached == false)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func queuedSendCannotOutliveAuthorization(cancel: Bool) async throws {
+        let rpc = DelayedRPC()
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let first = send(h)
+        try await eventually { await rpc.blocked }
+        let second = send(h)
+        try await eventually { await rpc.chainReads == 2 }
+        if cancel { second.cancel() } else { await h.broker.endGrants(forWallet: WalletTests.walletA) }
+        rpc.gate.open()
+        #expect(await second.value.failure != nil)
+        #expect(await rpc.submissions == 1)
+        _ = try await first.value.get()
+        _ = try await send(h).value.get()
+        #expect(await rpc.accepted == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func independentSendersCanOverlap(otherChain: Bool) async throws {
+        let rpc = DelayedRPC()
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let first = send(h)
+        try await eventually { await rpc.blocked }
+        let second = send(h, index: otherChain ? 0 : 1, path: otherChain ? "other-chain" : "")
+        try await eventually { await rpc.accepted == 1 }
+        rpc.gate.open()
+        _ = try await first.value.get()
+        _ = try await second.value.get()
+    }
+
+    @Test(arguments: [false, true])
+    func failedSubmissionReleasesSender(cancel: Bool) async throws {
+        let rpc = DelayedRPC()
+        defer { rpc.gate.open() }
+        let h = harness(rpc)
+        let first = send(h, path: cancel ? "" : "fail")
+        try await eventually { await rpc.blocked }
+        let second = send(h)
+        try await eventually { await rpc.chainReads == 2 }
+        if cancel { first.cancel() } else { rpc.gate.open() }
+        #expect(await first.value.failure != nil)
+        _ = try await second.value.get()
+        #expect(await rpc.accepted == 1)
     }
 }

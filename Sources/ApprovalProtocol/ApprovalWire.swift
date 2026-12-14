@@ -186,6 +186,8 @@ struct ApprovalEnvelope: Codable, Equatable, Sendable {
     /// `"relay"` = a remote-gate relay (``ApprovalRelayWire/role``). Outside the attach proof
     /// on purpose: every role needs the same trust key.
     var role: String?
+    /// Offered only in a paired Mac's hello and echoed in its authenticated relay attach.
+    var relayLargeFrames: Bool?
     /// `relayCall` / `relayReply`: correlation id for one forwarded agent op.
     var callID: String?
     /// `relayCall`: `catalog` | `status` | `github_token` | `infisical_token` | `host_status`
@@ -275,7 +277,7 @@ enum ApprovalAnswerDeadline {
 /// result counts as absent.
 ///
 /// Adds a byte cap: 300 characters alone do not bound a frame, because one character
-/// can hold any number of combining scalars, and `ApprovalFraming.encode` traps on an oversized
+/// can hold any number of combining scalars, and `ApprovalFraming.encode` throws on an oversized
 /// frame. `JSONEncoder` writes non-ASCII as raw UTF-8 and at most doubles an ASCII byte (`/` is
 /// written `\/`, `"` and `\` are escaped; control characters are gone), so 2,048 UTF-8 bytes stay
 /// under 4,200 bytes of JSON, a quarter of the frame cap.
@@ -316,9 +318,33 @@ enum ApprovalFraming {
         case unsupportedVersion
     }
 
-    static func encode(_ envelope: ApprovalEnvelope) throws -> Data {
-        let body = try JSONEncoder().encode(envelope)
-        precondition(body.count <= maximumFrameLength, "envelope too large")
+    enum Limit {
+        case standard, relayCall, relayReply
+
+        var bytes: Int {
+            switch self {
+            case .standard: maximumFrameLength
+            case .relayCall: 512 * 1024
+            case .relayReply: 2 * 1024 * 1024
+            }
+        }
+
+        func allows(_ envelope: ApprovalEnvelope, length: Int) -> Bool {
+            if length <= maximumFrameLength { return true }
+            guard length <= bytes else { return false }
+            switch (self, envelope.type) {
+            case (.relayCall, .relayCall), (.relayReply, .relayReply): return true
+            default: return false
+            }
+        }
+    }
+
+    static func encode(_ envelope: ApprovalEnvelope, limit: Limit = .standard) throws -> Data {
+        let encoder = JSONEncoder()
+        // Base64 grows by 4/3. Escaping every slash could double it again.
+        if limit != .standard { encoder.outputFormatting = .withoutEscapingSlashes }
+        let body = try encoder.encode(envelope)
+        guard limit.allows(envelope, length: body.count) else { throw FramingError.frameTooLarge }
         var length = UInt32(body.count).bigEndian
         var frame = withUnsafeBytes(of: &length) { Data($0) }
         frame.append(body)
@@ -333,22 +359,34 @@ enum ApprovalFraming {
         init() {}
 
         mutating func append(_ data: Data) throws(FramingError) -> [ApprovalEnvelope] {
-            buffer.append(data)
             var result: [ApprovalEnvelope] = []
-            while buffer.count >= 4 {
+            var next = try pop(data)
+            while let envelope = next {
+                result.append(envelope)
+                next = try pop()
+            }
+            return result
+        }
+
+        /// A TCP read can coalesce attach and the first call. Deliver attach before
+        /// applying the negotiated limit to the next header in the same buffer.
+        mutating func pop(_ data: Data = Data(), limit: Limit = .standard) throws(FramingError) -> ApprovalEnvelope? {
+            buffer.append(data)
+            if buffer.count >= 4 {
                 let header = [UInt8](buffer.prefix(4))
                 let length = header.reduce(0) { ($0 << 8) | Int($1) }
-                guard length <= ApprovalFraming.maximumFrameLength else { throw .frameTooLarge }
-                guard buffer.count >= 4 + length else { break }
+                guard length <= limit.bytes else { throw .frameTooLarge }
+                guard buffer.count >= 4 + length else { return nil }
                 let body = Data(buffer.dropFirst(4).prefix(length))
                 buffer = Data(buffer.dropFirst(4 + length))
                 guard let envelope = try? JSONDecoder().decode(ApprovalEnvelope.self, from: body) else {
                     throw .malformedEnvelope
                 }
                 guard envelope.v == ApprovalEnvelope.currentVersion else { throw .unsupportedVersion }
-                result.append(envelope)
+                guard limit.allows(envelope, length: length) else { throw .frameTooLarge }
+                return envelope
             }
-            return result
+            return nil
         }
     }
 }

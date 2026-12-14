@@ -30,7 +30,7 @@ Gate425 moves the storage into the macOS Keychain, gated by biometry, and adds a
 Also:
 
 - **Infisical**: access tokens for an imported machine identity.
-- **Approval on a paired iPhone** or relay from a second Mac, with signed verdicts.
+- **Paired Mac relay** for approval on a second Mac with signed verdicts.
 - **Policy** written in CUE: TTL bounds and permission tiers an agent cannot widen.
 - **Audit**: every request is recorded with the client, process chain and stated reason.
 - **EVM test wallet**: address and transaction signing for test networks.
@@ -45,16 +45,19 @@ MCP is primary: `gate425 mcp`. Tools: `catalog`, `github_token`, `infisical_toke
 
 ## Build
 
-Requirements: macOS 27, Xcode, [xcodegen](https://github.com/yonaskolb/XcodeGen), Go (for the small Kubernetes TLS helper), [CUE](https://cuelang.org) (only for `make policy`).
+Requirements are macOS 27, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Go for the Kubernetes transport helper.
 
 ```sh
-make generate   # project.yml -> Gate425.xcodeproj
-make debug      # unsigned Debug build
-make test       # unit tests
-make help       # every target
+xcodegen generate
+xcodebuild -project Gate425.xcodeproj -scheme Gate425 -configuration Debug \
+  -destination 'platform=macOS' build \
+  CODE_SIGNING_ALLOWED=NO APP_BUNDLE_ID=app.gate425.unsigned
+xcodebuild -project Gate425.xcodeproj -scheme Gate425 -configuration Debug \
+  -destination 'platform=macOS' -only-testing:Gate425Tests test \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO APP_BUNDLE_ID=app.gate425.unsigned
 ```
 
-The app is `Gate425.app` (executable `Gate425Main`); the command-line tool is `gate425`. Signed builds (`make local`) need your own Apple developer team and the Keychain entitlement.
+The build produces `Gate425.app` with the `Gate425Main` executable and the `gate425` CLI. To exercise the protected Keychain on a signed development build, configure your Apple developer team, application group, and Keychain access group.
 
 ## License
 

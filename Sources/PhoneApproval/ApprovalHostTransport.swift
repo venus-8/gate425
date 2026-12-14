@@ -69,10 +69,15 @@ protocol ApprovalHostTransport: AnyObject {
     func send(_ envelope: ApprovalEnvelope, to connection: ApprovalConnectionID, completion: @escaping @MainActor () -> Void)
     /// Sends a last frame, then closes the connection once it has left.
     func sendThenClose(_ envelope: ApprovalEnvelope, to connection: ApprovalConnectionID)
+    func enableRelayHostFrames(_ connection: ApprovalConnectionID)
+    func replyLimit(_ connection: ApprovalConnectionID) -> ApprovalFraming.Limit
     func close(_ connection: ApprovalConnectionID)
 }
 
 extension ApprovalHostTransport {
+    func enableRelayHostFrames(_ connection: ApprovalConnectionID) {}
+    func replyLimit(_ connection: ApprovalConnectionID) -> ApprovalFraming.Limit { .standard }
+
     /// Phone path default: no `pk` TXT.
     func startPairing() {
         startPairing(acceptingMacClients: false)

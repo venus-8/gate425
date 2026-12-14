@@ -85,7 +85,9 @@ struct GitHubAppsTests {
         #expect(rotated.id == first.id)
         #expect(rotated.alias == "b")
         #expect(await rig.vault.apps().map(\.id) == [first.id, other.id], "the list position is kept")
-        #expect(rig.biometricStore.stored(account: first.keychainAccount) == Self.secondKey)
+        #expect(rotated.keychainAccount != first.keychainAccount)
+        #expect(rig.biometricStore.stored(account: first.keychainAccount) == nil)
+        #expect(rig.biometricStore.stored(account: rotated.keychainAccount) == Self.secondKey)
         #expect(rig.biometricStore.accounts.count == 2)
     }
 
@@ -122,6 +124,49 @@ struct GitHubAppsTests {
         var expected = app
         expected.alias = nil
         #expect(await rig.vault.apps() == [expected])
+    }
+
+    @Test func importsRejectNewAmbiguousSelectorsBeforeWritingAKey() async throws {
+        let rig = VaultRig(biometry: true)
+        let existing = try await rig.vault.importKey(
+            pem: KeyFixture.pemSecret(), appID: "11", alias: "22", authorization: Self.touchID()
+        )
+        for (appID, alias) in [("33", "22"), ("33", "11"), ("22", "another")] {
+            await #expect(throws: GitHubAppListError.ambiguousSelector) {
+                try await rig.vault.checkImportTarget(appID: appID, alias: alias, replacing: nil, mode: .phoneSealed)
+            }
+            let pem = KeyFixture.pemSecret()
+            await #expect(throws: GitHubAppListError.ambiguousSelector) {
+                try await rig.vault.importKey(pem: pem, appID: appID, alias: alias, authorization: Self.touchID())
+            }
+            #expect(pem.isZeroed)
+        }
+        #expect(await rig.vault.apps() == [existing])
+        #expect(rig.biometricStore.accounts == [existing.keychainAccount])
+    }
+
+    @Test func renameRejectsNewConflictsAndRepairsExistingConflicts() async throws {
+        let rig = VaultRig(biometry: true)
+        let first = try await rig.vault.importKey(
+            pem: KeyFixture.pemSecret(), appID: "11", alias: "shared", authorization: Self.touchID()
+        )
+        let other = try await rig.vault.importKey(
+            pem: KeyFixture.pemSecret(), appID: "22", alias: "other", authorization: Self.touchID()
+        )
+        for alias in ["shared", "11"] {
+            await #expect(throws: GitHubAppListError.ambiguousSelector) {
+                try await rig.vault.renameApp(id: other.id, alias: alias)
+            }
+        }
+        #expect(await rig.vault.apps() == [first, other])
+
+        var legacy = other
+        legacy.alias = first.alias
+        rig.configStore.saveApps([first, legacy])
+        #expect(await rig.vault.apps() == [first, legacy])
+        let repaired = try await rig.vault.renameApp(id: legacy.id, alias: "22")
+        #expect(repaired.alias == "22")
+        #expect(await rig.vault.apps() == [first, repaired])
     }
 
     @Test func removeDeletesTheItemTheRecordAndTheLoadedKey() async throws {

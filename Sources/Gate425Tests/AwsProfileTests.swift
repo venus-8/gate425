@@ -136,7 +136,7 @@ struct AwsCredentialBlobTests {
                 sessionToken: token
             )
             let minter = R2CredentialMinter(credential: credential, clock: FixedClock(), grantEndsAt: ends)
-            let handed = try await minter.temporaryCredential()
+            let handed = try await minter.temporaryCredential(grantEndsAt: ends)
             guard case .object(let object) = handed.credentialProcessJSON else {
                 Issue.record("expected object")
                 return
@@ -207,8 +207,7 @@ struct AwsArgumentsTests {
 
     @Test func exportLinesQuoteAndOmitAnAbsentSessionToken() throws {
         let plain = try #require(AwsCredentialWire.exportLines(from: awsWire()))
-        #expect(plain == "export AWS_ACCESS_KEY_ID='AKIAEXAMPLE'\nexport AWS_SECRET_ACCESS_KEY='\(awsSecretValue)'")
-        #expect(!plain.contains("AWS_SESSION_TOKEN"))
+        #expect(plain == "export AWS_ACCESS_KEY_ID='AKIAEXAMPLE'\nexport AWS_SECRET_ACCESS_KEY='\(awsSecretValue)'\nunset AWS_SESSION_TOKEN")
 
         let withToken = try #require(AwsCredentialWire.exportLines(from: awsWire(token: "tok'en $(x)")))
         #expect(withToken.hasSuffix("\nexport AWS_SESSION_TOKEN='tok'\\''en $(x)'"))
@@ -228,6 +227,29 @@ struct AwsArgumentsTests {
             #expect(try Self.shell(output, printing: "AWS_ACCESS_KEY_ID") == "AKIAEXAMPLE")
             #expect(try Self.shell(output, printing: "AWS_SECRET_ACCESS_KEY") == awsSecretValue)
         }
+    }
+
+    @Test func evalWithoutSessionTokenClearsTokenFromPreviousProfile() throws {
+        let tokenProfile = try #require(AwsCredentialWire.exportLines(from: .object([
+            "AccessKeyId": .string("first-key"),
+            "SecretAccessKey": .string("first-secret"),
+            "SessionToken": .string("first-token"),
+        ])))
+        let plainProfile = try #require(AwsCredentialWire.exportLines(from: .object([
+            "AccessKeyId": .string("second-key"),
+            "SecretAccessKey": .string("second-secret"),
+        ])))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", #"eval "$FIRST"; [ "$AWS_ACCESS_KEY_ID" = first-key ] && [ "$AWS_SECRET_ACCESS_KEY" = first-secret ] && [ "$AWS_SESSION_TOKEN" = first-token ] || exit 10; eval "$SECOND"; [ "$AWS_ACCESS_KEY_ID" = second-key ] && [ "$AWS_SECRET_ACCESS_KEY" = second-secret ] && [ "${AWS_SESSION_TOKEN+x}" != x ] || exit 11; printf ok"#]
+        process.environment = ["FIRST": tokenProfile, "SECOND": plainProfile, "PATH": "/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(String(decoding: data, as: UTF8.self) == "ok")
     }
 
     private static func shell(_ output: String, printing key: String) throws -> String {

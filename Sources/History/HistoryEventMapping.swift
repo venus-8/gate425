@@ -13,7 +13,7 @@ enum HistoryEventMapping {
             time: event.at,
             host: event.host,
             clientProduct: event.clientProduct,
-            op: op(forProvider: event.provider),
+            op: op(forProvider: event.provider, walletOperation: event.walletOperation),
             target: target(from: event),
             outcome: RelayCallOutcome.from(errorCode: error),
             owner: event.owner,
@@ -44,12 +44,12 @@ enum HistoryEventMapping {
         }
     }
 
-    static func op(forProvider provider: String) -> String {
+    static func op(forProvider provider: String, walletOperation: WalletAuditOperation? = nil) -> String {
         switch provider {
         case AuditProvider.infisical.rawValue: return AgentOp.infisicalToken
         case AuditProvider.kubernetes.rawValue: return AgentOp.kubernetesToken
         case AuditProvider.r2.rawValue: return AgentOp.awsCredential
-        case AuditProvider.wallet.rawValue: return AgentOp.walletAddress
+        case AuditProvider.wallet.rawValue: return walletOperation?.rawValue ?? provider
         case AuditProvider.kv.rawValue: return AgentOp.kvEnv
         default: return AgentOp.githubToken
         }

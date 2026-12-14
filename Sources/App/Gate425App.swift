@@ -19,7 +19,14 @@ struct Gate425App: App {
                         phoneHost: appDelegate.phoneHost,
                         vault: appDelegate.vault,
                         relayHost: appDelegate.relayHost,
-                        historyStore: appDelegate.historyStore
+                        historyStore: appDelegate.historyStore,
+                        otherSourceCount: {
+                            appDelegate.kubernetesClusters().count
+                                + appDelegate.infisicalIdentities().count
+                                + appDelegate.r2Profiles().count
+                                + appDelegate.kvSources().count
+                                + appDelegate.wallets().count
+                        }
                     )
                 }
             }

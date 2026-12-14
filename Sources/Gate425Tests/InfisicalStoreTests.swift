@@ -227,7 +227,7 @@ final class InfisicalMemoryKeyStore: KeyStore, @unchecked Sendable {
 
     var accounts: Set<String> { lock.withLock { Set(items.keys) } }
 
-    func store(pkcs1DER: SecretBytes, account: String) throws {
+    func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let copy = pkcs1DER.withUnsafeBytes { Data($0) }
         lock.withLock { items[account] = copy }
     }

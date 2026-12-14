@@ -387,7 +387,11 @@ struct KubernetesAPIClient: Sendable {
         else {
             throw KubernetesProviderError.malformedResponse("token response missing status.expirationTimestamp")
         }
-        return KubernetesAccessToken(token: token, expiresAt: expiresAt, issuedAt: clock.now())
+        let receivedAt = clock.now()
+        guard expiresAt > receivedAt else {
+            throw KubernetesProviderError.expiredToken
+        }
+        return KubernetesAccessToken(token: token, expiresAt: expiresAt, issuedAt: receivedAt)
     }
 
     /// NamespaceList / ServiceAccountList: `items[].metadata.name`.

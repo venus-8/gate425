@@ -73,9 +73,11 @@ struct MCPToolsViewTests {
     }
 
     @Test func clientPresetsMatchStitchSnippets() {
-        #expect(MCPClientPreset.allCases.map(\.rawValue) == ["claudeCode", "cursor", "grok", "json"])
+        #expect(MCPClientPreset.allCases.map(\.rawValue) == ["claudeCode", "codex", "cursor", "grok", "json"])
         let path = MCPClientPreset.installedBinaryPath
         #expect(path == "/Applications/Gate425.app/Contents/MacOS/gate425")
+        #expect(MCPClientPreset.codex.snippet
+            == "codex mcp add gate425 -- \(path) mcp")
         #expect(MCPClientPreset.cursor.snippet
             == "\"gate425\": { \"command\": \"\(path)\", \"args\": [\"mcp\"] }")
         #expect(MCPClientPreset.grok.snippet

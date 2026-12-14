@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import SwiftUI
 
 /// Settings → Sources › Wallets: list, add/rename/remove. Phrase never shown after import.
@@ -285,3 +286,4 @@ struct ImportWalletSheet: View {
         }
     }
 }
+#endif

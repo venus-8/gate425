@@ -3,6 +3,28 @@ import Testing
 @testable import Gate425
 
 struct UIFormattingTests {
+    @Test func grantsPaginationUsesFilteredPageBounds() {
+        let grants = GrantsPage(itemCount: 12, pageSize: 5, requestedIndex: 1)
+        #expect(grants.count == 3)
+        #expect(grants.range == 5..<10)
+
+        let requests = GrantsPage(itemCount: 20, pageSize: 10, requestedIndex: 1)
+        #expect(requests.count == 2)
+        #expect(requests.range == 10..<20)
+
+        let afterExpiry = GrantsPage(itemCount: 4, pageSize: 5, requestedIndex: 2)
+        #expect(afterExpiry.index == 0)
+        #expect(afterExpiry.range == 0..<4)
+
+        let afterFilter = GrantsPage(itemCount: 11, pageSize: 10, requestedIndex: 4)
+        #expect(afterFilter.index == 1)
+        #expect(afterFilter.range == 10..<11)
+
+        let empty = GrantsPage(itemCount: 0, pageSize: 5, requestedIndex: 1)
+        #expect(empty.count == 0)
+        #expect(empty.range.isEmpty)
+    }
+
     @Test func remainingTimeTextFormatsHoursMinutesSecondsAndExpired() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(2 * 3600 + 15 * 60), now: now) == "2h 15m")
@@ -139,6 +161,28 @@ struct UIFormattingTests {
                 repositories: ["a", "b", "c"]
             ) == (title: "globex-org / a, b, c", subtitle: nil)
         )
+    }
+
+    @Test func awsApprovalAndTouchIDLabelsUseTheSameEffectiveMinutes() {
+        for minutes in [1, 15, 59, 60, 720] {
+            let approving = UIFormatting.loginApprovingTitleR2(ttlMinutes: minutes)
+            let touchID = UIFormatting.approvalTouchIDDescription(
+                ttlHours: 0,
+                ttlMinutes: minutes,
+                owner: "AWS"
+            )
+            #expect(approving.contains("\(minutes) min"))
+            #expect(touchID == "Unseals key and opens \(minutes) min login for AWS.")
+        }
+
+        let fallbackMinutes = R2CredentialMinutes.forApproval(nil)
+        #expect(fallbackMinutes == R2CredentialMinutes.defaultMinutes)
+        #expect(UIFormatting.loginApprovingTitleR2(ttlMinutes: fallbackMinutes).contains("15 min"))
+        #expect(UIFormatting.approvalTouchIDDescription(
+            ttlHours: 0,
+            ttlMinutes: fallbackMinutes,
+            owner: "AWS"
+        ) == "Unseals key and opens 15 min login for AWS.")
     }
 
     @Test func grantDetailFormatting() {

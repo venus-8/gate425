@@ -104,8 +104,13 @@ struct ValidatedInfisicalSecretsArguments: Sendable, Equatable {
         }
         var items: [InfisicalSecretRequestItem] = []
         items.reserveCapacity(list.count)
+        var names = Set<String>()
         for element in list {
-            items.append(try parseItem(element))
+            let item = try parseItem(element)
+            guard names.insert(item.name).inserted else {
+                throw Self.badRequest("items must have unique output names.")
+            }
+            items.append(item)
         }
         return items
     }

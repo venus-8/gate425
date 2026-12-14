@@ -89,6 +89,8 @@ actor Vault: AppJWTSource {
         let alias = try VaultConfig.normalizedAlias(alias)
         var list = configStore.apps()
         guard let index = list.firstIndex(where: { $0.id == id }) else { throw GitHubAppListError.unknownApp }
+        let previous = list[index]
+        try Self.checkAppSelectors(appID: previous.appID, alias: alias, previous: previous, apps: list)
         list[index].alias = alias
         configStore.saveApps(list)
         return list[index]
@@ -119,7 +121,7 @@ actor Vault: AppJWTSource {
     /// Reads no key and stores nothing; the import repeats every check.
     func checkImportTarget(appID: String, alias: String?, replacing: GitHubAppRecord.ID?, mode: VaultAtRestMode) throws {
         let config = try VaultConfig(appID: appID, alias: alias)
-        let target = try importTarget(appID: config.appID, replacing: replacing)
+        let target = try importTarget(config: config, replacing: replacing)
         if mode == .phoneSealed {
             try checkOneSeal(target: target.id)
         }
@@ -151,7 +153,7 @@ actor Vault: AppJWTSource {
         // Alpha rule: without enrolled biometry the item would have no ACL worth the name.
         guard biometryAvailable() else { throw VaultError.noBiometry }
         let config = try VaultConfig(appID: appID, alias: alias)
-        let target = try importTarget(appID: config.appID, replacing: replacing)
+        let target = try importTarget(config: config, replacing: replacing)
 
         let der = try PrivateKeyPEM.pkcs1DER(fromPEM: pem)
         defer { der.wipe() }
@@ -159,19 +161,18 @@ actor Vault: AppJWTSource {
         let metadata = try Self.metadata(of: der)
 
         dropAll()
-        let account = GitHubAppRecord.keychainAccount(for: target.id, mode: .biometric)
-        try store.store(pkcs1DER: der, account: account)
+        // Never overwrite the active item before verifying its replacement. A rotation
+        // gets a fresh account and ACL while preserving the record id and list position.
+        let account = GitHubAppRecord.keychainAccount(for: target.previous == nil ? target.id : UUID(), mode: .biometric)
+        try store.store(pkcs1DER: der, account: account, authorization: nil)
         do {
             let readBack = try store.load(account: account, authorization: authorization)
             defer { readBack.wipe() }
             guard readBack.hasSameBytes(as: der) else { throw VaultError.keychain(errSecInternalError) }
+            if let previous = target.previous { try deleteItem(of: previous) }
         } catch {
             try? store.delete(account: account)
             throw error
-        }
-        // The replaced item goes only once this one is proven readable.
-        if let previous = target.previous, previous.keychainAccount != account {
-            try? deleteItem(of: previous)
         }
         let record = GitHubAppRecord(
             id: target.id, appID: config.appID, alias: config.alias, atRestMode: .biometric, keychainAccount: account,
@@ -197,7 +198,7 @@ actor Vault: AppJWTSource {
     ) throws -> PhoneSealedImport {
         defer { pem.wipe() }
         let config = try VaultConfig(appID: appID, alias: alias)
-        let target = try importTarget(appID: config.appID, replacing: replacing)
+        let target = try importTarget(config: config, replacing: replacing)
         try checkOneSeal(target: target.id)
         let der = try PrivateKeyPEM.pkcs1DER(fromPEM: pem)
         defer { der.wipe() }
@@ -335,12 +336,25 @@ actor Vault: AppJWTSource {
     /// A fresh RS256 app JWT signed with `app`'s key, `iss` its App ID. `notConfigured` for an App
     /// not in the list; `keyNotLoaded` before its unlock or after `drop()`.
     func appJWT(for app: GitHubAppRecord.ID) throws -> String {
-        guard let record = configStore.apps().first(where: { $0.id == app }) else { throw VaultError.notConfigured }
-        guard let key = keys[app], key.isLoaded else { throw VaultError.keyNotLoaded }
+        let (record, key) = try loadedApp(for: app)
         return try AppJWTSigner(appID: record.appID, clock: clock).sign(with: key)
     }
 
+    /// The JWT and its actual signing-key fingerprint are captured in the same actor turn.
+    func checkJWT(for app: GitHubAppRecord.ID) throws -> (jwt: String, signingKey: GitHubAppSigningKey) {
+        let (record, key) = try loadedApp(for: app)
+        let fingerprint = try key.publicKeyFingerprintSHA256()
+        let jwt = try AppJWTSigner(appID: record.appID, clock: clock).sign(with: key)
+        return (jwt, GitHubAppSigningKey(app: record, fingerprint: fingerprint))
+    }
+
     // MARK: - Private
+
+    private func loadedApp(for app: GitHubAppRecord.ID) throws -> (GitHubAppRecord, VaultKey) {
+        guard let record = configStore.apps().first(where: { $0.id == app }) else { throw VaultError.notConfigured }
+        guard let key = keys[app], key.isLoaded else { throw VaultError.keyNotLoaded }
+        return (record, key)
+    }
 
     /// Records whose keychain item exists, in list order. Reads attributes only, no key bytes.
     private func configuredApps() -> [GitHubAppRecord] {
@@ -384,21 +398,34 @@ actor Vault: AppJWTSource {
 
     /// The record id and the record an import writes to (see `importKey`).
     private func importTarget(
-        appID: String,
+        config: VaultConfig,
         replacing: GitHubAppRecord.ID?
     ) throws -> (id: GitHubAppRecord.ID, previous: GitHubAppRecord?) {
         let list = configStore.apps()
+        let previous: GitHubAppRecord?
         if let replacing {
             guard let existing = list.first(where: { $0.id == replacing }) else { throw GitHubAppListError.unknownApp }
-            guard !list.contains(where: { $0.appID == appID && $0.id != replacing }) else {
+            guard !list.contains(where: { $0.appID == config.appID && $0.id != replacing }) else {
                 throw GitHubAppListError.duplicateAppID
             }
-            return (replacing, existing)
+            previous = existing
+        } else {
+            previous = list.first(where: { $0.appID == config.appID })
         }
-        if let existing = list.first(where: { $0.appID == appID }) {
-            return (existing.id, existing)
+        try Self.checkAppSelectors(appID: config.appID, alias: config.alias, previous: previous, apps: list)
+        return (previous?.id ?? UUID(), previous)
+    }
+
+    /// Validate newly introduced selectors. Existing conflicts remain visible and repairable.
+    private static func checkAppSelectors(
+        appID: String, alias: String?, previous: GitHubAppRecord?, apps: [GitHubAppRecord]
+    ) throws {
+        let introduced = [appID, alias].compactMap { $0 }.filter { previous?.matches(selector: $0) != true }
+        for app in apps where app.id != previous?.id {
+            if introduced.contains(where: app.matches(selector:)) {
+                throw GitHubAppListError.ambiguousSelector
+            }
         }
-        return (UUID(), nil)
     }
 
     /// The phone holds one K for this Mac: no App but `target` may be phone-sealed.

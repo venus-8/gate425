@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import Foundation
 
 /// Keccak-256 (rate 136, domain pad 0x01). Not SHA3-256 (pad 0x06).
@@ -96,3 +97,4 @@ enum Keccak256 {
         (value << bits) | (value >> (64 - bits))
     }
 }
+#endif

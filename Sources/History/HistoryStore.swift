@@ -12,7 +12,8 @@ actor HistoryStore {
     /// `PRAGMA user_version` for the schema in this binary. v2 adds nullable `host`.
     /// v3 adds `provider`, default `github` so rows written before v3 stay GitHub.
     /// v4 adds `outcome` / `error_code` and nullable `grant_id` for refusals.
-    static let schemaVersion: Int32 = 4
+    /// v5 adds nullable `wallet_operation` for wallet history.
+    static let schemaVersion: Int32 = 5
 
     private let fileURL: URL
     private let clock: any HistoryClock
@@ -115,8 +116,8 @@ actor HistoryStore {
             INSERT INTO events (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var statement: OpaquePointer?
         guard prepare(sql, statement: &statement, db: db) else { return }
@@ -158,6 +159,7 @@ actor HistoryStore {
         bindText(statement, 18, record.provider.rawValue)
         bindText(statement, 19, HistoryOutcome.served.rawValue)
         sqlite3_bind_null(statement, 20)
+        bindWalletOperation(statement, 21, record.walletOperation)
 
         let step = sqlite3_step(statement)
         if step != SQLITE_DONE {
@@ -187,8 +189,8 @@ actor HistoryStore {
             INSERT INTO events (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var statement: OpaquePointer?
         guard prepare(sql, statement: &statement, db: db) else { return }
@@ -239,6 +241,7 @@ actor HistoryStore {
         } else {
             sqlite3_bind_null(statement, 20)
         }
+        bindWalletOperation(statement, 21, record.walletOperation)
 
         let step = sqlite3_step(statement)
         if step != SQLITE_DONE {
@@ -277,7 +280,8 @@ actor HistoryStore {
         let sql = """
             SELECT at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                    owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                   token_fingerprint, cached, host, relay_name, provider, outcome, error_code
+                   token_fingerprint, cached, host, relay_name, provider, outcome, error_code,
+                   wallet_operation
             FROM events
             ORDER BY at DESC, rowid DESC;
             """
@@ -310,13 +314,13 @@ actor HistoryStore {
            columnExists("provider"),
            columnExists("outcome"),
            columnExists("error_code"),
+           columnExists("wallet_operation"),
            !grantIDIsNotNull() {
             return true
         }
 
         guard exec("BEGIN IMMEDIATE;") else { return false }
-        // Fresh DB: v4 shape (nullable grant_id, outcome, error_code). Existing tables keep
-        // their shape until ALTER / rebuild below.
+        // Existing tables keep their shape until ALTER / rebuild below.
         let create = """
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -339,7 +343,8 @@ actor HistoryStore {
                 relay_name TEXT,
                 provider TEXT NOT NULL DEFAULT 'github',
                 outcome TEXT NOT NULL DEFAULT 'served',
-                error_code TEXT
+                error_code TEXT,
+                wallet_operation TEXT
             );
             CREATE INDEX IF NOT EXISTS events_expires_at ON events(expires_at);
             """
@@ -373,6 +378,12 @@ actor HistoryStore {
         }
         if !columnExists("error_code") {
             guard exec("ALTER TABLE events ADD COLUMN error_code TEXT;") else {
+                _ = exec("ROLLBACK;")
+                return false
+            }
+        }
+        if !columnExists("wallet_operation") {
+            guard exec("ALTER TABLE events ADD COLUMN wallet_operation TEXT;") else {
                 _ = exec("ROLLBACK;")
                 return false
             }
@@ -427,11 +438,11 @@ actor HistoryStore {
         return false
     }
 
-    /// Copies `events` into a v4 table with nullable `grant_id`, then replaces the old table.
+    /// Copies `events` into the current schema with nullable `grant_id`, then replaces the old table.
     /// Does not copy the primary key: some on-disk files name it `rowid` instead of `id`.
     private func rebuildEventsAllowingNullGrantID() -> Bool {
         let createNew = """
-            CREATE TABLE events_v4 (
+            CREATE TABLE events_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
@@ -452,26 +463,27 @@ actor HistoryStore {
                 relay_name TEXT,
                 provider TEXT NOT NULL DEFAULT 'github',
                 outcome TEXT NOT NULL DEFAULT 'served',
-                error_code TEXT
+                error_code TEXT,
+                wallet_operation TEXT
             );
             """
         guard exec(createNew) else { return false }
         let copy = """
-            INSERT INTO events_v4 (
+            INSERT INTO events_new (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
             )
             SELECT
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
                 token_fingerprint, cached, host, relay_name, provider,
-                COALESCE(outcome, 'served'), error_code
+                COALESCE(outcome, 'served'), error_code, wallet_operation
             FROM events;
             """
         guard exec(copy) else { return false }
         guard exec("DROP TABLE events;") else { return false }
-        guard exec("ALTER TABLE events_v4 RENAME TO events;") else { return false }
+        guard exec("ALTER TABLE events_new RENAME TO events;") else { return false }
         guard exec("CREATE INDEX IF NOT EXISTS events_expires_at ON events(expires_at);") else {
             return false
         }
@@ -522,6 +534,14 @@ actor HistoryStore {
         }
     }
 
+    private func bindWalletOperation(_ statement: OpaquePointer?, _ index: Int32, _ operation: WalletAuditOperation?) {
+        if let operation {
+            bindText(statement, index, operation.rawValue)
+        } else {
+            sqlite3_bind_null(statement, index)
+        }
+    }
+
     private static func unixSeconds(_ date: Date) -> Int64 {
         Int64(date.timeIntervalSince1970.rounded(.down))
     }
@@ -536,7 +556,7 @@ actor HistoryStore {
 
     private static func row(from statement: OpaquePointer?) -> HistoryEvent? {
         guard let statement else { return nil }
-        // Column order matches fetchAll SELECT (0…19).
+        // Column order matches fetchAll SELECT (0…20).
         let at = sqlite3_column_int64(statement, 0)
         let expiresAt = sqlite3_column_int64(statement, 1)
         guard let clientProduct = columnText(statement, 2),
@@ -603,7 +623,8 @@ actor HistoryStore {
             relayName: relayName,
             provider: provider,
             outcome: outcome,
-            errorCode: errorCode
+            errorCode: errorCode,
+            walletOperation: columnText(statement, 20).flatMap(WalletAuditOperation.init(rawValue:))
         )
     }
 
@@ -646,6 +667,8 @@ struct HistoryEvent: Sendable, Equatable {
     let outcome: String
     /// `AgentErrorCode.rawValue` when refused / failed; nil when served.
     let errorCode: String?
+    /// Nil for pre-v5 wallet rows and for other providers.
+    let walletOperation: WalletAuditOperation?
 
     init(
         at: Date,
@@ -667,7 +690,8 @@ struct HistoryEvent: Sendable, Equatable {
         relayName: String?,
         provider: String = AuditProvider.github.rawValue,
         outcome: String = HistoryOutcome.served.rawValue,
-        errorCode: String? = nil
+        errorCode: String? = nil,
+        walletOperation: WalletAuditOperation? = nil
     ) {
         self.at = at
         self.expiresAt = expiresAt
@@ -683,11 +707,13 @@ struct HistoryEvent: Sendable, Equatable {
         self.authorizedNow = authorizedNow
         self.tokenExpiresAt = tokenExpiresAt
         self.tokenFingerprint = tokenFingerprint
-        self.cached = cached
+        // Wallet calls issue no token. Older versions treated a repeated address as a cache hit.
+        self.cached = provider != AuditProvider.wallet.rawValue && cached
         self.host = host
         self.relayName = relayName
         self.provider = provider
         self.outcome = outcome
         self.errorCode = errorCode
+        self.walletOperation = walletOperation
     }
 }

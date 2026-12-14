@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import Darwin
 import Foundation
 
@@ -216,3 +217,4 @@ struct WalletRPCClient: Sendable {
         return value
     }
 }
+#endif

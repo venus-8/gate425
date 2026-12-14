@@ -13,6 +13,12 @@ enum AuditProvider: String, Sendable, Equatable {
     case kv
 }
 
+/// Wallet operations use the same identifiers in the agent protocol and history.
+enum WalletAuditOperation: String, Sendable {
+    case address = "wallet_address"
+    case send = "wallet_send"
+}
+
 /// One served token request. Never
 /// token: only its fingerprint. The reason is the sanitised form. `provider` selects the
 /// unified-log verb (`github_token` / `infisical_token` / `kubernetes_token`).
@@ -51,6 +57,7 @@ struct AuditRecord: Sendable, Equatable {
     let kvKeys: [String]
     /// AWS profile uid of an `aws_credential` row; nil for every other provider.
     let awsUID: String?
+    let walletOperation: WalletAuditOperation?
 
     init(
         time: Date,
@@ -72,7 +79,8 @@ struct AuditRecord: Sendable, Equatable {
         provider: AuditProvider = .github,
         kvUID: String? = nil,
         kvKeys: [String] = [],
-        awsUID: String? = nil
+        awsUID: String? = nil,
+        walletOperation: WalletAuditOperation? = nil
     ) {
         self.time = time
         self.clientProduct = clientProduct
@@ -94,6 +102,7 @@ struct AuditRecord: Sendable, Equatable {
         self.kvUID = kvUID
         self.kvKeys = kvKeys
         self.awsUID = awsUID
+        self.walletOperation = walletOperation
     }
 }
 
@@ -142,7 +151,9 @@ struct UnifiedLogAuditSink: AuditSink {
         case .infisical: verb = "infisical_token"
         case .kubernetes: verb = "kubernetes_token"
         case .r2: verb = "aws-credential"
-        case .wallet: verb = "wallet"
+        case .wallet:
+            verb = "wallet"
+            if let operation = record.walletOperation { fields.append("operation=\(operation.rawValue)") }
         case .kv: verb = "kv_env"
         case .github: verb = "github_token"
         }

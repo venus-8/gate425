@@ -297,7 +297,7 @@ enum Gate425MCPTools {
         if let catalogBuildLabel {
             catalogDescription += " Server build: \(catalogBuildLabel)."
         }
-        return [
+        var tools: [[String: Any]] = [
         tool(
             "catalog",
             catalogDescription,
@@ -429,6 +429,9 @@ enum Gate425MCPTools {
             ],
             required: ["reason", "owner"]
         ),
+        ]
+#if !GATE425_STORE
+        tools.append(contentsOf: [
         tool(
             "wallet_address",
             "Return an EIP-55 address for a throwaway EVM test wallet imported in Gate425 Settings › Sources. The BIP-39 phrase (12 or 24 English words) and private key never leave the vault: this tool never returns them. Call catalog first; optional wallet is a catalog id or alias (required when more than one wallet is listed). Optional account_index is 0…20 (default 0; derivation m/44'/60'/0'/0/{index}). Optional ttl_hours is a login lifetime, clamped like a GitHub login; Touch ID once per wallet, then reuse. Reply: {address, alias, account_index}. Refusals: not_configured (import in Settings › Sources), bad_request naming catalog, no_biometry.",
@@ -450,7 +453,7 @@ enum Gate425MCPTools {
         ),
         tool(
             "wallet_send",
-            "Send native EVM coin from a throwaway test wallet imported in Gate425. EIP-1559 only (21_000 gas, empty data). The BIP-39 phrase (12 or 24 English words) and private key never leave the vault and are never returned. Args: to (0x + 40 hex), value_wei (decimal string, not a JSON number), rpc_url (http or https only; may carry an API key — never echoed), optional wallet, optional account_index 0…20 (default 0), optional ttl_hours, required reason. Touch ID once per wallet. Reply: {hash, from, to, value_wei} as strings. Refusals: not_configured, bad_request naming catalog, no_biometry, rpc is not EIP-1559.",
+            "Send native EVM coin from a throwaway test wallet imported in Gate425. EIP-1559 only (21_000 gas, empty data). The BIP-39 phrase (12 or 24 English words) and private key never leave the vault and are never returned. Args: to (0x + 40 hex), value_wei (decimal string, not a JSON number), rpc_url (http or https only; may carry an API key — never echoed), optional wallet, optional account_index 0…20 (default 0), optional ttl_hours, required reason. Touch ID once per wallet. Reply: {hash, from, to, value_wei} as strings. The hash indicates RPC node acceptance. Check the transaction receipt for on-chain confirmation. Refusals: not_configured, bad_request naming catalog, no_biometry, rpc is not EIP-1559.",
             properties: [
                 "wallet": stringProperty(
                     "Optional catalog id or alias. Omit only when catalog lists exactly one wallet. Unknown or ambiguous → bad_request naming catalog."
@@ -474,13 +477,17 @@ enum Gate425MCPTools {
             ],
             required: ["reason", "to", "value_wei", "rpc_url"]
         ),
-        tool(
+        ])
+#endif
+        let providers = WalletBuild.enabled ? "github, infisical, kubernetes, r2, wallet, or kv" : "github, infisical, kubernetes, r2, or kv"
+        let walletAlias = WalletBuild.enabled ? ", wallet alias" : ""
+        tools.append(tool(
             "status",
-            "List the calling client's live grants: provider (github, infisical, kubernetes, r2, wallet, or kv), grant_id, owner (GitHub owner, Infisical identity label, Kubernetes alias, AWS alias, wallet alias, or KV source name), app_id and app_alias when known, issued_at, grant_expires_at, expires_at of a cached token when present, granted repos and permissions (empty for Infisical, Kubernetes, R2, wallet, and KV), served_without_prompt (true while the grant is live: a covered request mints with no sheet). Never returns tokens or wallet phrases.",
+            "List the calling client's live grants: provider (\(providers)), grant_id, owner (GitHub owner, Infisical identity label, Kubernetes alias, AWS alias\(walletAlias), or KV source name), app_id and app_alias when known, issued_at, grant_expires_at, expires_at of a cached token when present, granted repos and permissions (empty for non-GitHub providers), served_without_prompt (true while the grant is live: a covered request mints with no sheet). Never returns tokens.",
             properties: [:],
             required: ["reason"]
-        ),
-    ]
+        ))
+        return tools
     }
 
     static func request(
@@ -565,6 +572,7 @@ enum Gate425MCPTools {
                 AgentClientTimeout.operation,
                 .inline
             )
+#if !GATE425_STORE
         case "wallet_address":
             let reason = try requiredReason(arguments)
             var stripped = arguments
@@ -585,6 +593,7 @@ enum Gate425MCPTools {
                 AgentClientTimeout.operation,
                 .inline
             )
+#endif
         case "status":
             let reason = try requiredReason(arguments)
             return (AgentRequest(op: AgentOp.status, reason: reason), AgentClientTimeout.connect, .inline)

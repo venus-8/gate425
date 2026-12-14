@@ -124,9 +124,8 @@ enum AwsCredentialWire {
         return .object(object.filter { credentialProcessKeys.contains($0.key) })
     }
 
-    /// `export AWS_ACCESS_KEY_ID='…'`, `export AWS_SECRET_ACCESS_KEY='…'` and, only when the
-    /// profile has one, `export AWS_SESSION_TOKEN='…'`; values in POSIX single quotes. `nil`
-    /// when the shape is wrong.
+    /// `export AWS_ACCESS_KEY_ID='…'`, `export AWS_SECRET_ACCESS_KEY='…'` and either export or
+    /// unset `AWS_SESSION_TOKEN`; values in POSIX single quotes. `nil` when the shape is wrong.
     static func exportLines(from result: AgentJSON) -> String? {
         guard case .object(let object) = result,
               case .string(let keyID)? = object["AccessKeyId"],
@@ -140,7 +139,7 @@ enum AwsCredentialWire {
         case .string(let token)?:
             lines.append("export AWS_SESSION_TOKEN=\(InfisicalSecretsCLIFormatting.posixSingleQuoted(token))")
         case nil, .null?:
-            break
+            lines.append("unset AWS_SESSION_TOKEN")
         default:
             return nil
         }

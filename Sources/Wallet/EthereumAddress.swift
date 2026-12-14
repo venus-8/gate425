@@ -1,8 +1,11 @@
 import Foundation
+#if !GATE425_STORE
 import P256K
+#endif
 
 /// Ethereum address from secp256k1 public key; EIP-55 checksummed string.
 enum EthereumAddress {
+#if !GATE425_STORE
     /// Uncompressed pubkey (65 bytes, 0x04 || X || Y) → EIP-55 `0x` + 40 hex.
     static func from(uncompressedPublicKey: Data) throws -> String {
         guard uncompressedPublicKey.count == 65, uncompressedPublicKey[0] == 0x04 else {
@@ -40,6 +43,8 @@ enum EthereumAddress {
         }
         return out
     }
+
+#endif
 
     /// `0x` + 40 hex, any case. Returns lowercase hex without validating checksum.
     static func parse(_ raw: String) -> Data? {

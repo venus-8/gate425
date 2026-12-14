@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import Foundation
 import P256K
 
@@ -78,7 +79,6 @@ struct WalletImporter {
             credential.wipeSecret()
             throw VaultError.cancelled
         }
-        authorization.invalidate()
 
         let record = WalletRecord(
             id: id,
@@ -89,7 +89,8 @@ struct WalletImporter {
         )
 
         do {
-            try secretSource.store(credential, for: record)
+            defer { authorization.invalidate() }
+            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
         } catch {
             credential.wipeSecret()
             throw error
@@ -122,14 +123,8 @@ struct WalletImporter {
 
         guard biometryAvailable() else { throw VaultError.noBiometry }
         guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-        let loaded: WalletCredential
-        do {
-            loaded = try secretSource.load(for: record, authorization: authorization)
-        } catch {
-            authorization.invalidate()
-            throw error
-        }
-        authorization.invalidate()
+        defer { authorization.invalidate() }
+        let loaded = try secretSource.load(for: record, authorization: authorization)
         let updated: WalletCredential
         do {
             updated = try loaded.withAlias(normalized)
@@ -138,7 +133,7 @@ struct WalletImporter {
             throw error
         }
         do {
-            try secretSource.store(updated, for: record)
+            try secretSource.store(updated, for: record, authorization: authorization)
         } catch {
             updated.wipeSecret()
             throw error
@@ -158,3 +153,4 @@ struct WalletImporter {
         }
     }
 }
+#endif

@@ -3,6 +3,9 @@ import OSLog
 
 /// Per-grant ServiceAccount-token minter.
 ///
+/// The grant end is the one given at construction, moved later to the broker's current end on each
+/// broker call (`token(expirationSeconds:grantEndsAt:)`), never earlier.
+///
 /// Lifetime clamped to the grant is `min(requested expiration_seconds or 3600, whole seconds
 /// left in the grant)`. The value sent is that clamp minus 60 s (clock skew). The 600 s floor
 /// applies after the margin. A request under 600 is `bad_request` and does not call the API.
@@ -12,16 +15,16 @@ import OSLog
 /// the margin is not added to that window. One cached token, re-minted when remaining life is
 /// `≤ min(15 min, lifetime/4)`, single-flight.
 ///
-/// A response whose `expirationTimestamp` is after the grant end is not cached and not
-/// returned (`upstream_error`). The fingerprint is logged; the token is not. `endGrant`
+/// A response whose `expirationTimestamp` has passed or is after the grant end is rejected
+/// as `upstream_error` before caching. `endGrant`
 /// drops the cache, wipes the master secret, removes the client identity, and a mint that
 /// finishes afterwards is not returned. There is no revoke API for this token.
 actor KubernetesTokenMinter {
     static let defaultExpirationSeconds = 3600
     static let minimumExpirationSeconds = 600
     /// Subtracted from the grant clamp before the 600 s floor. A server clock this far ahead
-    /// still issues an `expirationTimestamp` at or before the grant end. The acceptance rule
-    /// stays "not after the grant end"; the margin is what makes that hold.
+    /// still issues an `expirationTimestamp` at or before the grant end. The grant end
+    /// remains the upper bound.
     static let clockSkewSeconds = 60
     static let maxReuseSkew: TimeInterval = 15 * 60
 
@@ -30,7 +33,9 @@ actor KubernetesTokenMinter {
     private var credential: KubernetesCredential
     private let client: KubernetesAPIClient
     private let clock: any GitHubClock
-    private let grantEndsAt: Date
+    /// Invariant (#373): follows the broker's grant end at each call (`token(expirationSeconds:grantEndsAt:)`),
+    /// so an extension of a live login reaches the clamp, reuse and acceptance checks.
+    private var grantEndsAt: Date
 
     private var cached: KubernetesAccessToken?
     private var mintTask: Task<KubernetesAccessToken, Error>?
@@ -52,9 +57,19 @@ actor KubernetesTokenMinter {
         client.sweepStaleIdentities()
     }
 
+    /// Broker path: `passed` is the broker's grant end at call time. The minter's end only moves
+    /// later to match it (a live-login extension), never earlier. An ended minter ignores it.
+    func token(expirationSeconds: Int?, grantEndsAt passed: Date) async throws -> KubernetesAccessToken {
+        if !ended { grantEndsAt = max(grantEndsAt, passed) }
+        return try await token(expirationSeconds: expirationSeconds)
+    }
+
     /// `expirationSeconds` nil uses 3600. The value is the caller's request, before the grant clamp.
     func token(expirationSeconds: Int? = nil) async throws -> KubernetesAccessToken {
-        guard !ended else { throw KubernetesProviderError.grantEnded }
+        guard !ended else {
+            Self.logger.error("kubernetes minter refused: ended minter_grant_ends_at=\(self.grantEndsAt.formatted(.iso8601), privacy: .public)")
+            throw KubernetesProviderError.grantEnded
+        }
         if let expirationSeconds, expirationSeconds < Self.minimumExpirationSeconds {
             throw KubernetesProviderError.badRequest("expiration_seconds must be at least 600")
         }
@@ -64,6 +79,11 @@ actor KubernetesTokenMinter {
             if let cached, serveDespiteShortGrant(cached) {
                 return cached
             }
+            // Invariant: the minter's end follows the broker's grant end at each call, so this
+            // line and the broker's refusal line agree on the end.
+            Self.logger.error(
+                "kubernetes minter refused: short grant clamped=\(clamped)s requested=\(requested)s minter_grant_ends_at=\(self.grantEndsAt.formatted(.iso8601), privacy: .public) now=\(self.clock.now().formatted(.iso8601), privacy: .public) cached=\(self.cached != nil)"
+            )
             throw KubernetesProviderError.badRequest(
                 "token lifetime is under 600 seconds; a new login is required"
             )
@@ -137,6 +157,9 @@ actor KubernetesTokenMinter {
                 "kubernetes token minted after endGrant dropped \(TokenFingerprint.of(token.token), privacy: .public)"
             )
             throw KubernetesProviderError.grantEnded
+        }
+        guard !token.isExpired(at: clock.now()) else {
+            throw KubernetesProviderError.expiredToken
         }
         if token.expiresAt > grantEndsAt {
             Self.logger.error(

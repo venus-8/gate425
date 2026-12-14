@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Stitch screen 7 login sheet (/ request-first redraw). Empty `broadReasons` → login
-/// for the owner at the bundled normal tier; non-empty → ``BroadGrantApprovalPanel`` (7b). The
-/// agent's request is the primary block; what approving covers is secondary. Allow starts
+/// Stitch 3b login approval foregrounds effective access. Elevated requests use
+/// ``BroadGrantApprovalPanel`` (3c). Allow starts
 /// biometry via `ApprovalStartGate`; Deny cancels. A grant is verified only after
 /// `evaluatePolicy` (or the phone) succeeds — never by the button alone.
 struct AuthorizationRequestPanel: View {
@@ -10,6 +9,7 @@ struct AuthorizationRequestPanel: View {
     let bindingCode: String?
     /// Window chrome header; false in the main grants list (section title already names it).
     var showsHeader: Bool = true
+    var githubAppAvatar: Data? = nil
     /// When true, the Touch ID Allow button is shown even alongside a phone waiting block.
     var biometryAvailable: Bool = false
     /// Owner clicked Allow; system biometry sheet is (or will be) active.
@@ -24,6 +24,7 @@ struct AuthorizationRequestPanel: View {
             BroadGrantApprovalPanel(
                 item: item,
                 bindingCode: bindingCode,
+                githubAppAvatar: githubAppAvatar,
                 biometryAvailable: biometryAvailable,
                 isVerifying: isVerifying,
                 initiallyUnderstood: initiallyUnderstood,
@@ -43,8 +44,11 @@ struct AuthorizationRequestPanel: View {
                 header(phonePath: phonePath, owner: request.loginTitleOwner)
             }
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                requestBlock(request)
+                if request.importantSource {
+                    importantSourceBadge
+                }
                 approvingBlock(request)
+                requestBlock(request)
                 if phonePath, let bindingCode {
                     phoneAuthorizer(code: bindingCode)
                     if biometryAvailable {
@@ -121,9 +125,17 @@ struct AuthorizationRequestPanel: View {
         }
     }
 
-    // MARK: - Request (primary) / approving (secondary)
+    // MARK: - Coverage and triggering request
 
-    /// Strongest block: target + permissions/asks + who asks (/ Stitch 7).
+    private var importantSourceBadge: some View {
+        Label("Important source", systemImage: "exclamationmark.triangle")
+            .font(Theme.Typography.labelLG)
+            .foregroundStyle(Theme.Colors.onWarningContainer)
+            .padding(Theme.Spacing.gutterXS)
+            .background(Theme.Colors.warningContainer)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+    }
+
     private func requestBlock(_ request: AuthorizationRequest) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
             switch request.subject {
@@ -142,20 +154,19 @@ struct AuthorizationRequestPanel: View {
             }
             requestedByBlock(request)
             if let reason = request.unverifiedReason, !reason.isEmpty {
-                reasonBlock(reason)
+                ApprovalClientReason(reason: reason)
             }
         }
         .padding(Theme.Spacing.gutterLG)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLowest)
+        .background(Theme.Colors.surfaceContainerLow)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outline, lineWidth: Theme.Layout.hairline)
+                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
         )
     }
 
-    /// Calmer than the request: what the login will cover once approved.
     @ViewBuilder
     private func approvingBlock(_ request: AuthorizationRequest) -> some View {
         switch request.subject {
@@ -175,111 +186,80 @@ struct AuthorizationRequestPanel: View {
     }
 
     private func githubApprovingCard(_ request: AuthorizationRequest) -> some View {
-        let normalPermissions = Dictionary(
-            uniqueKeysWithValues: PolicyLoader.load(from: .main).normal.map {
-                ($0.key, $0.value.rawValue)
-            }
-        )
+        let normalPermissions = (item.githubCoverage?.permissions ?? PolicyLoader.load(from: .main).normal)
+            .mapValues(\.rawValue)
         return VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitle(ttlHours: request.ttlHours, owner: request.owner))
-                .font(Theme.Typography.labelLG)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterSM)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Theme.Colors.outlineVariant)
-                        .frame(height: Theme.Layout.hairline)
-                }
+            ApprovalCoverageHeading(
+                title: UIFormatting.loginApprovingTitle(ttlHours: request.ttlHours, owner: request.owner),
+                duration: String(localized: "\(String(request.ttlHours)) h")
+            ) {
+                ApprovalGitHubAppIdentity(request: request, avatar: githubAppAvatar)
+            }
+            hairlineDivider
             approvingRow(
                 label: String(localized: "Covers"),
                 value: String(localized: "All repositories of \(request.owner)"),
-                valueFont: Theme.Typography.bodySM
+                valueFont: Theme.Typography.labelLG
             )
             if !normalPermissions.isEmpty {
-                Divider().overlay(Theme.Colors.outlineVariant)
+                hairlineDivider
                 HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
                     Text("Up to")
                         .font(Theme.Typography.labelSM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .padding(.top, Theme.Spacing.gutterXXS)
-                    QuietFlowPermissionChips(permissions: normalPermissions)
+                    BroadPermissionChips(permissions: normalPermissions, emphasisedKeys: [], showsLevels: true)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.horizontal, Theme.Spacing.gutterLG)
                 .padding(.vertical, Theme.Spacing.gutterSM)
             }
-            Divider().overlay(Theme.Colors.outlineVariant)
-            approvingRow(
-                label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlHours)) h"),
-                valueFont: Theme.Typography.bodySM
-            )
-            Divider().overlay(Theme.Colors.outlineVariant)
-            approvingRow(
-                label: String(localized: "GitHub App"),
-                value: appDisplayLine(request) ?? String(localized: "chosen at first token"),
-                valueFont: Theme.Typography.bodySM,
-                valueColor: Theme.Colors.onSurfaceVariant
-            )
-            Text(String(localized: "Requests beyond this ask you again."))
-                .font(Theme.Typography.bodySM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterXS)
-                .background(Theme.Colors.surfaceContainer)
+            coverageFooter
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
+        .modifier(ApprovalCoverageCard())
     }
 
     private func infisicalApprovingCard(_ request: AuthorizationRequest) -> some View {
         VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleInfisical(ttlHours: request.ttlHours))
-                .font(Theme.Typography.labelLG)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterSM)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Theme.Colors.outlineVariant)
-                        .frame(height: Theme.Layout.hairline)
+            ApprovalCoverageHeading(
+                title: UIFormatting.loginApprovingTitleInfisical(ttlHours: request.ttlHours),
+                duration: String(localized: "\(String(request.ttlHours)) h")
+            ) {
+                HStack(spacing: Theme.Spacing.gutterSM) {
+                    providerBadge(request)
+                    Text(request.owner)
+                        .font(Theme.Typography.labelLG)
+                        .foregroundStyle(Theme.Colors.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            hairlineDivider
             approvingRow(
                 label: String(localized: "Covers"),
                 value: UIFormatting.loginInfisicalCoversLine(),
-                valueFont: Theme.Typography.bodySM
+                valueFont: Theme.Typography.labelLG
             )
             if let host = request.infisicalDisplayHost, !host.isEmpty {
-                Divider().overlay(Theme.Colors.outlineVariant)
+                hairlineDivider
                 approvingRow(
                     label: String(localized: "Host"),
                     value: host,
                     valueFont: Theme.Typography.monoSM
                 )
             }
-            Divider().overlay(Theme.Colors.outlineVariant)
-            approvingRow(
-                label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlHours)) h"),
-                valueFont: Theme.Typography.bodySM
-            )
+            coverageFooter
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
+        .modifier(ApprovalCoverageCard())
+    }
+
+    private var coverageFooter: some View {
+        Text("Requests beyond this ask you again.")
+            .font(Theme.Typography.bodySM)
+            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.gutterLG)
+            .padding(.vertical, Theme.Spacing.gutterXS)
+            .background(Theme.Colors.surfaceContainer)
     }
 
     /// Kubernetes primary top: TARGET CLUSTER + Asks for chip (/ request-first).
@@ -404,7 +384,7 @@ struct AuthorizationRequestPanel: View {
     }
 
     private func r2ApprovingCard(_ request: AuthorizationRequest) -> some View {
-        let minutes = request.ttlMinutes ?? R2CredentialMinutes.defaultMinutes
+        let minutes = R2CredentialMinutes.forApproval(request.ttlMinutes)
         return VStack(spacing: 0) {
             Text(UIFormatting.loginApprovingTitleR2(ttlMinutes: minutes))
                 .font(Theme.Typography.labelLG)
@@ -597,72 +577,20 @@ struct AuthorizationRequestPanel: View {
         .clipShape(Capsule())
     }
 
-    /// GitHub primary top: TARGET REPOSITORY headline + PERMISSIONS chips.
     private func githubRequestTop(_ request: AuthorizationRequest) -> some View {
-        let headline = UIFormatting.loginTargetRepositoryHeadline(
-            owner: request.owner,
-            repositories: request.repositories
-        )
-        return VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
-            HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                    Text("Target repository")
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .textCase(.uppercase)
-                    Text(headline.title)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let subtitle = headline.subtitle {
-                        Text(subtitle)
-                            .font(Theme.Typography.bodySM)
-                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                providerBadge(request)
-            }
-            hairlineDivider
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            ApprovalGitHubTrigger(request: request)
             asksForChipRow(request)
         }
     }
 
-    /// Infisical primary top: TARGET IDENTITY + Asks for chip on one row.
     private func infisicalRequestTop(_ request: AuthorizationRequest) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
-            HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                    Text("Target identity")
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .textCase(.uppercase)
-                    Text(request.loginTitleOwner)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                providerBadge(request)
-            }
-            hairlineDivider
-            HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
-                Text("Asks for")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    .textCase(.uppercase)
-                Spacer(minLength: Theme.Spacing.gutterSM)
-                Text(UIFormatting.loginAsksForInfisicalToken())
-                    .font(Theme.Typography.bodySM)
-                    .foregroundStyle(Theme.Colors.onSecondaryContainer)
-                    .padding(.horizontal, Theme.Spacing.gutterSM)
-                    .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(Theme.Colors.secondaryContainer)
-                    .clipShape(Capsule())
-                    .fixedSize(horizontal: true, vertical: true)
-            }
-        }
+        approvingRow(
+            label: String(localized: "Triggered by"),
+            value: UIFormatting.loginAsksForInfisicalToken(),
+            valueFont: Theme.Typography.bodySM
+        )
+        .padding(.horizontal, -Theme.Spacing.gutterLG)
     }
 
     /// Label left, one chip flow right (permission chips; repos live in the headline).
@@ -730,17 +658,10 @@ struct AuthorizationRequestPanel: View {
             .frame(maxWidth: .infinity)
     }
 
-    /// Alias only — prompt forbids App ids.
-    private func appDisplayLine(_ request: AuthorizationRequest) -> String? {
-        if let alias = request.appAlias, !alias.isEmpty { return alias }
-        return nil
-    }
-
     private func approvingRow(
         label: String,
         value: String,
-        valueFont: Font,
-        valueColor: Color = Theme.Colors.onSurface
+        valueFont: Font
     ) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             Text(label)
@@ -749,42 +670,12 @@ struct AuthorizationRequestPanel: View {
             Spacer(minLength: Theme.Spacing.gutterSM)
             Text(value)
                 .font(valueFont)
-                .foregroundStyle(valueColor)
+                .foregroundStyle(Theme.Colors.onSurface)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(3)
         }
         .padding(.horizontal, Theme.Spacing.gutterLG)
         .padding(.vertical, Theme.Spacing.gutterXS)
-    }
-
-    private func reasonBlock(_ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-            HStack {
-                Text("Why (client-supplied reason)")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                Spacer(minLength: Theme.Spacing.gutterSM)
-                Text("Unverified text")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onWarningContainer)
-                    .padding(.horizontal, Theme.Spacing.gutterSM)
-                    .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(Theme.Colors.warningContainer)
-                    .clipShape(Capsule())
-            }
-            Text("“\(reason)”")
-                .font(Theme.Typography.bodyMD)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Theme.Spacing.gutterMD)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
     }
 
     // MARK: - Authorizer variants
@@ -816,6 +707,7 @@ struct AuthorizationRequestPanel: View {
                 Text(
                     UIFormatting.approvalTouchIDDescription(
                         ttlHours: item.request.ttlHours,
+                        ttlMinutes: r2ApprovalMinutes,
                         owner: item.request.owner
                     )
                 )
@@ -854,6 +746,11 @@ struct AuthorizationRequestPanel: View {
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.Colors.primary, lineWidth: Theme.Layout.hairline)
         )
+    }
+
+    private var r2ApprovalMinutes: Int? {
+        guard case .r2 = item.request.subject else { return nil }
+        return R2CredentialMinutes.forApproval(item.request.ttlMinutes)
     }
 
     private func phoneAuthorizer(code: String) -> some View {
@@ -1054,26 +951,140 @@ struct FlowNameChips: View {
     }
 }
 
-/// Normal-tier chips in the approving block: quieter than request chips.
-struct QuietFlowPermissionChips: View {
-    let permissions: [String: String]
+/// Identity captured by the broker for the pending request; a deferred choice has no app avatar.
+struct ApprovalGitHubAppIdentity: View {
+    let request: AuthorizationRequest
+    let avatar: Data?
+
+    private var displayName: String {
+        if let alias = request.appAlias, !alias.isEmpty { return alias }
+        if request.appID != nil { return String(localized: "No alias") }
+        return String(localized: "chosen at first token")
+    }
 
     var body: some View {
-        ChipFlowLayout(spacing: Theme.Spacing.gutterXS) {
-            ForEach(permissions.keys.sorted(), id: \.self) { key in
-                Text(UIFormatting.permissionChipText(name: key, level: permissions[key] ?? ""))
-                    .font(Theme.Typography.monoSM)
+        HStack(spacing: Theme.Spacing.gutterXS) {
+            GitHubAppAvatarMark(data: request.appID == nil ? nil : avatar, side: Theme.Layout.githubAppAvatarSide)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                Text("GitHub App")
+                    .font(Theme.Typography.labelSM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    .padding(.horizontal, Theme.Spacing.gutterSM)
-                    .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(Theme.Colors.surfaceContainer)
-                    .overlay(
-                        Capsule()
-                            .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-                    )
-                    .clipShape(Capsule())
-                    .fixedSize(horizontal: true, vertical: true)
+                Text(displayName)
+                    .font(Theme.Typography.labelLG)
+                    .foregroundStyle(Theme.Colors.onSurface)
+                    .lineLimit(2)
             }
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct ApprovalGitHubTrigger: View {
+    let request: AuthorizationRequest
+
+    var body: some View {
+        let headline = UIFormatting.loginTargetRepositoryHeadline(owner: request.owner, repositories: request.repositories)
+        return LabeledContent {
+            VStack(alignment: .trailing, spacing: Theme.Spacing.gutterXXS) {
+                Text(headline.title)
+                    .font(Theme.Typography.monoSM)
+                    .foregroundStyle(Theme.Colors.onSurface)
+                if let subtitle = headline.subtitle {
+                    Text(subtitle)
+                        .font(Theme.Typography.bodySM)
+                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                }
+            }
+            .multilineTextAlignment(.trailing)
+        } label: {
+            Text("Triggered by")
+                .font(Theme.Typography.labelSM)
+                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+        }
+    }
+}
+
+struct ApprovalCoverageHeading<Source: View>: View {
+    let title: String
+    let duration: String
+    @ViewBuilder let source: () -> Source
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+            HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
+                Text("What approving grants")
+                    .font(Theme.Typography.labelSM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                Spacer(minLength: Theme.Spacing.gutterXS)
+                LabeledContent("Valid for") {
+                    Text(duration)
+                        .font(Theme.Typography.labelLG)
+                        .foregroundStyle(Theme.Colors.onPrimary)
+                        .monospacedDigit()
+                        .padding(.horizontal, Theme.Spacing.gutterSM)
+                        .padding(.vertical, Theme.Spacing.gutterXXS)
+                        .background(Theme.Colors.primary)
+                        .clipShape(Capsule())
+                }
+                .font(Theme.Typography.labelSM)
+                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            Text(title)
+                .font(Theme.Typography.headlineMD)
+                .foregroundStyle(Theme.Colors.onSurface)
+                .fixedSize(horizontal: false, vertical: true)
+            source()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Spacing.gutterLG)
+    }
+}
+
+struct ApprovalCoverageCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Colors.card)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    .stroke(Theme.Colors.primary, lineWidth: Theme.Layout.hairline)
+            )
+    }
+}
+
+struct ApprovalClientReason: View {
+    let reason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            HStack {
+                Text("Why (client-supplied reason)")
+                    .font(Theme.Typography.labelSM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                Spacer(minLength: Theme.Spacing.gutterSM)
+                Text("Unknown")
+                    .font(Theme.Typography.labelSM)
+                    .foregroundStyle(Theme.Colors.onWarningContainer)
+                    .padding(.horizontal, Theme.Spacing.gutterSM)
+                    .padding(.vertical, Theme.Spacing.gutterXXS)
+                    .background(Theme.Colors.warningContainer)
+                    .clipShape(Capsule())
+            }
+            Text(verbatim: "“\(reason)”")
+                .font(Theme.Typography.bodyMD)
+                .foregroundStyle(Theme.Colors.onSurface)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Theme.Spacing.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.surfaceContainerLow)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+        )
     }
 }

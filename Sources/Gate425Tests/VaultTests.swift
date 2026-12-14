@@ -227,6 +227,46 @@ struct VaultTests {
         #expect(harness.store.storeCalls == 0)
     }
 
+    @Test func failedRotationKeepsReadableKeyAndOriginalRecord() async throws {
+        let harness = Harness()
+        let old = try await harness.vault.importKey(
+            pem: Fixture.secret(Fixture.pem(Fixture.rsa2048, label: "RSA PRIVATE KEY")),
+            appID: "12", alias: "original", authorization: Fixture.authorization()
+        )
+        let replacement = Fixture.secret(Fixture.pem(Fixture.makeRSA(bits: 2048), label: "RSA PRIVATE KEY"))
+        let authorization = Fixture.authorization()
+        harness.store.loadFailure = .authorizationRequired
+        await #expect(throws: VaultError.authorizationRequired) {
+            try await harness.vault.importKey(pem: replacement, appID: "12", alias: "new", authorization: authorization)
+        }
+        #expect(authorization.isInvalidated)
+        #expect(replacement.isZeroed)
+        #expect(harness.configStore.apps() == [old])
+        #expect(harness.store.accounts == [old.keychainAccount])
+        harness.store.loadFailure = nil
+        try await harness.vault.load(authorization: Fixture.authorization())
+        #expect(harness.store.storedDER == Fixture.rsa2048)
+    }
+
+    @Test func failedRemovalOfOldKeyRollsBackRotation() async throws {
+        let harness = Harness()
+        let old = try await harness.vault.importKey(
+            pem: Fixture.secret(Fixture.pem(Fixture.rsa2048, label: "RSA PRIVATE KEY")),
+            appID: "12", alias: "original", authorization: Fixture.authorization()
+        )
+        harness.store.refuseDelete(account: old.keychainAccount)
+        await #expect(throws: VaultError.keychain(errSecIO)) {
+            try await harness.vault.importKey(
+                pem: Fixture.secret(Fixture.pem(Fixture.makeRSA(bits: 2048), label: "RSA PRIVATE KEY")),
+                appID: "12", alias: "new", authorization: Fixture.authorization()
+            )
+        }
+        #expect(harness.configStore.apps() == [old])
+        #expect(harness.store.accounts == [old.keychainAccount])
+        try await harness.vault.load(authorization: Fixture.authorization())
+        #expect(harness.store.storedDER == Fixture.rsa2048)
+    }
+
     @Test func failedReadBackDeletesTheStoredItemAndSavesNoConfig() async {
         let harness = Harness()
         harness.store.loadFailure = .authorizationRequired
@@ -452,6 +492,7 @@ private final class InMemoryKeyStore: KeyStore, @unchecked Sendable {
     private var loadedAccounts: [String] = []
     private var stores = 0
     private var failure: VaultError?
+    private var blockedDelete: String?
 
     /// The one stored item's DER; `nil` when none (or several) are stored.
     var storedDER: Data? { lock.withLock { items.count == 1 ? items.values.first : nil } }
@@ -465,7 +506,7 @@ private final class InMemoryKeyStore: KeyStore, @unchecked Sendable {
         set { lock.withLock { failure = newValue } }
     }
 
-    func store(pkcs1DER: SecretBytes, account: String) throws {
+    func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let copy = pkcs1DER.withUnsafeBytes { Data($0) }
         lock.withLock {
             stores += 1
@@ -483,8 +524,15 @@ private final class InMemoryKeyStore: KeyStore, @unchecked Sendable {
         }
     }
 
+    func refuseDelete(account: String) {
+        lock.withLock { blockedDelete = account }
+    }
+
     func delete(account: String) throws {
-        lock.withLock { items[account] = nil }
+        try lock.withLock {
+            if account == blockedDelete { throw VaultError.keychain(errSecIO) }
+            items[account] = nil
+        }
     }
 
     func exists(account: String) throws -> Bool {

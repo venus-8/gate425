@@ -51,6 +51,13 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
         // Orphan client-certificate identities left by a crashed process.
         KubernetesIdentityPool.process.sweepStale()
         KubernetesImportedIdentity.sweepAbandonedFiles()
+#if GATE425_STORE
+        let walletSecrets: (any WalletSecretSource)? = nil
+        let walletMinter: Broker.WalletMinterFactory? = nil
+#else
+        let walletSecrets: (any WalletSecretSource)? = KeychainWalletSecretSource(store: keyStore)
+        let walletMinter: Broker.WalletMinterFactory? = { WalletMinter(credential: $0, grantEndsAt: $1) }
+#endif
         let broker = Broker(
             policy: PolicyLoader.load(from: .main),
             // Shipping legs are Touch ID only; phone deferred. Local biometry waits
@@ -100,11 +107,9 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
                     policyCeiling: PolicyLoader.load(from: .main).grant.maxR2TTLMinutes
                 )
             },
-            wallets: { WalletStore().wallets() },
-            walletSecrets: KeychainWalletSecretSource(store: keyStore),
-            makeWalletMinter: { credential, grantEndsAt in
-                WalletMinter(credential: credential, grantEndsAt: grantEndsAt)
-            },
+            wallets: { WalletBuild.enabled ? WalletStore().wallets() : [] },
+            walletSecrets: walletSecrets,
+            makeWalletMinter: walletMinter,
             kvSources: { KVSourceStore().sources() },
             kvSecrets: KeychainKVSecretSource(store: keyStore),
             historyRefusals: StoreHistoryRefusalSink(store: historyStore)
@@ -240,24 +245,19 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings Check: Touch ID, JWT, `GET /app`, installations, mint+revoke a test token.
     /// Keys leave memory afterwards when no GitHub grant holds them. An Infisical grant does not.
     /// Phone-sealed Apps short-circuit.
-    /// Stores the report in ``checkStore`` when the App's fingerprint is known.
-    func checkGitHubApp(id: GitHubAppRecord.ID) async -> GitHubAppCheckReport {
+    /// Records a Check only while its App and signing key are current.
+    func checkGitHubApp(id: GitHubAppRecord.ID) async -> GitHubAppCheckReport? {
         let client = GitHubAPIClient(session: GitHubAPIClient.makeSession())
         let broker = self.broker
-        let report = await GitHubAppCheck.run(
+        guard let report = await GitHubAppCheck.run(
             id: id,
             vault: vault,
             client: client,
             // Key lives in GitHubAppCheck; wrap here so the Touch ID sheet is localized.
             confirm: { await Self.confirmWithTouchID(reason: String(localized: "Check GitHub App in gate425")) },
             hasLiveGrant: { await broker.hasLiveGitHubGrant() }
-        )
-        if let app = await vault.apps().first(where: { $0.id == id }),
-           let fingerprint = app.keyFingerprintSHA256
-        {
-            checkStore.store(id: id, report: report, fingerprint: fingerprint)
-        }
-        return report
+        ) else { return nil }
+        return checkStore.record(report, matching: VaultConfigStore().apps())
     }
 
     /// A fresh biometrics-only context evaluated for the import; `nil` when refused or unavailable.

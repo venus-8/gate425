@@ -4,7 +4,7 @@ import Foundation
 /// and data-protection keychain as GitHub App keys. Account =
 /// `record.keychainAccount` (`infisical-identity.<uuid>`).
 protocol InfisicalSecretSource: Sendable {
-    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord) throws
+    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord, authorization: VaultAuthorization?) throws
     /// Reads with `authorization`'s already-evaluated `LAContext` (`interactionNotAllowed`),
     /// exactly like a GitHub key load.
     func load(for record: InfisicalIdentityRecord, authorization: VaultAuthorization) throws -> InfisicalCredential
@@ -20,10 +20,10 @@ struct KeychainInfisicalSecretSource: InfisicalSecretSource {
         self.store = store
     }
 
-    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord) throws {
+    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount)
+        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
     }
 
     func load(for record: InfisicalIdentityRecord, authorization: VaultAuthorization) throws -> InfisicalCredential {

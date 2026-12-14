@@ -14,7 +14,7 @@ struct R2CredentialProcessTests {
         let expiresAt = now.addingTimeInterval(15 * 60)
         let clock = R2TestClock(date: now)
         let minter = R2CredentialMinter(credential: credential, clock: clock, grantEndsAt: expiresAt)
-        let handed = try await minter.temporaryCredential()
+        let handed = try await minter.temporaryCredential(grantEndsAt: expiresAt)
 
         #expect(handed.accessKeyId == "AKIAPARENT")
         #expect(handed.secretAccessKey == "parent-hmac-secret")
@@ -41,14 +41,42 @@ struct R2CredentialProcessTests {
         let clock = R2TestClock(date: Date(timeIntervalSince1970: 1_700_000_000))
         let ends = Date(timeIntervalSince1970: 1_700_000_900)
         let minter = R2CredentialMinter(credential: credential, clock: clock, grantEndsAt: ends)
-        let first = try await minter.temporaryCredential()
-        let second = try await minter.temporaryCredential()
+        let first = try await minter.temporaryCredential(grantEndsAt: ends)
+        let second = try await minter.temporaryCredential(grantEndsAt: ends)
         #expect(first == second)
         #expect(first.accessKeyId == "AKIAFIXTURE")
         #expect(first.secretAccessKey == "fixture-parent-secret")
         await minter.endGrant()
         await #expect(throws: R2ProviderError.grantEnded) {
-            _ = try await minter.temporaryCredential()
+            _ = try await minter.temporaryCredential(grantEndsAt: ends)
+        }
+    }
+
+    /// #375: the broker extends a live grant and passes its current end on every call. The minter
+    /// was built with the original end and cached its credential with that `Expiration`, so after
+    /// an extension `aws_credential` returned an `Expiration` in the past under a live grant.
+    @Test func minterFollowsBrokerGrantEndAfterExtension() async throws {
+        let credential = try R2Fixture.credential()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = R2TestClock(date: start)
+        let originalEnd = start.addingTimeInterval(3600)
+        let extendedEnd = start.addingTimeInterval(4 * 3600)
+        let minter = R2CredentialMinter(credential: credential, clock: clock, grantEndsAt: originalEnd)
+        let first = try await minter.temporaryCredential(grantEndsAt: originalEnd)
+        #expect(first.expiration == originalEnd)
+
+        let extended = try await minter.temporaryCredential(grantEndsAt: extendedEnd)
+        #expect(extended.expiration == extendedEnd)
+        #expect(extended.accessKeyId == first.accessKeyId)
+        #expect(extended.secretAccessKey == first.secretAccessKey)
+
+        // A smaller end passed later never shrinks the minter's end.
+        let later = try await minter.temporaryCredential(grantEndsAt: originalEnd)
+        #expect(later.expiration == extendedEnd)
+
+        await minter.endGrant()
+        await #expect(throws: R2ProviderError.grantEnded) {
+            _ = try await minter.temporaryCredential(grantEndsAt: extendedEnd.addingTimeInterval(3600))
         }
     }
 }

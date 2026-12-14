@@ -18,6 +18,16 @@ struct GateRelayCoordinatorTests {
         private(set) var sessionKeys: [ApprovalSessionKey] = []
         private(set) var sent: [(connection: ApprovalConnectionID, envelope: ApprovalEnvelope)] = []
         private(set) var closed: [ApprovalConnectionID] = []
+        var onReply: ((ApprovalEnvelope) -> Void)?
+        private var negotiated = Set<ApprovalConnectionID>()
+
+        func enableRelayHostFrames(_ connection: ApprovalConnectionID) {
+            negotiated.insert(connection)
+        }
+
+        func replyLimit(_ connection: ApprovalConnectionID) -> ApprovalFraming.Limit {
+            negotiated.contains(connection) ? .relayReply : .standard
+        }
         private(set) var pairingAcceptedMacClients = false
 
         func start(macID: String, macName: String, sessionKeys: [ApprovalSessionKey]) {
@@ -32,6 +42,7 @@ struct GateRelayCoordinatorTests {
         func stopPairing() {}
         func send(_ envelope: ApprovalEnvelope, to connection: ApprovalConnectionID) {
             sent.append((connection, envelope))
+            if envelope.type == .relayReply { onReply?(envelope) }
         }
         func sendThenClose(_ envelope: ApprovalEnvelope, to connection: ApprovalConnectionID) {
             sent.append((connection, envelope))
@@ -264,7 +275,8 @@ struct GateRelayCoordinatorTests {
         relay: PairedRelay,
         macID: String,
         role: String? = ApprovalRelayWire.role,
-        badProof: Bool = false
+        badProof: Bool = false,
+        largeFrames: Bool? = nil
     ) throws -> ApprovalConnectionID {
         let id = transport.connect(identity: relay.relayID.uuidString)
         let hello = try #require(transport.lastSent(to: id))
@@ -277,9 +289,59 @@ struct GateRelayCoordinatorTests {
             macID: macID,
             deviceName: nil
         )
+        #expect(hello.relayLargeFrames == true)
+        #expect(transport.replyLimit(id) == .standard)
+        attach.relayLargeFrames = largeFrames
         attach.role = role
         transport.onEnvelope?(id, attach)
         return id
+    }
+
+    @Test(arguments: [false, true])
+    func negotiatedKVRepliesAndLegacyFallback(upgraded: Bool) async throws {
+        let relay = makeRelay()
+        let transport = FakeTransport()
+        let broker = FakeBroker()
+        let coordinator = GateRelayCoordinator(
+            transport: transport, store: InMemoryPairedRelayStore(relays: [relay]),
+            broker: broker, macID: "mac-id", macName: "gate", linkClock: ManualClock()
+        )
+        coordinator.start()
+        defer { coordinator.stop() }
+
+        let rejected = try attach(transport: transport, relay: relay, macID: "mac-id", badProof: true, largeFrames: true)
+        #expect(transport.closed.contains(rejected))
+        #expect(transport.replyLimit(rejected) == .standard)
+        let id = try attach(transport: transport, relay: relay, macID: "mac-id", largeFrames: upgraded ? true : nil)
+        let limit = transport.replyLimit(id)
+        #expect(limit == (upgraded ? .relayReply : .standard))
+
+        let args = ValidatedKVEnvArguments(selector: .source("fixture"), keys: ["KEY"]).wireArgs
+        let call = try #require(ApprovalRelayWire.relayCall(
+            callID: "kv", op: "kv_env", args: try AgentJSONCoding.encode(args),
+            identity: RelayWireIdentity(key: "fixture", kind: "agentCLI", displayName: "test"), reason: "test"
+        ))
+        let result = KVEnvReply(
+            sourceName: "fixture", uid: "kv_test", secrets: ["KEY": String(repeating: "/", count: 13 * 1024)], missing: []
+        ).json
+        broker.kvResult = .success(result)
+        let response = await withCheckedContinuation { continuation in
+            transport.onReply = { continuation.resume(returning: $0) }
+            transport.onEnvelope?(id, call)
+        }
+        let frame = try ApprovalFraming.encode(response, limit: limit)
+        var decoder = ApprovalFraming.Decoder()
+        let reply = try #require(try decoder.pop(frame, limit: limit))
+        #expect(reply.callID == "kv")
+        if upgraded {
+            let data = try #require(reply.relayResult)
+            #expect(try AgentJSONCoding.decode(AgentJSON.self, from: data) == result)
+        } else {
+            let error = try #require(reply.relayError)
+            let fields = try JSONDecoder().decode([String: String].self, from: error)
+            #expect(fields["code"] == "protocol_error")
+            #expect(fields["message"]?.contains("16384") == true)
+        }
     }
 
     @Test func attachGoodProofKeepsConnection() throws {

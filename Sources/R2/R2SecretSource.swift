@@ -4,7 +4,7 @@ import Foundation
 /// data-protection keychain as an Infisical identity. Account =
 /// `record.keychainAccount` (`r2-profile.<uuid>`).
 protocol R2SecretSource: Sendable {
-    func store(_ credential: R2Credential, for record: R2ProfileRecord) throws
+    func store(_ credential: R2Credential, for record: R2ProfileRecord, authorization: VaultAuthorization?) throws
     /// Reads with `authorization`'s already-evaluated `LAContext` (`interactionNotAllowed`).
     func load(for record: R2ProfileRecord, authorization: VaultAuthorization) throws -> R2Credential
     func remove(for record: R2ProfileRecord) throws
@@ -19,10 +19,10 @@ struct KeychainR2SecretSource: R2SecretSource {
         self.store = store
     }
 
-    func store(_ credential: R2Credential, for record: R2ProfileRecord) throws {
+    func store(_ credential: R2Credential, for record: R2ProfileRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount)
+        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
     }
 
     func load(for record: R2ProfileRecord, authorization: VaultAuthorization) throws -> R2Credential {

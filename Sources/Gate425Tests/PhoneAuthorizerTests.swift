@@ -589,7 +589,7 @@ final class MemoryKeyStore: KeyStore, @unchecked Sendable {
     /// Puts an item in place as an earlier build left it (no vault call).
     func seed(_ data: Data, account: String) { lock.withLock { items[account] = data } }
 
-    func store(pkcs1DER: SecretBytes, account: String) throws {
+    func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let copy = pkcs1DER.withUnsafeBytes { Data($0) }
         lock.withLock { items[account] = copy }
     }

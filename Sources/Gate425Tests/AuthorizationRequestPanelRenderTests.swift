@@ -10,6 +10,15 @@ import Testing
 /// Light theme only.
 @MainActor
 struct AuthorizationRequestPanelRenderTests {
+    private var sampleAvatar: Data? {
+        ImageRenderer(content: Image(systemName: "bolt.shield.fill")
+            .font(Theme.Typography.headlineMD)
+            .foregroundStyle(Theme.Colors.onPrimary)
+            .frame(width: Theme.Layout.githubAppAvatarSide, height: Theme.Layout.githubAppAvatarSide)
+            .background(Theme.Colors.primary))
+            .nsImage?.tiffRepresentation
+    }
+
     @Test func rendersLoginSheetLightStates() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("gate425-approval-panel", isDirectory: true)
@@ -137,7 +146,7 @@ struct AuthorizationRequestPanelRenderTests {
                     ttlHours: 4,
                     unverifiedReason: "asks-for layout fixture",
                     appID: "6040886",
-                    appAlias: "hisako-ai-4"
+                    appAlias: "acme-build-app"
                 ),
                 startedAt: started,
                 deadline: started.addingTimeInterval(180),
@@ -147,6 +156,7 @@ struct AuthorizationRequestPanelRenderTests {
                 item: sample,
                 bindingCode: nil,
                 showsHeader: true,
+                githubAppAvatar: sampleAvatar,
                 biometryAvailable: true,
                 isVerifying: false,
                 onAllow: {},
@@ -345,6 +355,7 @@ struct AuthorizationRequestPanelRenderTests {
                 item: sample,
                 bindingCode: nil,
                 showsHeader: true,
+                githubAppAvatar: sampleAvatar,
                 biometryAvailable: true,
                 isVerifying: false,
                 initiallyUnderstood: item.understood,

@@ -20,9 +20,9 @@ struct MCPParameterDisplayRow: Equatable, Identifiable {
 
 /// Client presets for the Connect snippet switcher (Stitch screen 6). Snippets point at the
 /// installed app’s embedded `gate425`; product names are fixed labels, not localized data.
-/// Codex is omitted: its CLI register shape was not verified on this machine.
 enum MCPClientPreset: String, CaseIterable, Identifiable {
     case claudeCode
+    case codex
     case cursor
     case grok
     case json
@@ -43,6 +43,7 @@ enum MCPClientPreset: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .claudeCode: String(localized: "Claude Code")
+        case .codex: "Codex"
         case .cursor: String(localized: "Cursor")
         case .grok: String(localized: "Grok")
         case .json: String(localized: "JSON")
@@ -52,6 +53,7 @@ enum MCPClientPreset: String, CaseIterable, Identifiable {
     var hint: String {
         switch self {
         case .claudeCode: String(localized: "Run once in Terminal")
+        case .codex: String(localized: "Run once in Terminal")
         case .cursor: String(localized: "Add to ~/.cursor/mcp.json")
         // Grok also scans ~/.claude.json when [compat.claude] mcps is on (default); a Claude Code user-scope add can already cover it.
         case .grok: String(localized: "Run once in Terminal. Also loads MCP servers from ~/.claude.json ([compat.claude]).")
@@ -63,6 +65,8 @@ enum MCPClientPreset: String, CaseIterable, Identifiable {
         switch self {
         case .claudeCode:
             "claude mcp add --scope user gate425 -- \(Self.installedBinaryPath) mcp"
+        case .codex:
+            "codex mcp add gate425 -- \(Self.installedBinaryPath) mcp"
         case .cursor:
             "\"gate425\": { \"command\": \"\(Self.installedBinaryPath)\", \"args\": [\"mcp\"] }"
         // Form follows `grok mcp add --help`.

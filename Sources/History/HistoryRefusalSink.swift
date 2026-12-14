@@ -20,6 +20,7 @@ struct HistoryRefusalRecord: Sendable, Equatable {
     /// `denied` / `timedOut` / `failed` (``HistoryOutcome``).
     let outcome: String
     let errorCode: String?
+    let walletOperation: WalletAuditOperation?
 }
 
 /// Broker-facing sink for refusal history rows. Sync like ``AuditSink``; disk work is async inside.

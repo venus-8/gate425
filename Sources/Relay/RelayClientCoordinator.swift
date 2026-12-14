@@ -12,9 +12,9 @@ import os
 @Observable
 final class RelayClientCoordinator {
     static let unreachableSeconds: TimeInterval = 5
-    /// Connected call budget: free approval wait + client slack (never hangs at 180 alone).
+    /// Allow two five-second connection phases and five seconds for local socket work.
     static let attachedCallSeconds: TimeInterval =
-        ApprovalWait.defaultSeconds + ApprovalWait.clientSlackSeconds
+        ApprovalWait.maximumSeconds + ApprovalWait.clientSlackSeconds - 3 * unreachableSeconds
     /// First retry delay after a failed maintain attempt; doubles up to ``maxBackoffSeconds``.
     static let initialBackoffSeconds: TimeInterval = 2
     static let maxBackoffSeconds: TimeInterval = 60
@@ -214,15 +214,14 @@ final class RelayClientCoordinator {
                 let budget = Self.attachedCallSeconds
                 let deadline = linkClock.schedule(
                     at: linkClock.now.addingTimeInterval(budget)
-                ) { [weak self] in
-                    // Per-call budget only; other concurrent calls on this session stay open.
-                    guard !settled else { return }
-                    self?.session?.cancelCall(callID: callID, with: .noAnswer)
+                ) { [weak session] in
+                    // A responsive session can still miss a call deadline.
                     guard !settled else { return }
                     settled = true
+                    session?.cancelCall(callID: callID, with: .noAnswer)
                     continuation.resume(returning: .failure(RelayForwardFailure(
-                        code: .gateUnreachable,
-                        message: Self.unreachableMessage(gateName: gate.gateName)
+                        code: .timeout,
+                        message: "The gate did not return this call in time. Its outcome is unknown."
                     )))
                 }
                 session.call(
@@ -255,6 +254,15 @@ final class RelayClientCoordinator {
                                 message: "The gate's reply was not valid JSON."
                             )))
                         }
+                    case .failure(.requestTooLarge(let limit)):
+                        continuation.resume(returning: .failure(RelayForwardFailure(
+                            code: .protocolError,
+                            message: "Relay request exceeds the \(limit)-byte limit."
+                        )))
+                    case .failure(.malformed):
+                        continuation.resume(returning: .failure(RelayForwardFailure(
+                            code: .protocolError, message: "Malformed relay message."
+                        )))
                     case .failure:
                         continuation.resume(returning: .failure(RelayForwardFailure(
                             code: .gateUnreachable,

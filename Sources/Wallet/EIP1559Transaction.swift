@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import Foundation
 import P256K
 
@@ -159,3 +160,4 @@ enum WeiAmount {
         return Data(bytes)
     }
 }
+#endif

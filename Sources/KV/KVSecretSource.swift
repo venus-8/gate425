@@ -4,7 +4,7 @@ import Foundation
 /// (`app.gate425.vault`), biometric ACL and data-protection keychain as GitHub App keys and
 /// Infisical credentials; account = `record.keychainAccount` (`kv-source.<uuid>`).
 protocol KVSecretSource: Sendable {
-    func store(_ credential: KVCredential, for record: KVSourceRecord) throws
+    func store(_ credential: KVCredential, for record: KVSourceRecord, authorization: VaultAuthorization?) throws
     /// Reads with `authorization`'s already-evaluated `LAContext` (`authorizationRequired` when it
     /// does not satisfy the item's ACL), exactly like a GitHub key load.
     func load(for record: KVSourceRecord, authorization: VaultAuthorization) throws -> KVCredential
@@ -21,10 +21,10 @@ struct KeychainKVSecretSource: KVSecretSource {
         self.store = store
     }
 
-    func store(_ credential: KVCredential, for record: KVSourceRecord) throws {
+    func store(_ credential: KVCredential, for record: KVSourceRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount)
+        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
     }
 
     func load(for record: KVSourceRecord, authorization: VaultAuthorization) throws -> KVCredential {

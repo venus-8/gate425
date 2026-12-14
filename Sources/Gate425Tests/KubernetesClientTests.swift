@@ -105,6 +105,23 @@ struct KubernetesClientTests {
         }
     }
 
+    @Test func importTargetVerifierRejectsTokenExpiringNow() async throws {
+        let harness = makeHarness()
+        let stamp = KubernetesTimestamp.string(harness.clock.instant)
+        KubernetesStubURLProtocol.setHandler { _ in
+            .json(200, #"{"status":{"token":"expired-fixture","expirationTimestamp":"\#(stamp)"}}"#)
+        }
+
+        await #expect(throws: KubernetesProviderError.upstream(
+            status: 200,
+            message: "token expirationTimestamp is already expired"
+        )) {
+            try await KubernetesImportTargetVerifier.verify(try KubernetesFixtures.bearer()) { _ in
+                harness.client
+            }
+        }
+    }
+
     @Test func importTargetVerifierSurfacesNotFound() async throws {
         let harness = makeHarness()
         KubernetesStubURLProtocol.setHandler { _ in
@@ -231,6 +248,102 @@ struct KubernetesClientTests {
             _ = try await minter.token(expirationSeconds: 100)
         }
         #expect(calls.value == 1)
+    }
+
+    /// #373: the broker extends a live grant (`ttl_hours`) and passes its current end on every call.
+    /// The minter was built with the original 1 h end; past it, the cached token has expired and
+    /// the old end leaves under 600 s, so a mint that ignored the extension was refused forever.
+    @Test func minterFollowsBrokerGrantEndAfterExtension() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        let calls = KubernetesCounter()
+        KubernetesStubURLProtocol.setHandler { request in
+            let n = calls.increment()
+            let body = Self.jsonObject(from: request) ?? [:]
+            let spec = body["spec"] as? [String: Any] ?? [:]
+            let seconds = spec["expirationSeconds"] as? Int ?? 0
+            let expiry = KubernetesTimestamp.string(clock.instant.addingTimeInterval(TimeInterval(seconds)))
+            return .json(200, #"{"status":{"token":"tok-\#(n)","expirationTimestamp":"\#(expiry)"}}"#)
+        }
+        let originalEnd = start.addingTimeInterval(3600)
+        let extendedEnd = start.addingTimeInterval(4 * 3600)
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: originalEnd
+        )
+        let first = try await minter.token(expirationSeconds: nil, grantEndsAt: originalEnd)
+        #expect(first.token == "tok-1")
+        // The first token expires at start+3540. At start+3560 it is gone and 40 s remain to the
+        // original end: the old end alone refuses with "under 600 seconds".
+        clock.instant = start.addingTimeInterval(3560)
+        let second = try await minter.token(expirationSeconds: nil, grantEndsAt: extendedEnd)
+        #expect(second.token == "tok-2")
+        #expect(calls.value == 2)
+        #expect(second.expiresAt > originalEnd)
+
+        // A smaller end passed later never shrinks the minter's end: the extended window stays.
+        clock.instant = start.addingTimeInterval(3560 + 3540 - 100)
+        let third = try await minter.token(expirationSeconds: nil, grantEndsAt: originalEnd)
+        #expect(third.token == "tok-3")
+        #expect(third.expiresAt > originalEnd)
+        #expect(calls.value == 3)
+    }
+
+    @Test func expiredFirstMintIsRejectedAndNextMintCanBeCached() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        let calls = KubernetesCounter()
+        KubernetesStubURLProtocol.setHandler { _ in
+            if calls.increment() == 1 {
+                let expired = KubernetesTimestamp.string(start.addingTimeInterval(-1))
+                return .json(200, #"{"status":{"token":"expired-fixture","expirationTimestamp":"\#(expired)"}}"#)
+            }
+            let valid = KubernetesTimestamp.string(start.addingTimeInterval(1_800))
+            return .json(200, #"{"status":{"token":"valid-fixture","expirationTimestamp":"\#(valid)"}}"#)
+        }
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(3_600)
+        )
+
+        await #expect(throws: KubernetesProviderError.upstream(
+            status: 200,
+            message: "token expirationTimestamp is already expired"
+        )) {
+            _ = try await minter.token()
+        }
+        let valid = try await minter.token()
+        #expect(valid.token == "valid-fixture")
+        #expect(try await minter.token() == valid)
+        #expect(calls.value == 2)
+    }
+
+    @Test func minterRejectsExpiryAtReceiptEvenIfClientAcceptedEarlier() async throws {
+        let expiry = Date(timeIntervalSince1970: 1_800_000_000)
+        let harness = makeHarness(clock: KubernetesTestClock(expiry.addingTimeInterval(-1)))
+        KubernetesStubURLProtocol.setHandler { _ in
+            let stamp = KubernetesTimestamp.string(expiry)
+            return .json(200, #"{"status":{"token":"expired-fixture","expirationTimestamp":"\#(stamp)"}}"#)
+        }
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: KubernetesTestClock(expiry),
+            grantEndsAt: expiry.addingTimeInterval(3_600)
+        )
+
+        await #expect(throws: KubernetesProviderError.upstream(
+            status: 200,
+            message: "token expirationTimestamp is already expired"
+        )) {
+            _ = try await minter.token()
+        }
     }
 
     @Test func expiryAfterGrantEndIsNeitherCachedNorReturned() async throws {

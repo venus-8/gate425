@@ -103,6 +103,7 @@ struct BrokerRequestHandler: AgentRequestHandling {
             case .failure(let failure):
                 return .failure(id: request.id, code: failure.code, message: failure.message)
             }
+#if !GATE425_STORE
         case AgentOp.walletAddress:
             let arguments: ValidatedWalletAddressArguments
             do {
@@ -131,6 +132,7 @@ struct BrokerRequestHandler: AgentRequestHandling {
             case .failure(let failure):
                 return .failure(id: request.id, code: failure.code, message: failure.message)
             }
+#endif
         case AgentOp.kvEnv:
             let arguments: ValidatedKVEnvArguments
             do {

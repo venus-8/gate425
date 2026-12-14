@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 /// Official BIP-39 English wordlist (2048 words). Do not edit by hand.
 enum BIP39English {
     static let words: [String] = [
@@ -2051,3 +2052,4 @@ enum BIP39English {
     "zoo",
     ]
 }
+#endif

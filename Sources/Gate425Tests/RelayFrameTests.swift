@@ -82,4 +82,64 @@ struct RelayFrameTests {
         #expect(ApprovalPairing.relayPairingServiceType == "_gate425-pair._tcp")
         #expect(ApprovalPairing.maximumPairedRelays == 5)
     }
+
+    @Test func maximumKVKeysFitRelay() throws {
+        let keys = (0..<100).map { String(repeating: "K", count: 126) + String(format: "%02d", $0) }
+        let args = ValidatedKVEnvArguments(selector: .source("fixture"), keys: keys).wireArgs
+        #expect(try ValidatedKVEnvArguments.parse(args).keys == keys)
+        let data = try JSONEncoder().encode(args)
+        #expect(data.count < AgentFrame.requestCap)
+        let call = ApprovalRelayWire.relayCall(
+            callID: "kv", op: "kv_env", args: data,
+            identity: RelayWireIdentity(key: "k", kind: "agentCLI", displayName: "test"),
+            limit: .relayCall
+        )
+        #expect(call != nil)
+        let frame = try ApprovalFraming.encode(#require(call), limit: .relayCall)
+        var decoder = ApprovalFraming.Decoder()
+        let attach = try ApprovalFraming.encode(ApprovalEnvelope(type: .attach))
+        #expect(try decoder.pop(attach + frame)?.type == .attach)
+        #expect(try decoder.pop(limit: .relayCall)?.relayArgs == data)
+        var unauthenticated = ApprovalFraming.Decoder()
+        #expect(throws: ApprovalFraming.FramingError.frameTooLarge) {
+            try unauthenticated.append(frame.prefix(4))
+        }
+    }
+
+    @Test func largeKVReplyFitsRelay() throws {
+        let reply = KVEnvReply(
+            sourceName: "fixture", uid: "kv_test",
+            secrets: ["KEY": String(repeating: "x", count: 13 * 1024)], missing: []
+        )
+        let data = try JSONEncoder().encode(reply.json)
+        #expect(data.count < AgentFrame.responseCap)
+        let envelope = ApprovalRelayWire.relayReply(callID: "kv", result: data, limit: .relayReply)
+        #expect(envelope != nil)
+        let frame = try ApprovalFraming.encode(#require(envelope), limit: .relayReply)
+        var decoder = ApprovalFraming.Decoder()
+        #expect(try decoder.pop(frame, limit: .relayReply)?.relayResult == data)
+    }
+
+    @Test func fullAgentPayloadsFitEvenWithSlashHeavyBase64() throws {
+        let request = Data(repeating: 0xff, count: AgentFrame.requestCap)
+        let reply = Data(repeating: 0xff, count: AgentFrame.responseCap)
+        let identity = RelayWireIdentity(key: "k", kind: "agentCLI", displayName: "test")
+        let call = try #require(ApprovalRelayWire.relayCall(
+            callID: "c", op: "kv_env", args: request, identity: identity, limit: .relayCall
+        ))
+        let response = try #require(ApprovalRelayWire.relayReply(callID: "c", result: reply, limit: .relayReply))
+        var decoder = ApprovalFraming.Decoder()
+        let requestFrame = try ApprovalFraming.encode(call, limit: .relayCall)
+        #expect(try decoder.pop(requestFrame, limit: .relayCall)?.relayArgs == request)
+        let frame = try ApprovalFraming.encode(response, limit: .relayReply)
+        #expect(try decoder.pop(frame.prefix(1024), limit: .relayReply) == nil)
+        #expect(try decoder.pop(frame.dropFirst(1024), limit: .relayReply)?.relayResult == reply)
+        #expect(throws: ApprovalFraming.FramingError.frameTooLarge) {
+            try decoder.pop(frame.prefix(4), limit: .relayCall)
+        }
+        var wrongDirection = ApprovalFraming.Decoder()
+        #expect(throws: ApprovalFraming.FramingError.frameTooLarge) {
+            try wrongDirection.pop(requestFrame, limit: .relayReply)
+        }
+    }
 }

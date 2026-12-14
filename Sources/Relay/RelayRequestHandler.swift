@@ -22,7 +22,7 @@ struct RelayRequestHandler: AgentRequestHandling {
             let identity = RelayBrokerBridge.wireIdentity(from: peer)
             let argsData: Data?
             if let args = request.args {
-                argsData = try? JSONEncoder().encode(AgentJSON.object(args))
+                argsData = try? AgentJSONCoding.encode(AgentJSON.object(args))
             } else {
                 argsData = nil
             }

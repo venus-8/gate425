@@ -60,7 +60,7 @@ struct GrantsWindowRenderTests {
                 .light,
                 AnyView(
                     GrantsStatusStripContent(
-                        apps: [one],
+                        sourceCount: 1,
                         touchIDAvailable: true,
                         phonesEmpty: false,
                         reachable: true
@@ -73,7 +73,7 @@ struct GrantsWindowRenderTests {
                 .dark,
                 AnyView(
                     GrantsStatusStripContent(
-                        apps: three,
+                        sourceCount: 3,
                         touchIDAvailable: true,
                         phonesEmpty: false,
                         reachable: true
@@ -133,7 +133,7 @@ struct GrantsWindowRenderTests {
         }
     }
 
-    /// Stitch 2e gate main window: relays + grants + recent, and the no-relays variant.
+    /// Stitch 2c-v2: live grant icons and filters, relay Macs, and recent requests.
     @Test func rendersGateMainWindowWithRelaysAndWithoutLight() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("gate425-grants-window-188", isDirectory: true)
@@ -291,8 +291,27 @@ struct GrantsWindowRenderTests {
             ),
         ]
 
+        let avatarImage = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            ("G" as NSString).draw(at: NSPoint(x: 9, y: 5), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 20), .foregroundColor: NSColor.white,
+            ])
+            return true
+        }
+        let avatar = try #require(avatarImage.tiffRepresentation)
+        let avatars = [apps[0].id: avatar]
+        #expect(fixtureGrants[0].avatar(in: apps, images: avatars) == avatar)
+        #expect(fixtureGrants[1].avatar(in: apps, images: avatars) == nil)
+        #expect(fixtureGrants[0].matches(mac: .relay(relayA), provider: .github, query: " REPO1 "))
+        #expect(fixtureGrants[0].matches(mac: .all, provider: nil, query: "Claude Code"))
+        #expect(!fixtureGrants[0].matches(mac: .thisMac, provider: .github, query: "repo1"))
+        #expect(!fixtureGrants[0].matches(mac: .all, provider: .infisical, query: "repo1"))
+
         let withRelays = GrantsGateWindowContent(
             apps: apps,
+            sourceCount: 8,
+            avatars: avatars,
             pairedRelayCount: paired.count,
             touchIDAvailable: true,
             phonesEmpty: false,
@@ -308,6 +327,7 @@ struct GrantsWindowRenderTests {
 
         let withoutRelays = GrantsGateWindowContent(
             apps: apps,
+            sourceCount: 4,
             pairedRelayCount: 0,
             touchIDAvailable: true,
             phonesEmpty: false,
@@ -322,8 +342,8 @@ struct GrantsWindowRenderTests {
         .frame(width: Theme.Layout.grantsWindowMinWidth, height: 480)
 
         let cases: [(name: String, view: AnyView)] = [
-            ("gate-2e-with-relays-light", AnyView(withRelays)),
-            ("gate-2e-no-relays-light", AnyView(withoutRelays)),
+            ("gate-2c-v2-with-relays-light", AnyView(withRelays)),
+            ("gate-2c-v2-no-relays-light", AnyView(withoutRelays)),
         ]
 
         var written: [String] = []
@@ -331,13 +351,11 @@ struct GrantsWindowRenderTests {
             let wrapped = item.view
                 .environment(\.colorScheme, .light)
                 .background(Theme.Colors.surface)
-            let renderer = ImageRenderer(content: wrapped)
-            renderer.scale = 2
-            let image = renderer.nsImage
-            #expect(image != nil)
-            let nsImage = try #require(image)
-            let tiff = try #require(nsImage.tiffRepresentation)
-            let rep = try #require(NSBitmapImageRep(data: tiff))
+            let host = NSHostingView(rootView: wrapped)
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
             let png = try #require(rep.representation(using: .png, properties: [:]))
             let url = dir.appendingPathComponent("\(item.name).png")
             try png.write(to: url)

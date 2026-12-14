@@ -1,6 +1,44 @@
 import Foundation
+#if !GATE425_STORE
 import P256K
+#endif
 
+/// One queue per broker, shared across grants, aliases and RPC endpoints. Actor
+/// isolation alone would allow a second nonce read during the first RPC await.
+actor WalletSendQueue {
+    private struct Sender: Hashable {
+        let chainID: UInt64
+        let address: String
+    }
+
+    private var waiters: [Sender: [CheckedContinuation<Void, Never>]] = [:]
+
+    func withTurn(
+        chainID: UInt64, address: String,
+        operation: @Sendable () async throws -> String
+    ) async throws -> String {
+        let sender = Sender(chainID: chainID, address: address)
+        if waiters[sender] == nil {
+            waiters[sender] = []
+        } else {
+            await withCheckedContinuation { waiters[sender]?.append($0) }
+        }
+        defer {
+            if waiters[sender]?.isEmpty == true {
+                waiters[sender] = nil
+            } else {
+                waiters[sender]?.removeFirst().resume()
+            }
+        }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+}
+
+/// The broker decides whether dispatch can start. Only the wallet sees raw bytes.
+typealias WalletSubmit = @Sendable (_ broadcast: @Sendable () async throws -> String) async throws -> String
+
+#if !GATE425_STORE
 /// Per-grant wallet operations. Holds the mnemonic until `endGrant`. Never returns the phrase.
 actor WalletMinter {
     private var credential: WalletCredential
@@ -28,6 +66,10 @@ actor WalletMinter {
         if accountIndex == 0 {
             return credential.address
         }
+        return try derivedAddress(accountIndex)
+    }
+
+    private func derivedAddress(_ accountIndex: Int) throws -> String {
         let seed = try loadedSeed()
         let key = try BIP32.ethereumAccount(seed: seed, index: accountIndex)
         defer { wipeKeyData(key) }
@@ -39,7 +81,9 @@ actor WalletMinter {
         to: String,
         valueWei: String,
         rpcURL: String,
-        accountIndex: Int
+        accountIndex: Int,
+        queue: WalletSendQueue,
+        submit: WalletSubmit
     ) async throws -> WalletSendResult {
         guard !ended else { throw WalletProviderError.grantEnded }
         guard (0...20).contains(accountIndex) else {
@@ -56,35 +100,41 @@ actor WalletMinter {
         }
         let url = try WalletRPCClient.validatedURL(rpcURL)
         let rpc = WalletRPCClient(url: url, http: makeHTTP())
-        let seed = try loadedSeed()
-        let signingKey = try BIP32.ethereumAccount(seed: seed, index: accountIndex)
-        let keyData = signingKey.dataRepresentation
-        defer {
-            wipeKeyData(signingKey)
-        }
-        let fromAddress = try EthereumAddress.from(privateKey: signingKey)
+        // Key the queue by the actual signer, including for account zero. Keep
+        // the private key out of the wait for a turn and all network awaits.
+        let fromAddress = try derivedAddress(accountIndex)
         let chainId = try await rpc.chainId()
-        let nonce = try await rpc.transactionCount(address: fromAddress)
-        let baseFee = try await rpc.baseFeePerGas()
-        let tip = try await rpc.maxPriorityFeePerGas()
-        let maxFee = baseFee &* 2 &+ tip
-        let tx = EIP1559Transaction(
-            chainId: chainId,
-            nonce: nonce,
-            maxPriorityFeePerGas: tip,
-            maxFeePerGas: maxFee,
-            to: toBytes,
-            valueWei: valueBytes
-        )
-        let signed = try tx.sign(privateKeyBytes: keyData)
-        let rawHex = EIP1559Transaction.hexPrefix(signed.raw)
-        let hash = try await rpc.sendRawTransaction(rawHex)
+        let hash = try await queue.withTurn(chainID: chainId, address: fromAddress) {
+            guard await !self.ended else { throw WalletProviderError.grantEnded }
+            let nonce = try await rpc.transactionCount(address: fromAddress)
+            let baseFee = try await rpc.baseFeePerGas()
+            let tip = try await rpc.maxPriorityFeePerGas()
+            let tx = EIP1559Transaction(
+                chainId: chainId,
+                nonce: nonce,
+                maxPriorityFeePerGas: tip,
+                maxFeePerGas: baseFee &* 2 &+ tip,
+                to: toBytes,
+                valueWei: valueBytes
+            )
+            let rawHex = try await self.sign(tx, accountIndex: accountIndex)
+            return try await submit { try await rpc.sendRawTransaction(rawHex) }
+        }
         return WalletSendResult(
             hash: hash,
             from: fromAddress,
             to: checksumTo(toBytes),
             valueWei: valueWei.trimmingCharacters(in: .whitespacesAndNewlines)
         )
+    }
+
+    private func sign(_ tx: EIP1559Transaction, accountIndex: Int) throws -> String {
+        guard !ended else { throw WalletProviderError.grantEnded }
+        try Task.checkCancellation()
+        let key = try BIP32.ethereumAccount(seed: loadedSeed(), index: accountIndex)
+        defer { wipeKeyData(key) }
+        let signed = try tx.sign(privateKeyBytes: key.dataRepresentation)
+        return EIP1559Transaction.hexPrefix(signed.raw)
     }
 
     func endGrant() async {
@@ -115,6 +165,7 @@ actor WalletMinter {
     }
 }
 
+#endif
 struct WalletSendResult: Sendable, Equatable {
     let hash: String
     let from: String

@@ -39,13 +39,13 @@ struct GitHubAppCheckTests {
             }
         }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id,
             vault: rig.vault,
             client: client,
             confirm: { Self.touchID() },
             hasLiveGrant: { false }
-        )
+        ))
 
         #expect(report.succeeded)
         #expect(report.appName == "Work App")
@@ -61,6 +61,75 @@ struct GitHubAppCheckTests {
         #expect(!report.summaryLine.contains("ghs_"))
     }
 
+    @Test func checkDiscardsTheReportWhenTheSigningKeyRotatesDuringGitHubResponse() async throws {
+        let (rig, original, client) = try await Self.loadedApp(appID: "42")
+        let (requests, received) = AsyncStream<Void>.makeStream()
+        let sendResponse = DispatchSemaphore(value: 0)
+        let successHandler = Self.successHandler
+        CheckStubURLProtocol.setHandler { request in
+            if request.url?.path == "/app" {
+                received.yield(())
+                received.finish()
+                if sendResponse.wait(timeout: .now() + 10) == .timedOut {
+                    Issue.record("Timed out waiting for the replacement key")
+                    return .json(500, #"{"message":"test setup timed out"}"#)
+                }
+            }
+            return successHandler(request)
+        }
+
+        let check = Task {
+            await GitHubAppCheck.run(
+                id: original.id, vault: rig.vault, client: client,
+                confirm: { Self.touchID() }, hasLiveGrant: { false }
+            )
+        }
+        for await _ in requests { break }
+        let replacement: GitHubAppRecord
+        do {
+            defer { sendResponse.signal() }
+            replacement = try await rig.vault.importKey(
+                pem: GitHubAppsTests.pem(GitHubAppsTests.secondKey),
+                appID: original.appID,
+                alias: original.alias,
+                replacing: original.id,
+                authorization: Self.touchID()
+            )
+        }
+
+        let report = await check.value
+        #expect(replacement.keyFingerprintSHA256 != original.keyFingerprintSHA256)
+        #expect(CheckStubURLProtocol.seenPaths().last == "/installation/token")
+        #expect(report?.succeeded != true)
+        #expect(report?.appName == nil)
+        #expect(report?.owners == nil)
+        #expect(report == nil)
+    }
+
+    @Test func legacyAppCanBeCheckedOnItsFirstUnlock() async throws {
+        let rig = VaultRig(biometry: true, prepare: { defaults, store, _ in
+            defaults.set("42", forKey: VaultConfigStore.legacyAppIDKey)
+            store.seed(KeyFixture.rsa2048, account: GitHubAppRecord.legacyBiometricAccount)
+        })
+        let app = try #require(await rig.vault.apps().first)
+        #expect(app.keyFingerprintSHA256 == nil)
+        let client = Self.makeClient()
+        CheckStubURLProtocol.setHandler(Self.successHandler)
+
+        let report = try #require(await GitHubAppCheck.run(
+            id: app.id, vault: rig.vault, client: client,
+            confirm: { Self.touchID() }, hasLiveGrant: { false }
+        ))
+
+        #expect(report.succeeded)
+        let currentApps = await rig.vault.apps()
+        let liveFingerprint = try #require(currentApps.first?.keyFingerprintSHA256)
+        #expect(report.signingKey?.fingerprint == liveFingerprint)
+        let checkStore = GitHubAppCheckStore()
+        #expect(checkStore.record(report, matching: currentApps) == report)
+        #expect(checkStore.entry(for: app.id)?.report == report)
+    }
+
     @Test func checkFailsWhenGitHubAppIDDoesNotMatchTheRecord() async throws {
         let (rig, app, client) = try await Self.loadedApp(appID: "42")
         CheckStubURLProtocol.setHandler { request in
@@ -72,10 +141,10 @@ struct GitHubAppCheckTests {
             }
         }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id, vault: rig.vault, client: client,
             confirm: { Self.touchID() }, hasLiveGrant: { false }
-        )
+        ))
 
         #expect(!report.succeeded)
         #expect(report.steps.last?.step == .getApp)
@@ -97,10 +166,10 @@ struct GitHubAppCheckTests {
             }
         }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id, vault: rig.vault, client: client,
             confirm: { Self.touchID() }, hasLiveGrant: { false }
-        )
+        ))
 
         #expect(!report.succeeded)
         #expect(report.steps.last?.step == .installations)
@@ -123,10 +192,10 @@ struct GitHubAppCheckTests {
             }
         }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id, vault: rig.vault, client: client,
             confirm: { Self.touchID() }, hasLiveGrant: { false }
-        )
+        ))
 
         #expect(!report.succeeded)
         #expect(report.steps.last?.step == .mint)
@@ -152,10 +221,10 @@ struct GitHubAppCheckTests {
             }
         }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id, vault: rig.vault, client: client,
             confirm: { Self.touchID() }, hasLiveGrant: { false }
-        )
+        ))
 
         #expect(!report.succeeded)
         #expect(report.steps.last?.step == .revoke)
@@ -178,7 +247,7 @@ struct GitHubAppCheckTests {
         let client = Self.makeClient()
         CheckStubURLProtocol.setHandler { _ in .json(500, #"{"message":"no network"}"#) }
 
-        let report = await GitHubAppCheck.run(
+        let report = try #require(await GitHubAppCheck.run(
             id: app.id,
             vault: rig.vault,
             client: client,
@@ -187,7 +256,7 @@ struct GitHubAppCheckTests {
                 return Self.touchID()
             },
             hasLiveGrant: { false }
-        )
+        ))
 
         #expect(!report.succeeded)
         #expect(report.steps == [.failed(.unlock, message: GitHubAppCheck.phoneSealedMessage)])

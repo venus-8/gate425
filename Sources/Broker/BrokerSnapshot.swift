@@ -181,6 +181,9 @@ struct PendingAuthorizationSummary: Sendable, Equatable, Identifiable {
     let deadline: Date
     /// Requests (the first one included) waiting on this one authorization.
     let waiters: Int
+    /// Scope after approval, including any live GitHub grant this request would extend.
+    var githubCoverage: GrantScope? = nil
+    var existingGitHubGrantExpiry: Date? = nil
 }
 
 /// Everything the UI binds to, stamped with a revision so an older snapshot delivered late never

@@ -20,30 +20,34 @@ struct GitHubAppCheckStoreTests {
         )
     }
 
-    private func sampleReport() -> GitHubAppCheckReport {
+    private func sampleReport(signingKey: GitHubAppSigningKey? = nil) -> GitHubAppCheckReport {
         GitHubAppCheckReport(
             steps: [.ok(.unlock), .ok(.jwt), .ok(.getApp), .ok(.installations), .ok(.mint), .ok(.revoke)],
             appName: "acme-ci-broker",
-            owners: ["acme-org"]
+            owners: ["acme-org"],
+            signingKey: signingKey
         )
     }
 
     @Test func keepsReportAcrossNewViewRead() {
         let store = GitHubAppCheckStore()
-        let report = sampleReport()
+        let app = sampleApp(fingerprint: fingerprint)
+        let report = sampleReport(signingKey: GitHubAppSigningKey(app: app, fingerprint: fingerprint))
         let checkedAt = Date(timeIntervalSince1970: 1_701_000_000)
-        store.store(id: appID, report: report, fingerprint: fingerprint, checkedAt: checkedAt)
+        store.record(report, matching: [app], checkedAt: checkedAt)
 
         // A new view would hold the same store from the app delegate.
         let again = store.entry(matching: sampleApp(fingerprint: fingerprint))
         #expect(again?.report == report)
         #expect(again?.checkedAt == checkedAt)
-        #expect(again?.keyFingerprintSHA256 == fingerprint)
+        #expect(again?.report.signingKey?.fingerprint == fingerprint)
     }
 
     @Test func hidesAfterFingerprintChange() {
         let store = GitHubAppCheckStore()
-        store.store(id: appID, report: sampleReport(), fingerprint: fingerprint)
+        let app = sampleApp(fingerprint: fingerprint)
+        let report = sampleReport(signingKey: GitHubAppSigningKey(app: app, fingerprint: fingerprint))
+        store.record(report, matching: [app])
 
         #expect(store.entry(matching: sampleApp(fingerprint: fingerprint)) != nil)
         #expect(store.entry(matching: sampleApp(fingerprint: "rotated-fp")) == nil)
@@ -52,16 +56,43 @@ struct GitHubAppCheckStoreTests {
 
     @Test func dropsOnRemove() {
         let store = GitHubAppCheckStore()
-        store.store(id: appID, report: sampleReport(), fingerprint: fingerprint)
+        let app = sampleApp(fingerprint: fingerprint)
+        let report = sampleReport(signingKey: GitHubAppSigningKey(app: app, fingerprint: fingerprint))
+        store.record(report, matching: [app])
         store.remove(id: appID)
         #expect(store.entry(for: appID) == nil)
         #expect(store.entry(matching: sampleApp(fingerprint: fingerprint)) == nil)
     }
 
-    @Test func skipsStoreWithoutFingerprint() {
+    @Test func skipsStoreWithoutASignatureAndPreservesFailureFeedback() {
         let store = GitHubAppCheckStore()
-        store.store(id: appID, report: sampleReport(), fingerprint: "  ")
+        let report = GitHubAppCheckReport(
+            steps: [.failed(.unlock, message: "Touch ID was refused")], appName: nil, owners: nil
+        )
+        #expect(store.record(report, matching: [sampleApp(fingerprint: fingerprint)]) == report)
         #expect(store.entry(for: appID) == nil)
+    }
+
+    @Test func lateOldReportCannotReplaceCurrentKeyReport() {
+        let store = GitHubAppCheckStore()
+        let original = sampleApp(fingerprint: fingerprint)
+        let replacement = sampleApp(fingerprint: "rotated-fp")
+        let current = sampleReport(signingKey: GitHubAppSigningKey(app: replacement, fingerprint: "rotated-fp"))
+        store.record(current, matching: [replacement])
+
+        let stale = sampleReport(signingKey: GitHubAppSigningKey(app: original, fingerprint: fingerprint))
+        #expect(store.record(stale, matching: [replacement]) == nil)
+        #expect(store.entry(matching: replacement)?.report == current)
+    }
+
+    @Test func rejectsReportAfterAppIDChangesEvenWithTheSameKey() {
+        let store = GitHubAppCheckStore()
+        let original = sampleApp(fingerprint: fingerprint)
+        let report = sampleReport(signingKey: GitHubAppSigningKey(app: original, fingerprint: fingerprint))
+        var changed = original
+        changed.appID = "448210"
+        #expect(store.record(report, matching: [changed]) == nil)
+        #expect(store.entry(for: original.id) == nil)
     }
 
     @Test func reportCarriesNoTokenValues() {

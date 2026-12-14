@@ -1,3 +1,4 @@
+#if !GATE425_STORE
 import CommonCrypto
 import Foundation
 
@@ -108,3 +109,4 @@ private enum SHA256DigestBytes {
         return digest
     }
 }
+#endif

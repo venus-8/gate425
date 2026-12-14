@@ -61,6 +61,87 @@ struct MCPTokenFileDeliveryTests {
         #expect(curlText == "Authorization: Bearer \(Self.fakeToken)\n")
     }
 
+    @Test func concurrentReplacementsPublishCompleteTokenFiles() async throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let oldToken = String(repeating: "A", count: 32_768)
+        let newToken = String(repeating: "B", count: 65_536)
+        // Force both synthetic payloads to use the same path.
+        let fingerprint = "synthetic"
+        let path = try MCPTokenFileDelivery(root: root).write(
+            token: oldToken,
+            expiresAt: Self.expiresAt,
+            fingerprint: fingerprint,
+            includeHelpers: false
+        ).tokenFile
+
+        async let firstWriter = Self.replaceRepeatedly(root: root, token: oldToken, fingerprint: fingerprint)
+        async let secondWriter = Self.replaceRepeatedly(root: root, token: newToken, fingerprint: fingerprint)
+        async let reader = Self.readRepeatedly(
+            path: path,
+            oldBytes: Data(oldToken.utf8),
+            newBytes: Data(newToken.utf8)
+        )
+        let (firstErrors, secondErrors, reads) = await (firstWriter, secondWriter, reader)
+
+        #expect(reads.failures == 0)
+        #expect(reads.incomplete == 0)
+        #expect(firstErrors + secondErrors == 0)
+        #expect(try Self.posixMode(at: path) == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [path.lastPathComponent])
+    }
+
+    @Test func failedPublicationLeavesDestinationAndRemovesStagingFile() throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delivery = MCPTokenFileDelivery(root: root)
+        try delivery.ensureDirectory()
+        let fingerprint = TokenFingerprint.of(Self.fakeToken)
+        let name = "\(Int(Self.expiresAt.timeIntervalSince1970))-\(fingerprint).token"
+        let destination = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let marker = destination.appendingPathComponent("marker")
+        let markerBytes = Data("existing".utf8)
+        try markerBytes.write(to: marker)
+
+        #expect(throws: AgentCallError.self) {
+            try delivery.write(
+                token: Self.fakeToken,
+                expiresAt: Self.expiresAt,
+                fingerprint: fingerprint,
+                includeHelpers: false
+            )
+        }
+        #expect(try Data(contentsOf: marker) == markerBytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [name])
+    }
+
+    @Test func replacementDoesNotFollowDestinationSymlink() throws {
+        let parent = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("delivery", isDirectory: true)
+        let delivery = MCPTokenFileDelivery(root: root)
+        try delivery.ensureDirectory()
+        let target = parent.appendingPathComponent("target")
+        let targetBytes = Data("existing".utf8)
+        try targetBytes.write(to: target)
+        let fingerprint = TokenFingerprint.of(Self.fakeToken)
+        let name = "\(Int(Self.expiresAt.timeIntervalSince1970))-\(fingerprint).token"
+        let destination = root.appendingPathComponent(name)
+        try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: target)
+
+        let path = try delivery.write(
+            token: Self.fakeToken,
+            expiresAt: Self.expiresAt,
+            fingerprint: fingerprint,
+            includeHelpers: false
+        ).tokenFile
+        #expect(path == destination)
+        #expect(try Data(contentsOf: target) == targetBytes)
+        #expect(try Data(contentsOf: path) == Data(Self.fakeToken.utf8))
+        #expect(try Self.posixMode(at: path) == 0o600)
+    }
+
     @Test func fileReplyHasNoTokenSubstring() throws {
         let root = Self.tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -257,11 +338,17 @@ struct MCPTokenFileDeliveryTests {
         try delivery.ensureDirectory()
         let past = root.appendingPathComponent("1000-abcdefabcdef.token")
         let future = root.appendingPathComponent("9999999999-abcdefabcdef.token")
+        let pastStaging = root.appendingPathComponent("1000-staging-\(UUID().uuidString).tmp")
+        let futureStaging = root.appendingPathComponent("9999999999-staging-\(UUID().uuidString).tmp")
         try Data("past".utf8).write(to: past)
         try Data("future".utf8).write(to: future)
+        try Data("past".utf8).write(to: pastStaging)
+        try Data("future".utf8).write(to: futureStaging)
         delivery.purgeExpired(now: Date(timeIntervalSince1970: 2_000))
         #expect(!FileManager.default.fileExists(atPath: past.path))
         #expect(FileManager.default.fileExists(atPath: future.path))
+        #expect(!FileManager.default.fileExists(atPath: pastStaging.path))
+        #expect(FileManager.default.fileExists(atPath: futureStaging.path))
     }
 
     @Test func unwritableDirectoryYieldsDeliveryFailedWithoutTokenInMessage() throws {
@@ -478,6 +565,40 @@ struct MCPTokenFileDeliveryTests {
     }
 
     // MARK: - Helpers
+
+    private static func replaceRepeatedly(root: URL, token: String, fingerprint: String) async -> Int {
+        let delivery = MCPTokenFileDelivery(root: root)
+        var failures = 0
+        for _ in 0..<250 {
+            do {
+                _ = try delivery.write(
+                    token: token,
+                    expiresAt: Self.expiresAt,
+                    fingerprint: fingerprint,
+                    includeHelpers: false
+                )
+            } catch {
+                failures += 1
+            }
+        }
+        return failures
+    }
+
+    private static func readRepeatedly(path: URL, oldBytes: Data, newBytes: Data) async -> (failures: Int, incomplete: Int) {
+        var failures = 0
+        var incomplete = 0
+        for _ in 0..<2_000 {
+            do {
+                let bytes = try Data(contentsOf: path)
+                if bytes != oldBytes && bytes != newBytes {
+                    incomplete += 1
+                }
+            } catch {
+                failures += 1
+            }
+        }
+        return (failures, incomplete)
+    }
 
     /// Path under tmp that does not exist yet; `ensureDirectory` creates it at 0700.
     private static func tempRoot() -> URL {

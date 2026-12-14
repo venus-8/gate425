@@ -16,8 +16,8 @@ options:
   #   postGenCommand -> stamp of project.yml and the globbed source-path set.
   # The build phase refuses a stale project instead of regenerating: Xcode has
   # already read the stale project's settings. See scripts/project-generation.sh.
-  preGenCommand: ./scripts/project-generation.sh xcconfig
-  postGenCommand: ./scripts/project-generation.sh stamp
+  preGenCommand: bash ./scripts/project-generation.sh xcconfig
+  postGenCommand: bash ./scripts/project-generation.sh stamp
 
 # Version values are build settings in the generated xcconfig, never a
 # post-build plist patch (that would invalidate the signature) and never keys
@@ -36,8 +36,8 @@ packages:
     url: https://github.com/21-DOT-DEV/swift-secp256k1
     exactVersion: 0.25.1
 
-targets:
-  Gate425:
+targetTemplates:
+  Gate425App:
     type: application
     platform: macOS
     sources:
@@ -50,31 +50,20 @@ targets:
       # AppIcon: pre-masked 824 px rounded square on a 1024 canvas.
       - Resources/Assets.xcassets
       # String Catalog: source language en. Hand-maintained; checked by
-      # `make l10n-check`. SWIFT_EMIT_LOC_STRINGS stays NO: extract-on-build
+      # scripts/l10n-check.sh. SWIFT_EMIT_LOC_STRINGS stays NO: extract-on-build
       # would rewrite the catalog on every xcodebuild and dirty the tree. The CLI target stays
       # unlocalized (machine-readable output); tests off.
       - Resources/Localizable.xcstrings
       # Bundled grant policy: CUE → policy/policy.json; agent cannot widen it.
       - path: policy/policy.json
         buildPhase: resources
-    dependencies:
-      - package: SharedIOS
-        product: BuildInfo
-      - package: secp256k1
-        product: P256K
-      # Contents/MacOS/gate425. codeSign: false keeps the tool's own
-      # entitlements; the app's signature then seals the nested binary.
-      - target: Gate425CLI
-        embed: true
-        codeSign: false
-        copy:
-          destination: executables
     info:
       path: Resources/Info.plist
       properties:
         CFBundleName: Gate425
         CFBundleDisplayName: Gate425
         CFBundleExecutable: $(EXECUTABLE_NAME)
+        LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: "27.0"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -87,7 +76,7 @@ targets:
           - _gate425-pair._tcp
     settings:
       base:
-        # Unsigned make targets override APP_BUNDLE_ID with app.gate425.unsigned.
+        # Unsigned builds override APP_BUNDLE_ID with app.gate425.unsigned.
         # An ad-hoc binary must not run as app.gate425: that id's container and
         # keychain items belong to the team 2ZZ7AW39AW build.
         APP_BUNDLE_ID: app.gate425
@@ -112,11 +101,10 @@ targets:
       - name: "Verify Generated Project"
         script: |
           #!/bin/sh
-          "${SRCROOT}/scripts/project-generation.sh" check
+          /bin/bash "${SRCROOT}/scripts/project-generation.sh" check
         basedOnDependencyAnalysis: false
-    # Contents/MacOS/gate425-k8s. Handshake is Go crypto/tls with the kubeconfig CA,
-    # CGO off. Unsigned builds skip codesign. inherit keeps the helper in the app
-    # sandbox; Xcode's sign of the app seals the nested binary.
+    # Contents/MacOS/gate425-k8s uses Go crypto/tls with the kubeconfig CA.
+    # The app signature seals the helper after this phase signs it.
     postCompileScripts:
       - name: Embed Go Kubernetes transport
         basedOnDependencyAnalysis: false
@@ -129,9 +117,36 @@ targets:
           export GOPROXY=off
           export GOTOOLCHAIN=local
           export CGO_ENABLED=0
-          /opt/homebrew/bin/go build -C "${SRCROOT}/go/k8shttp" -trimpath -ldflags="-s -w" -o "$out" .
-          if [ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
-            /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp=none \
+          build_helper() {
+            /opt/homebrew/bin/go build -C "${SRCROOT}/go/k8shttp" -trimpath -ldflags="-s -w" -o "$1" .
+          }
+          if [ "${GATE425_STORE_HELPER:-NO}" = "YES" ]; then
+            # Build a helper slice for each architecture Xcode builds into the Store app.
+            set --
+            for arch in ${ARCHS:?Missing macOS build architectures}; do
+              case "$arch" in
+                arm64) goarch=arm64 ;;
+                x86_64) goarch=amd64 ;;
+                *) echo "error: Unsupported architecture for gate425-k8s: $arch" >&2; exit 1 ;;
+              esac
+              slice="${DERIVED_FILE_DIR}/gate425-k8s-${arch}"
+              GOARCH="$goarch" build_helper "$slice"
+              set -- "$@" "$slice"
+            done
+            /usr/bin/lipo -create "$@" -output "$out"
+          else
+            build_helper "$out"
+          fi
+
+          [ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ] || exit 0
+          identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+          [ -n "$identity" ] || exit 0
+          if [ "${GATE425_STORE_HELPER:-NO}" = "YES" ]; then
+            /usr/bin/codesign --force --sign "$identity" --options runtime \
+              --identifier "${PRODUCT_BUNDLE_IDENTIFIER}.gate425-k8s" \
+              --entitlements "${SRCROOT}/go/k8shttp/store.entitlements" "$out"
+          elif [ "$identity" != "-" ]; then
+            /usr/bin/codesign --force --sign "$identity" --timestamp=none \
               --entitlements "${SRCROOT}/go/k8shttp/inherit.entitlements" "$out"
           fi
 
@@ -144,7 +159,7 @@ targets:
   # Sandboxed with its own bundle id in an Info.plist section: without that id
   # a sandboxed tool dies in __libsecinit_appsandbox before main.
   # SKIP_INSTALL: it ships inside the app, not as its own product.
-  Gate425CLI:
+  Gate425Tool:
     type: tool
     platform: macOS
     sources:
@@ -174,6 +189,47 @@ targets:
         # default on would add get-task-allow to Debug.
         CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
         ENABLE_HARDENED_RUNTIME: "YES"
+
+targets:
+  Gate425:
+    templates: [Gate425App]
+    dependencies:
+      - package: SharedIOS
+        product: BuildInfo
+      - package: secp256k1
+        product: P256K
+      # Contents/MacOS/gate425. codeSign: false keeps the tool's own
+      # entitlements; the app's signature then seals the nested binary.
+      - target: Gate425CLI
+        embed: true
+        codeSign: false
+        copy:
+          destination: executables
+
+  Gate425CLI:
+    templates: [Gate425Tool]
+
+  Gate425Store:
+    templates: [Gate425App]
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: Gate425
+        GATE425_STORE_HELPER: "YES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) GATE425_STORE"
+    dependencies:
+      - package: SharedIOS
+        product: BuildInfo
+      - target: Gate425StoreCLI
+        embed: true
+        codeSign: false
+        copy:
+          destination: executables
+
+  Gate425StoreCLI:
+    templates: [Gate425Tool]
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) GATE425_STORE"
 
   Gate425Tests:
     type: bundle.unit-test
@@ -227,3 +283,12 @@ schemes:
       targets:
         - Gate425Tests
         - Gate425UITests
+
+  Gate425Store:
+    build:
+      targets:
+        Gate425Store: all
+    run:
+      config: Debug
+    archive:
+      config: Release

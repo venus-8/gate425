@@ -23,6 +23,18 @@ final class ApprovalFramedConnection {
 
     private let connection: NWConnection
     private var decoder = ApprovalFraming.Decoder()
+    private var inbound: ApprovalFraming.Limit = .standard
+    private(set) var outbound: ApprovalFraming.Limit = .standard
+
+    func enableRelayClientFrames() {
+        inbound = .relayReply
+        outbound = .relayCall
+    }
+
+    func enableRelayHostFrames() {
+        inbound = .relayCall
+        outbound = .relayReply
+    }
     private var isClosed = false
     private var isReady = false
     /// The TLS status of a handshake that failed before the connection was ready, or `nil`
@@ -107,7 +119,11 @@ final class ApprovalFramedConnection {
     }
 
     func send(_ envelope: ApprovalEnvelope) {
-        guard !isClosed, let frame = try? ApprovalFraming.encode(envelope) else { return }
+        guard !isClosed else { return }
+        guard let frame = try? ApprovalFraming.encode(envelope, limit: outbound) else {
+            close()
+            return
+        }
         connection.send(content: frame, completion: .contentProcessed { _ in })
     }
 
@@ -146,7 +162,12 @@ final class ApprovalFramedConnection {
                 guard let self, !self.isClosed else { return }
                 if let data, !data.isEmpty {
                     do {
-                        for envelope in try self.decoder.append(data) { self.onEnvelope?(envelope) }
+                        var next = try self.decoder.pop(data, limit: self.inbound)
+                        while let envelope = next {
+                            self.onEnvelope?(envelope)
+                            guard !self.isClosed else { return }
+                            next = try self.decoder.pop(limit: self.inbound)
+                        }
                     } catch {
                         Self.logger.error("frame decode failed: \(String(describing: error), privacy: .public); closing")
                         self.close()

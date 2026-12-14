@@ -6,8 +6,7 @@ import Foundation
 /// `badRequest` is `bad_request`, `grantEnded` is `denied`. Messages never carry the master
 /// key, the master token, or the minted ServiceAccount token.
 enum KubernetesProviderError: Error, Equatable, Sendable {
-    /// The API server answered non-2xx, or a 2xx token's `expirationTimestamp` is after the
-    /// grant end (the token was issued and cannot be revoked; it is not returned).
+    /// The API server answered non-2xx, or returned a token outside the accepted expiry window.
     case upstream(status: Int, message: String)
     /// The response or the stored blob was not the shape this build expects.
     case malformedResponse(String)
@@ -22,6 +21,8 @@ enum KubernetesProviderError: Error, Equatable, Sendable {
     case missingEntitlement
     /// `SecItem` refused to install or find the client identity. The status is an OSStatus, not key material.
     case clientIdentity(OSStatus)
+
+    static let expiredToken = Self.upstream(status: 200, message: "token expirationTimestamp is already expired")
 
     var code: AgentErrorCode {
         switch self {

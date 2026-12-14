@@ -939,6 +939,33 @@ struct BrokerTests {
         #expect(await h.keys.loads == 0)
     }
 
+    @Test func pendingGitHubApprovalShowsEffectiveLoginCoverage() async throws {
+        let h = BrokerHarness(script: .hang)
+        let call = Task { await h.token(Self.claudePeer, repo: "gate425", permissions: ["contents": "read"]) }
+        try await eventually { await !h.broker.snapshot().pendingAuthorizations.isEmpty }
+        let pending = try #require(await h.broker.snapshot().pendingAuthorizations.first)
+        #expect(pending.request.repositories == ["gate425"])
+        #expect(pending.request.permissions == ["contents": "read"])
+        #expect(pending.githubCoverage?.repositories == ["*"])
+        #expect(pending.githubCoverage?.permissions.mapValues(\.rawValue) == Self.normalPermissionStrings)
+        await h.broker.denyAuthorization(id: pending.id)
+        #expect(await call.value.failure?.code == .denied)
+    }
+
+    @Test func pendingGitHubElevationShowsCombinedScopeAndExistingExpiry() async throws {
+        let h = BrokerHarness(script: .steps([.verify, .hang]))
+        let initial = try await h.token(Self.claudePeer, permissions: ["contents": "write"]).get()
+        let call = Task { await h.token(Self.claudePeer, repo: "gate425", permissions: ["workflows": "write"]) }
+        try await eventually { await !h.broker.snapshot().pendingAuthorizations.isEmpty }
+        let pending = try #require(await h.broker.snapshot().pendingAuthorizations.first)
+        #expect(pending.request.repositories == ["gate425"])
+        #expect(pending.githubCoverage?.repositories == ["*"])
+        #expect(pending.githubCoverage?.permissions == ["contents": .write, "workflows": .write])
+        #expect(pending.existingGitHubGrantExpiry == initial.grantExpiresAt)
+        await h.broker.denyAuthorization(id: pending.id)
+        #expect(await call.value.failure?.code == .denied)
+    }
+
     @Test func ownerDenyIssuesNoGrant() async throws {
         let h = BrokerHarness(script: .hang, approvalTimeout: 30)
         let pending = Task { await h.token(Self.claudePeer, repo: "gate425") }
@@ -1416,6 +1443,53 @@ struct BrokerTests {
         let secondMint = try #require(h.minters.all.last?.calls.first)
         #expect(secondMint.preferredApp == apps[1].id)
         #expect(byAlias.repositories == ["tools"])
+    }
+
+    @Test func statusListsAutomaticAndNamedGrantsForTheSameResolvedApp() async throws {
+        let apps = Self.sampleApps()
+        let h = BrokerHarness(listApps: { apps })
+        h.minters.setAutomaticallyServingApp(apps[0].id)
+
+        let automatic = try await h.token(Self.claudePeer, repo: "gate425").get()
+        let named = try await h.token(Self.claudePeer, repo: "gate425", app: "work").get()
+        #expect(automatic.token != named.token)
+        let active = await h.broker.snapshot().grants
+        #expect(active.count == 2)
+        #expect(active.allSatisfy { $0.appID == "11111" && $0.appAlias == "work" })
+        let status = await h.broker.status(for: Self.claude)
+        #expect(Set(status.map(\.id)) == Set(active.map(\.id)))
+    }
+
+    @Test(arguments: ["work", "11111"])
+    func ambiguousAppSelectorsAreRejectedBeforeApproval(selector: String) async {
+        var records = Self.sampleApps()
+        records[1].alias = selector
+        let apps = records
+        let h = BrokerHarness(listApps: { apps })
+
+        let token = await h.token(Self.claudePeer, repo: "gate425", app: selector)
+        let repositories = await h.broker.repositories(
+            ValidatedRepositoriesArguments(owner: "acme", app: selector),
+            reason: nil,
+            peer: Self.claudePeer
+        )
+        for error in [token.failure, repositories.failure] {
+            #expect(error?.code == .badRequest)
+            #expect(error?.message.localizedCaseInsensitiveContains("ambiguous") == true)
+            #expect(error?.message.contains("Settings") == true)
+        }
+        #expect(h.authorizer.callCount == 0)
+        #expect(h.minters.all.isEmpty)
+    }
+
+    @Test func appIDAndAliasOnTheSameRecordAreOneMatch() async throws {
+        var records = Self.sampleApps()
+        records[0].alias = records[0].appID
+        let apps = records
+        let h = BrokerHarness(listApps: { apps })
+
+        _ = try await h.token(Self.claudePeer, repo: "gate425", app: "11111").get()
+        #expect(h.minters.all.first?.calls.first?.preferredApp == apps[0].id)
     }
 
     @Test func unknownAppIsBadRequestNamingCatalog() async {
@@ -2286,6 +2360,23 @@ struct BrokerTests {
         }
     }
 
+    @Test func brokerRejectsExpiredKubernetesTokenBeforeRecordingDelivery() async throws {
+        let prod = Self.clusterRecord(Self.clusterA, alias: "prod")
+        let h = BrokerHarness(clusters: { @Sendable in [prod] })
+        h.kubernetesMinters.setTokenLifetime(0)
+
+        await #expect(throws: BrokerFailure(
+            .upstreamError,
+            "Kubernetes HTTP 200: token expirationTimestamp is already expired"
+        )) {
+            _ = try await h.kubernetes().get()
+        }
+        let snapshot = await h.broker.snapshot()
+        #expect(snapshot.grants.first?.tokenExpiresAt == nil)
+        #expect(snapshot.recentRequests.first?.outcome != .served)
+        #expect(h.audit.records.filter { $0.provider == .kubernetes }.isEmpty)
+    }
+
     @Test func kubernetesReplyInlineFieldsAndAuditPrefix() async throws {
         let prod = Self.clusterRecord(Self.clusterA, alias: "prod")
         let h = BrokerHarness(clusters: { @Sendable in [prod] })
@@ -2725,7 +2816,8 @@ struct BrokerHarness {
         makeWalletMinter: Broker.WalletMinterFactory? = nil,
         approvalTimeout: TimeInterval = 10,
         historyRefusals: (any HistoryRefusalSink)? = nil,
-        extraAuditSinks: [any AuditSink] = []
+        extraAuditSinks: [any AuditSink] = [],
+        importantSources: ImportantSourceStore = ImportantSourceStore()
     ) {
         let authorizer = FakeAuthorizer(script)
         let minters = FakeMinterFactory(clock: clock)
@@ -2818,7 +2910,8 @@ struct BrokerHarness {
             walletSecrets: walletSecretSource,
             makeWalletMinter: walletFactory,
             approvalTimeout: approvalTimeout,
-            historyRefusals: historyRefusals
+            historyRefusals: historyRefusals,
+            importantSources: importantSources
         )
     }
 
@@ -3236,6 +3329,7 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
         preferredApp: GitHubAppRecord.ID?,
         preferredAppLabel: String?
     ) async throws -> GitHubInstallationToken {
+        let servingApp = preferredApp ?? factory.automaticallyServingApp
         lock.withLock {
             log.append(Call(
                 owner: owner,
@@ -3244,8 +3338,8 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
                 preferredApp: preferredApp,
                 preferredAppLabel: preferredAppLabel
             ))
-            if let preferredApp {
-                serving[owner] = preferredApp
+            if let servingApp {
+                serving[owner] = servingApp
             }
         }
         if let error = factory.errorFor(preferredApp: preferredApp) { throw error }
@@ -3331,6 +3425,13 @@ final class FakeMinterFactory: @unchecked Sendable {
     private var repositoryNames: [String] = ["gate425", "tools"]
     /// Runs at the start of `servingApp`, while the broker is suspended in `recordServingApp`.
     private var onServingApp: (@Sendable () async -> Void)?
+    private var automaticApp: GitHubAppRecord.ID?
+
+    var automaticallyServingApp: GitHubAppRecord.ID? { lock.withLock { automaticApp } }
+
+    func setAutomaticallyServingApp(_ id: GitHubAppRecord.ID) {
+        lock.withLock { automaticApp = id }
+    }
 
     init(clock: FakeClock) {
         self.clock = clock
@@ -3403,7 +3504,7 @@ final class FakeInfisicalSecretSource: InfisicalSecretSource, @unchecked Sendabl
     /// does. Tests that check that path set this false; the default keeps the old fake behaviour.
     private var invalidateOnLoad = true
 
-    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord) throws {}
+    func store(_ credential: InfisicalCredential, for record: InfisicalIdentityRecord, authorization: VaultAuthorization?) throws {}
 
     func pin(_ credential: InfisicalCredential) {
         lock.withLock { pinnedCredential = credential }
@@ -3517,7 +3618,7 @@ final class FakeKubernetesSecretSource: KubernetesSecretSource, @unchecked Senda
     private var pinnedCredential: KubernetesCredential?
     private var invalidateOnLoad = true
 
-    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord) throws {}
+    func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord, authorization: VaultAuthorization?) throws {}
 
     func pin(_ credential: KubernetesCredential) {
         lock.withLock { pinnedCredential = credential }
@@ -3580,8 +3681,9 @@ final class FakeKubernetesMinter: KubernetesGrantMinting, @unchecked Sendable {
     var endCalls: Int { lock.withLock { endCallCount } }
     var isWaitingOnTokenGate: Bool { lock.withLock { waitingOnTokenGate } }
 
-    func token(expirationSeconds: Int?) async throws -> KubernetesAccessToken {
+    func token(expirationSeconds: Int?, grantEndsAt: Date) async throws -> KubernetesAccessToken {
         _ = expirationSeconds
+        _ = grantEndsAt
         lock.withLock { tokenCallCount += 1 }
         if let gate = factory.tokenGate {
             lock.withLock { waitingOnTokenGate = true }
@@ -3655,7 +3757,7 @@ final class FakeR2SecretSource: R2SecretSource, @unchecked Sendable {
     private var pinnedCredential: R2Credential?
     private var invalidateOnLoad = true
 
-    func store(_ credential: R2Credential, for record: R2ProfileRecord) throws {}
+    func store(_ credential: R2Credential, for record: R2ProfileRecord, authorization: VaultAuthorization?) throws {}
 
     func pin(_ credential: R2Credential) {
         lock.withLock { pinnedCredential = credential }
@@ -3711,8 +3813,9 @@ final class FakeR2Minter: R2GrantMinting, @unchecked Sendable {
 
     var endCalls: Int { lock.withLock { endCallCount } }
 
-    func temporaryCredential() async throws -> R2TemporaryCredential {
-        try lock.withLock {
+    func temporaryCredential(grantEndsAt: Date) async throws -> R2TemporaryCredential {
+        _ = grantEndsAt
+        return try lock.withLock {
             if ended { throw R2ProviderError.grantEnded }
             if let error = factory.error { throw error }
             if let cached { return cached }
@@ -3779,7 +3882,7 @@ final class FakeWalletSecretSource: WalletSecretSource, @unchecked Sendable {
     private var pinnedCredential: WalletCredential?
     private var invalidateOnLoad = true
 
-    func store(_ credential: WalletCredential, for record: WalletRecord) throws {}
+    func store(_ credential: WalletCredential, for record: WalletRecord, authorization: VaultAuthorization?) throws {}
 
     func pin(_ credential: WalletCredential) {
         lock.withLock { pinnedCredential = credential }

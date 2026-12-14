@@ -9,6 +9,11 @@ struct R2CredentialMinutes: Sendable, Equatable {
     /// User-facing upper bound; policy may be lower.
     static let userCeiling = 720
 
+    /// Minutes shown in R2 approval copy when a request predates or omits its snapshot.
+    static func forApproval(_ minutes: Int?) -> Int {
+        minutes ?? defaultMinutes
+    }
+
     /// `0` (unset) or negative → default 15. Clamped to `1…min(userCeiling, policyCeiling)`.
     static func stored(_ raw: Int, policyCeiling: Int) -> Int {
         let ceiling = max(1, min(userCeiling, max(policyCeiling, 1)))

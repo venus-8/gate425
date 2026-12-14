@@ -41,6 +41,8 @@ enum UIFormatting {
             return String(localized: "That App is not in the list.")
         case GitHubAppListError.duplicateAppID:
             return String(localized: "This App ID is already in the list: use Replace key on it.")
+        case GitHubAppListError.ambiguousSelector:
+            return String(localized: "App ID or alias already in use. Choose a unique alias or rename the conflicting App.")
         case GitHubAppListError.phoneSealedAppExists:
             return String(localized: "Only one App can be approved through the iPhone for now.")
         default:
@@ -212,8 +214,15 @@ enum UIFormatting {
     }
 
     /// Touch ID row description (screen 7): same copy in paused and listening.
-    static func approvalTouchIDDescription(ttlHours: Int, owner: String) -> String {
-        String(localized: "Unseals key and opens \(String(ttlHours)) h login for \(owner).")
+    static func approvalTouchIDDescription(
+        ttlHours: Int,
+        ttlMinutes: Int? = nil,
+        owner: String
+    ) -> String {
+        if let ttlMinutes {
+            return String(localized: "Unseals key and opens \(String(ttlMinutes)) min login for \(owner).")
+        }
+        return String(localized: "Unseals key and opens \(String(ttlHours)) h login for \(owner).")
     }
 
     /// Login request block: "Requested by <agent> (<client>)" (/ Stitch 7).
@@ -828,6 +837,12 @@ enum UIFormatting {
             return relayInfisicalRequestSummary(object)
         case AgentOp.kubernetesToken:
             return relayKubernetesRequestSummary(object)
+        case AgentOp.walletAddress, AgentOp.walletSend:
+            if case .string(let value)? = object["wallet"] {
+                let selector = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !selector.isEmpty { return selector }
+            }
+            return String(localized: "default")
         case AgentOp.kvEnv:
             // Source name or uid only; the args carry key names, never a value.
             for field in ["source", "uid"] {
@@ -903,7 +918,7 @@ enum UIFormatting {
         return String(localized: "default")
     }
 
-    /// Recent-row detail: lowercase provider · summary (not the raw op name).
+    /// Recent-row detail: lowercase provider or wallet operation · summary.
     static func relayRecentDetailLine(op: String, summary: String) -> String {
         let provider: String
         switch op {
@@ -911,6 +926,8 @@ enum UIFormatting {
         case AgentOp.kubernetesToken: provider = "kubernetes"
         case AgentOp.kvEnv: provider = "kv"
         case AgentOp.awsCredential: provider = "aws"
+        case AgentOp.walletAddress, AgentOp.walletSend:
+            return gateRecentDetailLine(op: op, target: summary)
         default: provider = "github"
         }
         return "\(provider) · \(summary)"

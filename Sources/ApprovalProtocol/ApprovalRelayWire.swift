@@ -16,14 +16,15 @@ enum ApprovalRelayWire {
     ]
 
     /// Builds a `relayCall` envelope. `nil` when the encoded frame would exceed
-    /// ``ApprovalFraming/maximumFrameLength``. There is no `host` field: the gate takes the host
+    /// the negotiated limit. There is no `host` field: the gate takes the host
     /// token from its own pairing record.
     static func relayCall(
         callID: String,
         op: String,
         args: Data?,
         identity: RelayWireIdentity,
-        reason: String? = nil
+        reason: String? = nil,
+        limit: ApprovalFraming.Limit = .standard
     ) -> ApprovalEnvelope? {
         guard let identityData = try? JSONEncoder().encode(identity) else { return nil }
         var envelope = ApprovalEnvelope(type: .relayCall)
@@ -32,19 +33,19 @@ enum ApprovalRelayWire {
         envelope.relayArgs = args
         envelope.relayIdentity = identityData
         envelope.relayReason = reason
-        return Self.framed(envelope)
+        return Self.framed(envelope, limit: limit)
     }
 
     /// Builds a successful `relayReply`. `nil` when oversized.
-    static func relayReply(callID: String, result: Data) -> ApprovalEnvelope? {
+    static func relayReply(callID: String, result: Data, limit: ApprovalFraming.Limit = .standard) -> ApprovalEnvelope? {
         var envelope = ApprovalEnvelope(type: .relayReply)
         envelope.callID = callID
         envelope.relayResult = result
-        return Self.framed(envelope)
+        return Self.framed(envelope, limit: limit)
     }
 
     /// Builds a failed `relayReply` with `{code,message}` JSON. `nil` when oversized.
-    static func relayReply(callID: String, errorCode: String, message: String) -> ApprovalEnvelope? {
+    static func relayReply(callID: String, errorCode: String, message: String, limit: ApprovalFraming.Limit = .standard) -> ApprovalEnvelope? {
         struct WireError: Codable {
             let code: String
             let message: String
@@ -55,7 +56,7 @@ enum ApprovalRelayWire {
         var envelope = ApprovalEnvelope(type: .relayReply)
         envelope.callID = callID
         envelope.relayError = errorData
-        return Self.framed(envelope)
+        return Self.framed(envelope, limit: limit)
     }
 
     /// Decodes ``RelayWireIdentity`` from a `relayCall`.
@@ -65,23 +66,14 @@ enum ApprovalRelayWire {
     }
 
     /// Encodes then checks the body against the frame cap without trapping.
-    static func framed(_ envelope: ApprovalEnvelope) -> ApprovalEnvelope? {
-        guard let body = try? JSONEncoder().encode(envelope),
-              body.count <= ApprovalFraming.maximumFrameLength
-        else { return nil }
+    static func framed(_ envelope: ApprovalEnvelope, limit: ApprovalFraming.Limit) -> ApprovalEnvelope? {
+        guard (try? ApprovalFraming.encode(envelope, limit: limit)) != nil else { return nil }
         return envelope
     }
 
     /// Encodes `envelope` for the wire, or throws ``ApprovalFraming/FramingError/frameTooLarge``.
     static func encode(_ envelope: ApprovalEnvelope) throws -> Data {
-        let body = try JSONEncoder().encode(envelope)
-        guard body.count <= ApprovalFraming.maximumFrameLength else {
-            throw ApprovalFraming.FramingError.frameTooLarge
-        }
-        var length = UInt32(body.count).bigEndian
-        var frame = withUnsafeBytes(of: &length) { Data($0) }
-        frame.append(body)
-        return frame
+        try ApprovalFraming.encode(envelope)
     }
 }
 

@@ -265,7 +265,13 @@ struct RelayMainWindowContent: View {
     }
 
     private func waitingRow(_ call: RelayForwardedCall, now: Date) -> some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
+        let detail = switch call.op {
+        case AgentOp.walletAddress, AgentOp.walletSend:
+            UIFormatting.gateRecentDetailLine(op: call.op, target: call.summary)
+        default:
+            call.summary
+        }
+        return HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
                 HStack(spacing: Theme.Spacing.gutterSM) {
                     providerChip(call.providerLabel, emphasized: true)
@@ -273,7 +279,7 @@ struct RelayMainWindowContent: View {
                         .font(Theme.Typography.titleSM)
                         .foregroundStyle(Theme.Colors.onSurface)
                         .lineLimit(1)
-                    Text(call.summary)
+                    Text(detail)
                         .font(Theme.Typography.monoSM)
                         .foregroundStyle(Theme.Colors.onSurface)
                         .lineLimit(1)

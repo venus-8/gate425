@@ -83,7 +83,9 @@ extension InfisicalTokenMinter: InfisicalGrantMinting {}
 /// the grant by calling `endGrant` (wipe + drop identity) without awaiting from a path that
 /// blocks other broker work.
 protocol KubernetesGrantMinting: Sendable {
-    func token(expirationSeconds: Int?) async throws -> KubernetesAccessToken
+    /// `grantEndsAt` is the broker's current grant end at call time. The minter follows it
+    /// when the broker has moved it later (live-login extension).
+    func token(expirationSeconds: Int?, grantEndsAt: Date) async throws -> KubernetesAccessToken
     func endGrant() async
 }
 
@@ -92,7 +94,9 @@ extension KubernetesTokenMinter: KubernetesGrantMinting {}
 /// Per-grant R2 credential hand-out. `R2CredentialMinter` conforms; the broker ends the grant
 /// by calling `endGrant` (wipe) without awaiting from a path that blocks other broker work.
 protocol R2GrantMinting: Sendable {
-    func temporaryCredential() async throws -> R2TemporaryCredential
+    /// `grantEndsAt` is the broker's current grant end at call time. The minter follows it
+    /// when the broker has moved it later (live-login extension).
+    func temporaryCredential(grantEndsAt: Date) async throws -> R2TemporaryCredential
     func endGrant() async
 }
 
@@ -105,12 +109,16 @@ protocol WalletGrantMinting: Sendable {
         to: String,
         valueWei: String,
         rpcURL: String,
-        accountIndex: Int
+        accountIndex: Int,
+        queue: WalletSendQueue,
+        submit: WalletSubmit
     ) async throws -> WalletSendResult
     func endGrant() async
 }
 
+#if !GATE425_STORE
 extension WalletMinter: WalletGrantMinting {}
+#endif
 
 extension GitHubProvider: GitHubTokenMinting {
     func listAccessibleRepositories(

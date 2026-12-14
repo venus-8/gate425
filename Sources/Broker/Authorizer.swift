@@ -79,6 +79,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     let appAlias: String?
     /// Why this request is broad. Empty → normal screen 7; non-empty → screen 7b.
     let broadReasons: [BroadReason]
+    let importantSource: Bool
     /// Paired relay display name when this request arrived over the remote gate. From the
     /// gate's `paired-relays` record, never from a relay-sent field. `nil` for local callers. E3
     /// shows it on the sheet; Equatable includes it.
@@ -141,7 +142,8 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         walletAlias: String? = nil,
         kvUID: String? = nil,
         kvRequestedKeys: [String] = [],
-        ttlMinutes: Int? = nil
+        ttlMinutes: Int? = nil,
+        importantSource: Bool = false
     ) {
         self.id = id
         self.clientProduct = clientProduct
@@ -156,6 +158,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         self.appID = appID
         self.appAlias = appAlias
         self.broadReasons = broadReasons
+        self.importantSource = importantSource
         self.relayHost = relayHost
         self.host = host
         self.subject = subject ?? .github(owner: owner, appID: appID)

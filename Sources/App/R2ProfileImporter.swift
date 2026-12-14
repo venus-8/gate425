@@ -79,7 +79,6 @@ struct R2ProfileImporter {
             credential.wipeSecret()
             throw VaultError.cancelled
         }
-        authorization.invalidate()
 
         // The list may have changed while the sheet was up. Six hex digits (24 bits) are not
         // unique by themselves: draw ids until the uid is free, so a lookup by uid never matches
@@ -103,7 +102,8 @@ struct R2ProfileImporter {
         )
 
         do {
-            try secretSource.store(credential, for: record)
+            defer { authorization.invalidate() }
+            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
         } catch {
             credential.wipeSecret()
             throw error
@@ -137,14 +137,8 @@ struct R2ProfileImporter {
 
         guard biometryAvailable() else { throw VaultError.noBiometry }
         guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-        let loaded: R2Credential
-        do {
-            loaded = try secretSource.load(for: record, authorization: authorization)
-        } catch {
-            authorization.invalidate()
-            throw error
-        }
-        authorization.invalidate()
+        defer { authorization.invalidate() }
+        let loaded = try secretSource.load(for: record, authorization: authorization)
         let updated: R2Credential
         do {
             updated = try loaded.withAlias(normalized)
@@ -153,7 +147,7 @@ struct R2ProfileImporter {
             throw error
         }
         do {
-            try secretSource.store(updated, for: record)
+            try secretSource.store(updated, for: record, authorization: authorization)
         } catch {
             updated.wipeSecret()
             throw error
@@ -261,12 +255,15 @@ struct R2ProfileImporter {
         guard needsBlobWrite else { return record }
 
         let base: R2Credential
+        let authorization: VaultAuthorization
         var ownsBase = false
         if usable, let session {
             base = session.credential
+            authorization = session.authorization
         } else {
             guard biometryAvailable() else { throw fail(VaultError.noBiometry) }
-            guard let authorization = await confirmWithBiometry() else { throw fail(VaultError.cancelled) }
+            guard let fresh = await confirmWithBiometry() else { throw fail(VaultError.cancelled) }
+            authorization = fresh
             do {
                 base = try secretSource.load(for: record, authorization: authorization)
                 ownsBase = true
@@ -274,8 +271,8 @@ struct R2ProfileImporter {
                 authorization.invalidate()
                 throw fail(error)
             }
-            authorization.invalidate()
         }
+        defer { if ownsBase { authorization.invalidate() } }
 
         let newToken: String?
         switch sessionToken {
@@ -302,7 +299,7 @@ struct R2ProfileImporter {
             throw fail(VaultError.notConfigured)
         }
         do {
-            try secretSource.store(updated, for: current)
+            try secretSource.store(updated, for: current, authorization: authorization)
         } catch {
             if ownsBase { base.wipeSecret() }
             throw fail(error)

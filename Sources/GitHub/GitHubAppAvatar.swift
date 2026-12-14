@@ -92,6 +92,8 @@ enum GitHubAppAvatar {
 
 /// One file per GitHub App record. Not secret. Removed with the App.
 struct GitHubAppAvatarStore: Sendable {
+    static let didChange = Notification.Name("Gate425.gitHubAppAvatarDidChange")
+
     let directory: URL
 
     /// Application Support/`gate425`/`github-app-avatars` (the sandbox container when the app is sandboxed).
@@ -121,6 +123,7 @@ struct GitHubAppAvatarStore: Sendable {
     func save(_ data: Data, for id: UUID) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL(for: id), options: .atomic)
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
     /// Stores `data`, or removes the file when `data` is `nil`.
@@ -130,5 +133,6 @@ struct GitHubAppAvatarStore: Sendable {
 
     func remove(_ id: UUID) {
         try? FileManager.default.removeItem(at: fileURL(for: id))
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 }

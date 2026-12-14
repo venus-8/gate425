@@ -8,6 +8,25 @@ import Testing
 struct InfisicalSecretsBrokerTests {
     private static let fixtureSecret = "s3cret-fixture-value-never-in-audit"
 
+    @Test func duplicateOutputNamesAreRejectedDuringArgumentValidation() {
+        let item: [String: AgentJSON] = [
+            "name": .string("db"),
+            "secret_name": .string("DATABASE_URL"),
+            "project_id": .string("proj-1"),
+            "environment": .string("prod"),
+            "secret_path": .string("/"),
+        ]
+        let duplicate = item.merging(["secret_name": .string("OTHER_DATABASE_URL")]) { _, new in new }
+        let arguments: [String: AgentJSON] = [
+            "identity": .string("prod"),
+            "items": .array([.object(item), .object(duplicate)]),
+        ]
+
+        #expect(throws: AgentCallError.self) {
+            _ = try ValidatedInfisicalSecretsArguments.parse(arguments)
+        }
+    }
+
     @Test func allHitsReturnSecretsMap() async throws {
         let api = makeAPIClient { request in
             #expect(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer st.fake_") == true)

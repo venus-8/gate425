@@ -196,12 +196,12 @@ struct MCPTokenFileDelivery {
         let gitURL = includeHelpers ? root.appendingPathComponent("\(base).gitconfig") : nil
         let curlURL = includeHelpers ? root.appendingPathComponent("\(base).curl") : nil
         do {
-            try writeAtomically(Data(token.utf8), to: tokenURL)
+            try writeAtomically(Data(token.utf8), to: tokenURL, expiryEpoch: epoch)
             if let gitURL {
-                try writeAtomically(Data(Self.gitConfigContents(token: token).utf8), to: gitURL)
+                try writeAtomically(Data(Self.gitConfigContents(token: token).utf8), to: gitURL, expiryEpoch: epoch)
             }
             if let curlURL {
-                try writeAtomically(Data(Self.curlHeaderContents(token: token).utf8), to: curlURL)
+                try writeAtomically(Data(Self.curlHeaderContents(token: token).utf8), to: curlURL, expiryEpoch: epoch)
             }
         } catch let error as AgentCallError {
             throw error
@@ -318,7 +318,7 @@ struct MCPTokenFileDelivery {
             token: token,
             context: context
         )
-        try writeAtomically(Data(body.utf8), to: url)
+        try writeAtomically(Data(body.utf8), to: url, expiryEpoch: epoch)
         return url
     }
 
@@ -477,26 +477,35 @@ struct MCPTokenFileDelivery {
 
     // MARK: - Private
 
-    /// Creates `url` with `O_NOFOLLOW | O_EXCL` so a symlink at the leaf cannot be written
-    /// through between the directory check and the write.
-    private func writeAtomically(_ data: Data, to url: URL) throws {
-        let path = url.path
+    /// Publishes a complete private file with one rename. A destination symlink is replaced
+    /// without following it.
+    private func writeAtomically(_ data: Data, to url: URL, expiryEpoch: Int) throws {
+        let directory = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard directory >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { Darwin.close(directory) }
+        // Keep creation, publication and cleanup in the same validated directory.
         var info = stat()
-        if lstat(path, &info) == 0 {
-            guard unlink(path) == 0 else {
-                let e = errno
-                throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
-            }
-        } else if errno != ENOENT {
-            let e = errno
-            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
+        guard fstat(directory, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        try validateExistingRoot(info)
+
+        // The expiry sweep also removes staging files abandoned by an interrupted process.
+        let temporaryName = "\(expiryEpoch)-staging-\(UUID().uuidString).tmp"
+        let fd = openat(directory, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else {
-            let e = errno
-            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        defer { Darwin.close(fd) }
+        var published = false
+        defer {
+            Darwin.close(fd)
+            if !published {
+                unlinkat(directory, temporaryName, 0)
+            }
+        }
+
         try data.withUnsafeBytes { rawBuffer in
             guard let base = rawBuffer.baseAddress else { return }
             var written = 0
@@ -506,16 +515,18 @@ struct MCPTokenFileDelivery {
                 if n < 0 {
                     let e = errno
                     if e == EINTR { continue }
-                    unlink(path)
                     throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
                 }
+                guard n > 0 else { throw POSIXError(.EIO) }
                 written += n
             }
         }
-        if fchmod(fd, 0o600) != 0 {
-            let e = errno
-            unlink(path)
-            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
+        guard fchmod(fd, 0o600) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        guard renameat(directory, temporaryName, directory, url.lastPathComponent) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        published = true
     }
 }

@@ -1,5 +1,39 @@
 import SwiftUI
 
+struct FilterSearchField: View {
+    @Binding var query: String
+    let prompt: String
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.gutterXS) {
+            Image(systemName: "magnifyingglass")
+                .accessibilityHidden(true)
+            TextField(prompt, text: $query)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Theme.Colors.onSurface)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Clear search"))
+            }
+        }
+        .font(Theme.Typography.bodySM)
+        .foregroundStyle(Theme.Colors.onSurfaceVariant)
+        .padding(.horizontal, Theme.Spacing.gutterSM)
+        .padding(.vertical, Theme.Spacing.gutterXS)
+        .background(Theme.Colors.surfaceContainerLowest)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+        }
+    }
+}
+
 /// Shared Settings chrome for Stitch screens 3–6: section headers and inset grouped cards.
 enum SettingsChrome {
     static func sectionHeader(_ title: String) -> some View {

@@ -199,10 +199,10 @@ enum AgentOp {
     static let kvEnv = Case.kvEnv.rawValue
     static let repositories = Case.repositories.rawValue
 
-    static let known: Set<String> = [
+    static let known: Set<String> = Set([
         ping, status, catalog, githubToken, infisicalToken, infisicalSecrets, kubernetesToken,
-        awsCredential, walletAddress, walletSend, kvEnv, repositories,
-    ]
+        awsCredential, kvEnv, repositories,
+    ]).union(WalletBuild.enabled ? [walletAddress, walletSend] : [])
 
     /// Success `result` for `ping`: `{"version": <AgentProtocol.version>}`.
     static let pingResult: AgentJSON = .object([

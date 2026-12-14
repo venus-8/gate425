@@ -4,10 +4,33 @@ import Security
 import Testing
 @testable import Gate425
 
-/// Rename of an Infisical identity / Kubernetes cluster: the alias moves in the sealed
+/// Rename of an Infisical identity, Kubernetes cluster or wallet: the alias moves in the sealed
 /// blob and the UserDefaults record together, under one Touch ID, with the secret untouched.
 @MainActor
 struct CredentialRenameTests {
+    @Test func failedWalletRenameLeavesAliasAndMnemonicReadable() async throws {
+        let suite = "wallet-rename-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let rows = WalletStore(defaults: defaults)
+        let store = RenameKeyStore()
+        let source = KeychainWalletSecretSource(store: store)
+        let importer = WalletImporter(
+            secretSource: source, walletStore: rows, biometryAvailable: { true },
+            confirmWithBiometry: { VaultAuthorization(context: LAContext()) }, endWalletGrants: {}
+        )
+        let record = try await importer.importWallet(alias: "original", phrase: WalletTests.abandonPhrase)
+        store.failStores = true
+        await #expect(throws: VaultError.keychain(errSecIO)) {
+            try await importer.renameWallet(id: record.id, alias: "replacement")
+        }
+        #expect(rows.wallets() == [record])
+        let loaded = try source.load(for: record, authorization: VaultAuthorization(context: LAContext()))
+        defer { loaded.wipeSecret() }
+        #expect(loaded.alias == record.alias)
+        #expect(loaded.mnemonic.hasSameBytes(as: InfisicalFixture.secret(WalletTests.abandonPhrase)))
+    }
+
     // MARK: - Infisical
 
     @Test func infisicalRenameUpdatesBlobAndRecord() async throws {
@@ -347,14 +370,14 @@ private final class RenameKeyStore: KeyStore, @unchecked Sendable {
     var storeCount: Int { lock.withLock { writes } }
     var accounts: Set<String> { inner.accounts }
 
-    func store(pkcs1DER: SecretBytes, account: String) throws {
+    func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let refuse = lock.withLock { () -> Bool in
             if failing { return true }
             writes += 1
             return false
         }
         if refuse { throw VaultError.keychain(errSecIO) }
-        try inner.store(pkcs1DER: pkcs1DER, account: account)
+        try inner.store(pkcs1DER: pkcs1DER, account: account, authorization: authorization)
     }
 
     func load(account: String, authorization: VaultAuthorization) throws -> SecretBytes {

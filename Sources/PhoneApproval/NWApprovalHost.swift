@@ -156,6 +156,15 @@ final class NWApprovalHost: ApprovalHostTransport {
         for (id, entry) in connections where entry.role == .pairing { close(id) }
     }
 
+    func enableRelayHostFrames(_ connection: ApprovalConnectionID) {
+        guard services == .relay, let entry = connections[connection], entry.role == .session, entry.isOpen else { return }
+        entry.framed.enableRelayHostFrames()
+    }
+
+    func replyLimit(_ connection: ApprovalConnectionID) -> ApprovalFraming.Limit {
+        connections[connection]?.framed.outbound ?? .standard
+    }
+
     func send(_ envelope: ApprovalEnvelope, to connection: ApprovalConnectionID) {
         connections[connection]?.framed.send(envelope)
     }

@@ -59,7 +59,7 @@ enum RelayBrokerBridge {
 
     /// Encodes an `AgentJSON` success result for `relayResult`.
     static func encodeResult(_ result: AgentJSON) -> Data? {
-        try? JSONEncoder().encode(result)
+        try? AgentJSONCoding.encode(result)
     }
 
     /// Encodes `{code,message}` for `relayError`.
@@ -303,4 +303,23 @@ struct BrokerRelayDispatcher: RelayBrokerDispatching {
     func endGrants(forHost host: String) async {
         await broker.endGrants(forHost: host)
     }
+}
+
+/// One continuous deadline from Gate receipt through all queue turns and owner approval.
+/// Task-local so the same deadline reaches every broker entry point, including its key queue.
+/// Direct calls have no relay budget. The detached authorizer is bounded by the broker timer.
+struct RelayApprovalBudget: Sendable {
+    @TaskLocal static var current: RelayApprovalBudget?
+    static let seconds = ApprovalWait.maximumSeconds + 5
+    static let expired = BrokerFailure(.timeout, "The relay approval deadline expired while waiting for authorization.")
+
+    private let end: ContinuousClock.Instant
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+        end = now().advanced(by: .seconds(Self.seconds))
+    }
+
+    var remaining: TimeInterval { now().seconds(until: end) }
 }

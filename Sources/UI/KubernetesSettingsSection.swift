@@ -472,7 +472,7 @@ struct ImportKubernetesClusterSheetContent: View {
                 )
             }
 
-            if parsedServer != nil || parsedIdentity != nil {
+            if showsDetectedClusterCard {
                 detectedClusterCard
             }
 
@@ -521,6 +521,10 @@ struct ImportKubernetesClusterSheetContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    var showsDetectedClusterCard: Bool {
+        !contextNames.isEmpty || parsedServer != nil || parsedIdentity != nil
+    }
+
     private var detectedClusterCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
             HStack {
@@ -539,29 +543,31 @@ struct ImportKubernetesClusterSheetContent: View {
                         .clipShape(Capsule())
                 }
             }
-            HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                    Text(String(localized: "API Server"))
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    Text(parsedServer ?? "—")
-                        .font(Theme.Typography.monoSM)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
+            if parsedServer != nil || parsedIdentity != nil {
+                HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                        Text(String(localized: "API Server"))
+                            .font(Theme.Typography.labelSM)
+                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                        Text(parsedServer ?? "—")
+                            .font(Theme.Typography.monoSM)
+                            .foregroundStyle(Theme.Colors.onSurface)
+                            .textSelection(.enabled)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                        Text(String(localized: "Who you are in this config"))
+                            .font(Theme.Typography.labelSM)
+                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                        Text(parsedIdentity ?? "—")
+                            .font(Theme.Typography.monoSM)
+                            .foregroundStyle(Theme.Colors.onSurface)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                    Text(String(localized: "Who you are in this config"))
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    Text(parsedIdentity ?? "—")
-                        .font(Theme.Typography.monoSM)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: Theme.Spacing.gutterSM) {
                 if !contextNames.isEmpty {
@@ -895,6 +901,83 @@ private struct ImportSheetWindowFit: NSViewRepresentable {
 
 // MARK: - Add / replace sheet
 
+/// Owns the current sheet probe and the TokenRequest bound to its selected target.
+struct KubernetesImportProbeState {
+    struct Verification: Equatable {
+        let id = UUID()
+        let generation: Int
+        let context: String
+        let namespace: String
+        let serviceAccount: String
+    }
+
+    private(set) var generation = 0
+    private(set) var isCreatingAgent = false
+    var isDiscovering = false
+    private(set) var verifiedLine: String?
+    var errorMessage: String?
+    private var currentVerification: Verification?
+
+    var isLoading: Bool { isDiscovering || isCreatingAgent }
+    var verifySucceeded: Bool { verifiedLine != nil }
+
+    mutating func beginDiscovery() -> Int {
+        generation += 1
+        isDiscovering = false
+        isCreatingAgent = false
+        invalidateVerification()
+        errorMessage = nil
+        return generation
+    }
+
+    mutating func beginCreation() -> Int {
+        let generation = beginDiscovery()
+        isCreatingAgent = true
+        return generation
+    }
+
+    mutating func finishCreation(_ generation: Int) {
+        if self.generation == generation { isCreatingAgent = false }
+    }
+
+    mutating func invalidateVerification() {
+        currentVerification = nil
+        verifiedLine = nil
+    }
+
+    mutating func beginVerification(context: String, namespace: String, serviceAccount: String) -> Verification {
+        verifiedLine = nil
+        errorMessage = nil
+        let verification = Verification(
+            generation: generation,
+            context: context,
+            namespace: namespace,
+            serviceAccount: serviceAccount
+        )
+        currentVerification = verification
+        return verification
+    }
+
+    func isCurrent(_ verification: Verification) -> Bool {
+        generation == verification.generation && currentVerification == verification
+    }
+
+    mutating func finishVerification(_ verification: Verification, result: Result<Void, Error>) {
+        guard isCurrent(verification) else { return }
+        switch result {
+        case .success:
+            verifiedLine = KubernetesSettingsFormatting.verifiedTokenRequestLine(
+                namespace: verification.namespace,
+                serviceAccount: verification.serviceAccount
+            )
+            errorMessage = nil
+        case .failure(let error):
+            invalidateVerification()
+            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+        }
+    }
+}
+
 struct ImportKubernetesClusterSheet: View {
     let appDelegate: Gate425AppDelegate
     let replacing: KubernetesClusterRecord?
@@ -906,9 +989,6 @@ struct ImportKubernetesClusterSheet: View {
     @State private var serviceAccount: String
     @State private var alias: String
     @State private var isImporting = false
-    @State private var isCreatingAgent = false
-    @State private var isDiscovering = false
-    @State private var errorMessage: String?
     @State private var parsedServer: String?
     @State private var parsedIdentity: String?
     @State private var identityModePill: String?
@@ -916,9 +996,7 @@ struct ImportKubernetesClusterSheet: View {
     @State private var discovery = KubernetesRootImport.Discovery.empty()
     /// True only after a namespace list that completed successfully.
     @State private var discoverySucceeded = false
-    @State private var verifySucceeded = false
-    @State private var verifiedLine: String?
-    @State private var probeGeneration = 0
+    @State private var probe = KubernetesImportProbeState()
     @State private var discoverTask: Task<Void, Never>?
 
     init(
@@ -953,12 +1031,12 @@ struct ImportKubernetesClusterSheet: View {
             serviceAccount: $serviceAccount,
             onNamespaceChange: { selectNamespace($0) },
             onServiceAccountChange: { selectServiceAccount($0) },
-            onCreatePreferredAgent: { Task { await createPreferredAgent() } },
+            onCreatePreferredAgent: startCreate,
             onCopyKubectlLine: copyKubectlLine,
-            isCreatingAgent: isCreatingAgent,
+            isCreatingAgent: probe.isCreatingAgent,
             alias: $alias,
             parseError: snapshot.parseError,
-            errorMessage: errorMessage,
+            errorMessage: probe.errorMessage,
             isImporting: isImporting,
             canSubmit: canSubmit,
             onCancel: {
@@ -967,17 +1045,14 @@ struct ImportKubernetesClusterSheet: View {
             },
             onImport: { Task { await runImport() } }
         )
-        .onDisappear {
-            discoverTask?.cancel()
-            discoverTask = nil
-            clearSensitiveFields()
-        }
+        .onDisappear(perform: clearSensitiveFields)
     }
 
     private var contextSelection: Binding<String> {
         Binding(
             get: { draft.selectedContext },
             set: { newValue in
+                guard newValue != draft.selectedContext, draft.contextNames.contains(newValue) else { return }
                 draft.selectContext(newValue)
                 applySuggestedAlias(for: newValue)
                 startDiscover()
@@ -990,13 +1065,13 @@ struct ImportKubernetesClusterSheet: View {
             identity: identityKind,
             namespace: namespace,
             serviceAccount: serviceAccount,
-            verifySucceeded: verifySucceeded
+            verifySucceeded: probe.verifySucceeded
         )
     }
 
     private var tokenTargetUI: KubernetesRootTokenTargetUI {
         if !draft.isLoaded { return .idle }
-        if isDiscovering || isCreatingAgent { return .loading }
+        if probe.isLoading { return .loading }
         switch identityKind {
         case .none:
             return .idle
@@ -1009,7 +1084,7 @@ struct ImportKubernetesClusterSheet: View {
                 return .ready(
                     namespaces: namespaces,
                     serviceAccounts: sas,
-                    verifiedLine: verifiedLine
+                    verifiedLine: probe.verifiedLine
                 )
             }
             return .rootAdminWithoutAgent(
@@ -1021,9 +1096,7 @@ struct ImportKubernetesClusterSheet: View {
 
     /// Single-flight discover: cancel the previous probe before starting.
     private func startDiscover() {
-        probeGeneration += 1
-        let generation = probeGeneration
-        discoverTask?.cancel()
+        let generation = resetProbeStateKeepingAlias()
         discoverTask = Task {
             await refreshParsedAndDiscover(generation: generation)
         }
@@ -1057,10 +1130,9 @@ struct ImportKubernetesClusterSheet: View {
             if replacing == nil, alias.isEmpty {
                 alias = KubernetesClusterImporter.suggestedAlias(for: draft.selectedContext)
             }
-            errorMessage = nil
             startDiscover()
         } catch {
-            errorMessage = String(localized: "Could not read that file.")
+            probe.errorMessage = String(localized: "Could not read that file.")
         }
     }
 
@@ -1068,14 +1140,13 @@ struct ImportKubernetesClusterSheet: View {
         guard let text = NSPasteboard.general.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            errorMessage = String(localized: "Clipboard has no kubeconfig text.")
+            probe.errorMessage = String(localized: "Clipboard has no kubeconfig text.")
             return
         }
         draft.load(text, origin: .pasted)
         if replacing == nil, alias.isEmpty {
             alias = KubernetesClusterImporter.suggestedAlias(for: draft.selectedContext)
         }
-        errorMessage = nil
         startDiscover()
     }
 
@@ -1085,16 +1156,14 @@ struct ImportKubernetesClusterSheet: View {
         if !sas.contains(serviceAccount) {
             serviceAccount = sas.first ?? ""
         }
-        verifySucceeded = false
-        verifiedLine = nil
-        Task { await verifySelection() }
+        guard let verification = verificationForSelection() else { return }
+        Task { await verifySelection(verification) }
     }
 
     private func selectServiceAccount(_ name: String) {
         serviceAccount = name
-        verifySucceeded = false
-        verifiedLine = nil
-        Task { await verifySelection() }
+        guard let verification = verificationForSelection() else { return }
+        Task { await verifySelection(verification) }
     }
 
     private func copyKubectlLine() {
@@ -1103,16 +1172,14 @@ struct ImportKubernetesClusterSheet: View {
     }
 
     private func refreshParsedAndDiscover(generation: Int) async {
-        resetProbeStateKeepingAlias()
-        guard draft.isLoaded else { return }
-        guard generation == probeGeneration else { return }
+        guard generation == probe.generation, draft.isLoaded, draft.parseError == nil else { return }
         let contextOverride = draft.contextNames.count > 1 ? draft.selectedContext : nil
         let parsed: KubernetesKubeconfigImport
         do {
             parsed = try KubernetesKubeconfig.parse(draft.text, contextName: contextOverride)
         } catch {
-            guard generation == probeGeneration else { return }
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            guard generation == probe.generation else { return }
+            probe.errorMessage = KubernetesSettingsFormatting.errorSentence(error)
             return
         }
         defer { KubernetesClusterImporter.wipeUser(parsed.user) }
@@ -1132,18 +1199,15 @@ struct ImportKubernetesClusterSheet: View {
         }
 
         guard KubernetesRootImport.shouldProbeCluster(for: kind) else { return }
-        guard generation == probeGeneration else { return }
 
-        isDiscovering = true
-        defer { if generation == probeGeneration { isDiscovering = false } }
+        probe.isDiscovering = true
+        defer { if generation == probe.generation { probe.isDiscovering = false } }
         let aliasForProbe = resolvedAliasForProbe()
         let credential: KubernetesCredential
         do {
             credential = try KubernetesRootImport.discoveryCredential(from: parsed, alias: aliasForProbe)
         } catch {
-            if generation == probeGeneration {
-                errorMessage = KubernetesSettingsFormatting.listErrorSentence(error)
-            }
+            probe.errorMessage = KubernetesSettingsFormatting.listErrorSentence(error)
             return
         }
         defer { credential.wipeSecret() }
@@ -1153,32 +1217,28 @@ struct ImportKubernetesClusterSheet: View {
         defer { client.endAccess() }
         do {
             let listed = try await KubernetesRootImport.discover(credential, client: client)
-            guard generation == probeGeneration else { return }
+            guard generation == probe.generation else { return }
             discovery = listed
             discoverySucceeded = true
-            errorMessage = nil
+            probe.errorMessage = nil
             if let selection = preferredSelection(in: listed) {
                 namespace = selection.namespace
                 serviceAccount = selection.serviceAccount
-                await verifySelection(
-                    generation: generation,
-                    credentialSeed: parsed,
-                    alias: aliasForProbe
-                )
+                if let verification = verificationForSelection() {
+                    await verifySelection(verification, credentialSeed: parsed, alias: aliasForProbe)
+                }
             } else {
                 namespace = ""
                 serviceAccount = ""
-                verifySucceeded = false
-                verifiedLine = nil
+                probe.invalidateVerification()
             }
         } catch {
             // Superseded probe (generation race or cancelled Task) must not set errorMessage.
-            guard generation == probeGeneration else { return }
+            guard generation == probe.generation else { return }
             discovery = .empty()
             discoverySucceeded = false
-            verifySucceeded = false
-            verifiedLine = nil
-            errorMessage = KubernetesSettingsFormatting.listErrorSentence(error)
+            probe.invalidateVerification()
+            probe.errorMessage = KubernetesSettingsFormatting.listErrorSentence(error)
         }
     }
 
@@ -1194,21 +1254,23 @@ struct ImportKubernetesClusterSheet: View {
         return KubernetesRootImport.defaultSelection(in: listed)
     }
 
-    private func createPreferredAgent() async {
-        guard case .rootAdmin = identityKind else { return }
+    private func startCreate() {
+        guard case .rootAdmin = identityKind, !probe.isLoading else { return }
         discoverTask?.cancel()
         discoverTask = nil
-        probeGeneration += 1
-        let generation = probeGeneration
-        isCreatingAgent = true
-        errorMessage = nil
-        defer { if generation == probeGeneration { isCreatingAgent = false } }
+        let generation = probe.beginCreation()
+        Task { await createPreferredAgent(generation: generation) }
+    }
+
+    private func createPreferredAgent(generation: Int) async {
+        guard generation == probe.generation else { return }
+        defer { probe.finishCreation(generation) }
         let contextOverride = draft.contextNames.count > 1 ? draft.selectedContext : nil
         let parsed: KubernetesKubeconfigImport
         do {
             parsed = try KubernetesKubeconfig.parse(draft.text, contextName: contextOverride)
         } catch {
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            probe.errorMessage = KubernetesSettingsFormatting.errorSentence(error)
             return
         }
         defer { KubernetesClusterImporter.wipeUser(parsed.user) }
@@ -1217,7 +1279,7 @@ struct ImportKubernetesClusterSheet: View {
         do {
             credential = try KubernetesRootImport.discoveryCredential(from: parsed, alias: aliasForProbe)
         } catch {
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            probe.errorMessage = KubernetesSettingsFormatting.errorSentence(error)
             return
         }
         defer { credential.wipeSecret() }
@@ -1226,79 +1288,59 @@ struct ImportKubernetesClusterSheet: View {
         defer { client.endAccess() }
         do {
             try await KubernetesRootImport.createPreferredAgentTarget(credential, client: client)
+            guard generation == probe.generation else { return }
             let listed = try await KubernetesRootImport.discover(credential, client: client)
-            guard generation == probeGeneration else { return }
+            guard generation == probe.generation else { return }
             discovery = listed
             discoverySucceeded = true
             namespace = KubernetesRootImport.preferredNamespace
             serviceAccount = KubernetesRootImport.preferredServiceAccount
-            await verifySelection(
-                generation: generation,
-                credentialSeed: parsed,
-                alias: aliasForProbe
-            )
+            if let verification = verificationForSelection() {
+                await verifySelection(verification, credentialSeed: parsed, alias: aliasForProbe)
+            }
         } catch {
-            guard generation == probeGeneration else { return }
-            verifySucceeded = false
-            verifiedLine = nil
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            guard generation == probe.generation else { return }
+            probe.invalidateVerification()
+            probe.errorMessage = KubernetesSettingsFormatting.errorSentence(error)
         }
     }
 
-    private func verifySelection(
-        generation: Int? = nil,
-        credentialSeed: KubernetesKubeconfigImport? = nil,
-        alias: String? = nil
-    ) async {
-        let generation = generation ?? probeGeneration
-        guard case .rootAdmin = identityKind else { return }
+    private func verificationForSelection() -> KubernetesImportProbeState.Verification? {
+        guard case .rootAdmin = identityKind else { return nil }
         let ns = namespace.trimmingCharacters(in: .whitespacesAndNewlines)
         let sa = serviceAccount.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ns.isEmpty, !sa.isEmpty else {
-            verifySucceeded = false
-            verifiedLine = nil
+            probe.invalidateVerification()
+            probe.errorMessage = nil
+            return nil
+        }
+        return probe.beginVerification(context: draft.selectedContext, namespace: ns, serviceAccount: sa)
+    }
+
+    private func verifySelection(
+        _ verification: KubernetesImportProbeState.Verification,
+        credentialSeed: KubernetesKubeconfigImport? = nil,
+        alias: String? = nil
+    ) async {
+        guard probe.isCurrent(verification) else { return }
+        let parsed: KubernetesKubeconfigImport
+        do {
+            if let credentialSeed {
+                parsed = credentialSeed
+            } else {
+                let contextOverride = draft.contextNames.count > 1 ? verification.context : nil
+                parsed = try KubernetesKubeconfig.parse(draft.text, contextName: contextOverride)
+            }
+        } catch {
+            probe.finishVerification(verification, result: .failure(error))
             return
         }
-        let ownsParsed: Bool
-        let parsed: KubernetesKubeconfigImport
-        if let credentialSeed {
-            parsed = credentialSeed
-            ownsParsed = false
-        } else {
-            let contextOverride = draft.contextNames.count > 1 ? draft.selectedContext : nil
-            do {
-                parsed = try KubernetesKubeconfig.parse(draft.text, contextName: contextOverride)
-                ownsParsed = true
-            } catch {
-                if generation == probeGeneration {
-                    errorMessage = KubernetesSettingsFormatting.errorSentence(error)
-                    verifySucceeded = false
-                    verifiedLine = nil
-                }
-                return
-            }
-        }
         defer {
-            if ownsParsed {
+            if credentialSeed == nil {
                 KubernetesClusterImporter.wipeUser(parsed.user)
             }
         }
-        await runVerify(
-            parsed: parsed,
-            namespace: ns,
-            serviceAccount: sa,
-            alias: alias ?? resolvedAliasForProbe(),
-            generation: generation
-        )
-    }
 
-    private func runVerify(
-        parsed: KubernetesKubeconfigImport,
-        namespace ns: String,
-        serviceAccount sa: String,
-        alias: String,
-        generation: Int
-    ) async {
         let master: KubernetesCredential.Master
         switch parsed.user {
         case .clientCertificate(let certificatePEM, let keyPEM):
@@ -1306,37 +1348,23 @@ struct ImportKubernetesClusterSheet: View {
         case .bearer(let token):
             master = .bearer(token)
         }
-        let credential: KubernetesCredential
+        let result: Result<Void, Error>
         do {
-            credential = try KubernetesCredential(
+            let credential = try KubernetesCredential(
                 server: parsed.server,
                 caPEM: parsed.caPEM,
-                namespace: ns,
-                serviceAccount: sa,
-                alias: alias,
+                namespace: verification.namespace,
+                serviceAccount: verification.serviceAccount,
+                alias: alias ?? resolvedAliasForProbe(),
                 master: master
             )
-        } catch {
-            if generation == probeGeneration {
-                errorMessage = KubernetesSettingsFormatting.errorSentence(error)
-                verifySucceeded = false
-                verifiedLine = nil
-            }
-            return
-        }
-        defer { credential.wipeSecret() }
-        do {
+            defer { credential.wipeSecret() }
             try await KubernetesImportTargetVerifier.verify(credential)
-            guard generation == probeGeneration else { return }
-            verifySucceeded = true
-            verifiedLine = KubernetesSettingsFormatting.verifiedTokenRequestLine(namespace: ns, serviceAccount: sa)
-            errorMessage = nil
+            result = .success(())
         } catch {
-            guard generation == probeGeneration else { return }
-            verifySucceeded = false
-            verifiedLine = nil
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            result = .failure(error)
         }
+        probe.finishVerification(verification, result: result)
     }
 
     private func resolvedAliasForProbe() -> String {
@@ -1365,29 +1393,30 @@ struct ImportKubernetesClusterSheet: View {
             onImported(record)
             dismiss()
         } catch {
-            errorMessage = KubernetesSettingsFormatting.errorSentence(error)
+            probe.errorMessage = KubernetesSettingsFormatting.errorSentence(error)
         }
     }
 
-    private func resetProbeStateKeepingAlias() {
+    private func resetProbeStateKeepingAlias() -> Int {
+        discoverTask?.cancel()
+        discoverTask = nil
+        let generation = probe.beginDiscovery()
         parsedServer = nil
         parsedIdentity = nil
         identityModePill = nil
         identityKind = nil
         discovery = .empty()
         discoverySucceeded = false
-        verifySucceeded = false
-        verifiedLine = nil
         if replacing == nil {
             namespace = ""
             serviceAccount = ""
         }
-        errorMessage = nil
+        return generation
     }
 
     private func clearSensitiveFields() {
         draft.clear()
-        resetProbeStateKeepingAlias()
+        _ = resetProbeStateKeepingAlias()
     }
 }
 

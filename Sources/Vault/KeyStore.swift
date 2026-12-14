@@ -6,8 +6,8 @@ import Security
 /// `GitHubAppRecord` names. A protocol so the vault's logic is tested against an in-memory
 /// fake: the real store needs a signed build with the keychain entitlement.
 protocol KeyStore: Sendable {
-    /// Replaces any key stored under `account`. Never prompts.
-    func store(pkcs1DER: SecretBytes, account: String) throws
+    /// Inserts a new item. Replacing an existing item requires the caller’s evaluated context. Never prompts.
+    func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization?) throws
     /// Reads the key with `authorization`'s already-evaluated `LAContext`. Never prompts: a
     /// context that does not satisfy the item's ACL fails with `authorizationRequired`.
     /// `notConfigured` when no key is stored under `account`.
@@ -43,8 +43,21 @@ struct KeychainKeyStore: KeyStore {
 
     private let accessGroup: @Sendable () -> String?
 
-    init(accessGroup: @escaping @Sendable () -> String? = { KeychainKeyStore.entitledAccessGroup() }) {
+    typealias Query = [String: Any]
+    private let addItem: @Sendable (Query) -> OSStatus
+    private let updateItem: @Sendable (Query, Query) -> OSStatus
+    private let deleteItem: @Sendable (Query) -> OSStatus
+
+    init(
+        accessGroup: @escaping @Sendable () -> String? = { KeychainKeyStore.entitledAccessGroup() },
+        add: @escaping @Sendable (Query) -> OSStatus = { SecItemAdd($0 as CFDictionary, nil) },
+        update: @escaping @Sendable (Query, Query) -> OSStatus = { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
+        delete: @escaping @Sendable (Query) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
+    ) {
         self.accessGroup = accessGroup
+        self.addItem = add
+        self.updateItem = update
+        self.deleteItem = delete
     }
 
     // MARK: - Access group
@@ -103,13 +116,9 @@ struct KeychainKeyStore: KeyStore {
 
     // MARK: - KeyStore
 
-    func store(pkcs1DER der: SecretBytes, account: String) throws {
+    func store(pkcs1DER der: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let group = try resolvedAccessGroup()
-        // Built before the delete: a failure here must not destroy the stored key.
         let access = try Self.makeAccessControl()
-        // Delete then add: `SecItemUpdate` cannot change `kSecAttrAccessControl`, so an update
-        // would keep an ACL bound to a biometry set that may no longer exist.
-        try delete(account: account)
 
         let value = der.makeCFData()
         defer { SecretBytes.wipe(value) }
@@ -118,7 +127,17 @@ struct KeychainKeyStore: KeyStore {
         // fails with `errSecParam`.
         query[kSecAttrAccessControl as String] = access
         query[kSecValueData as String] = value
-        let status = SecItemAdd(query as CFDictionary, nil)
+        var status = addItem(query)
+        if status == errSecDuplicateItem {
+            // Keep the existing ACL and bytes together on failure. Never delete and re-add
+            // an inaccessible item, even if the enrolled biometric set has changed.
+            guard let authorization, !authorization.isInvalidated else { throw VaultError.authorizationRequired }
+            let context = authorization.context
+            context.interactionNotAllowed = true
+            var match = Self.baseQuery(accessGroup: group, account: account)
+            match[kSecUseAuthenticationContext as String] = context
+            status = updateItem(match, [kSecValueData as String: value])
+        }
         guard status == errSecSuccess else { throw Self.mapped(status: status) }
     }
 
@@ -148,7 +167,7 @@ struct KeychainKeyStore: KeyStore {
     }
 
     func delete(account: String) throws {
-        let status = SecItemDelete(Self.baseQuery(accessGroup: try resolvedAccessGroup(), account: account) as CFDictionary)
+        let status = deleteItem(Self.baseQuery(accessGroup: try resolvedAccessGroup(), account: account))
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Self.mapped(status: status) }
     }
 

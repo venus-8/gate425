@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Stitch screen 7b elevated-access approval. Shown when
+/// Stitch 3c elevated-access approval. Shown when
 /// `AuthorizationRequest.broadReasons` is non-empty. Deny is the default action (Return and Esc).
 /// Severe (owner-wide or admin): Allow stays disabled until the confirmation checkbox is ticked.
 /// Mild (above-tier permission only): no checkbox; Allow is ready at once.
 struct BroadGrantApprovalPanel: View {
     let item: PendingAuthorizationSummary
     let bindingCode: String?
+    let githubAppAvatar: Data?
     var biometryAvailable: Bool = false
     var isVerifying: Bool = false
     /// Seed for the confirmation checkbox (ImageRenderer fixtures with the box ticked).
@@ -23,6 +24,7 @@ struct BroadGrantApprovalPanel: View {
     init(
         item: PendingAuthorizationSummary,
         bindingCode: String?,
+        githubAppAvatar: Data? = nil,
         biometryAvailable: Bool = false,
         isVerifying: Bool = false,
         initiallyUnderstood: Bool = false,
@@ -31,6 +33,7 @@ struct BroadGrantApprovalPanel: View {
     ) {
         self.item = item
         self.bindingCode = bindingCode
+        self.githubAppAvatar = githubAppAvatar
         self.biometryAvailable = biometryAvailable
         self.isVerifying = isVerifying
         self.initiallyUnderstood = initiallyUnderstood
@@ -51,19 +54,11 @@ struct BroadGrantApprovalPanel: View {
         VStack(spacing: 0) {
             broadHeader
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                reasonsBlock(request)
-                Text(
-                    String(
-                        localized: "Separate from the login · valid for \(String(request.ttlHours)) h"
-                    )
-                )
-                .font(Theme.Typography.bodySM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                .fixedSize(horizontal: false, vertical: true)
-                clientBlock(request)
                 scopeCard(request)
+                reasonsBlock(request)
+                clientBlock(request)
                 if let reason = request.unverifiedReason, !reason.isEmpty {
-                    reasonBlock(reason)
+                    ApprovalClientReason(reason: reason)
                 }
                 if request.broadReasons.contains(.allRepositories) {
                     Text("Agents usually need two or three repositories. Deny and ask the agent to name them.")
@@ -224,101 +219,85 @@ struct BroadGrantApprovalPanel: View {
     private func reasonUsesMono(_ reason: BroadReason) -> Bool {
         switch reason {
         case .adminPermission, .elevatedPermission: true
-        case .allRepositories: false
+        case .allRepositories, .importantSource: false
         }
     }
 
     private func clientBlock(_ request: AuthorizationRequest) -> some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                HStack(spacing: Theme.Spacing.gutterSM) {
-                    Text("GitHub")
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onPrimary)
-                        .padding(.horizontal, Theme.Spacing.gutterSM)
-                        .padding(.vertical, Theme.Spacing.gutterXXS)
-                        .background(Theme.Colors.primary)
-                        .clipShape(Capsule())
-                    Text(request.clientProduct)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(1)
-                    Text(request.clientName)
-                        .font(Theme.Typography.bodySM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .lineLimit(1)
-                }
-                if !request.processChain.isEmpty {
-                    Text(request.processChain)
-                        .font(Theme.Typography.monoSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .lineLimit(2)
-                }
-                if let relayHost = request.relayHost, !relayHost.isEmpty {
-                    HStack(spacing: Theme.Spacing.gutterXS) {
-                        Image(systemName: "desktopcomputer")
-                            .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        Text(UIFormatting.relayedFromLine(relayHost))
-                            .font(Theme.Typography.bodySM)
-                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                            .lineLimit(1)
-                    }
-                }
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            ApprovalGitHubTrigger(request: request)
+            if let coverage = item.githubCoverage,
+               coverage.permissions.mapValues(\.rawValue) != request.permissions {
+                AsksForChipFlow(permissions: request.permissions)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text(UIFormatting.ttlHoursPillText(request.ttlHours))
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .monospacedDigit()
-                .padding(.horizontal, Theme.Spacing.gutterSM)
-                .padding(.vertical, Theme.Spacing.gutterXXS)
-                .background(Theme.Colors.approvalTTLPill)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline))
+            Text(UIFormatting.loginRequestedByLine(product: request.clientProduct, clientName: request.clientName))
+                .font(Theme.Typography.bodySM)
+                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+            if !request.processChain.isEmpty {
+                Text(request.processChain)
+                    .font(Theme.Typography.monoSM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                    .lineLimit(2)
+            }
+            if let relayHost = request.relayHost, !relayHost.isEmpty {
+                Label(UIFormatting.relayedFromLine(relayHost), systemImage: "desktopcomputer")
+                    .font(Theme.Typography.bodySM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                    .lineLimit(1)
+            }
         }
+        .padding(.horizontal, Theme.Spacing.gutterLG)
     }
 
     private func scopeCard(_ request: AuthorizationRequest) -> some View {
         let emphasised = BroadGrant.emphasisedPermissionKeys(reasons: request.broadReasons)
+        let repositories = item.githubCoverage?.repositories ?? request.repositories
+        let permissions = item.githubCoverage?.permissions.mapValues(\.rawValue) ?? request.permissions
         return VStack(spacing: 0) {
-            scopeRow(label: String(localized: "GitHub Owner"), value: request.owner)
-            Divider().overlay(Theme.Colors.outlineVariant)
-            repositoriesRow(request)
-            if let appLine = appDisplayLine(request) {
-                Divider().overlay(Theme.Colors.outlineVariant)
-                scopeRow(label: String(localized: "GitHub App"), value: appLine)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                ApprovalCoverageHeading(
+                    title: String(localized: "Elevated access for \(request.owner)"),
+                    duration: accessDuration(request, now: context.date)
+                ) {
+                    ApprovalGitHubAppIdentity(request: request, avatar: githubAppAvatar)
+                }
             }
-            if !request.permissions.isEmpty {
+            Divider().overlay(Theme.Colors.outlineVariant)
+            repositoriesRow(owner: request.owner, repositories: repositories)
+            if !permissions.isEmpty {
                 Divider().overlay(Theme.Colors.outlineVariant)
                 HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
                     Text("Permissions")
                         .font(Theme.Typography.labelSM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .padding(.top, Theme.Spacing.gutterXXS)
-                    BroadPermissionChips(permissions: request.permissions, emphasisedKeys: emphasised)
+                    BroadPermissionChips(permissions: permissions, emphasisedKeys: emphasised, showsLevels: true)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterMD)
+                .padding(.vertical, Theme.Spacing.gutterSM)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.card)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
+        .modifier(ApprovalCoverageCard())
     }
 
-    private func repositoriesRow(_ request: AuthorizationRequest) -> some View {
+    private func accessDuration(_ request: AuthorizationRequest, now: Date) -> String {
+        if let expiry = item.existingGitHubGrantExpiry,
+           expiry > now.addingTimeInterval(TimeInterval(request.ttlHours) * 3600) {
+            return UIFormatting.untilClockText(at: expiry)
+        }
+        return String(localized: "\(String(request.ttlHours)) h")
+    }
+
+    private func repositoriesRow(owner: String, repositories: [String]) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             Text("Repositories")
                 .font(Theme.Typography.labelSM)
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
             Spacer(minLength: Theme.Spacing.gutterSM)
-            if request.repositories == ["*"] {
+            if repositories == ["*"] {
                 HStack(spacing: Theme.Spacing.gutterXS) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: Theme.Layout.approvalPromptGlyphPointSize))
@@ -338,70 +317,18 @@ struct BroadGrantApprovalPanel: View {
             } else {
                 Text(
                     UIFormatting.repositoriesDisplayText(
-                        owner: request.owner,
-                        repositories: request.repositories
+                        owner: owner,
+                        repositories: repositories
                     )
                 )
                 .font(Theme.Typography.monoSM)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.gutterLG)
-        .padding(.vertical, Theme.Spacing.gutterSM)
-    }
-
-    /// Alias only — prompt forbids App ids.
-    private func appDisplayLine(_ request: AuthorizationRequest) -> String? {
-        if let alias = request.appAlias, !alias.isEmpty { return alias }
-        return nil
-    }
-
-    private func scopeRow(label: String, value: String) -> some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
-            Text(label)
-                .font(Theme.Typography.labelSM)
-                .foregroundStyle(Theme.Colors.onSurfaceVariant)
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text(value)
-                .font(Theme.Typography.monoSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, Theme.Spacing.gutterLG)
-        .padding(.vertical, Theme.Spacing.gutterSM)
-    }
-
-    private func reasonBlock(_ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-            HStack {
-                Text("Why (client-supplied reason)")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                Spacer(minLength: Theme.Spacing.gutterSM)
-                Text("Unverified text")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onWarningContainer)
-                    .padding(.horizontal, Theme.Spacing.gutterSM)
-                    .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(Theme.Colors.warningContainer)
-                    .clipShape(Capsule())
-            }
-            Text("“\(reason)”")
-                .font(Theme.Typography.bodyMD)
-                .foregroundStyle(Theme.Colors.onSurface)
                 .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(Theme.Spacing.gutterMD)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
+        .padding(.horizontal, Theme.Spacing.gutterLG)
+        .padding(.vertical, Theme.Spacing.gutterSM)
     }
 
     // MARK: - Confirmation + actions
@@ -542,22 +469,20 @@ struct BroadGrantApprovalPanel: View {
 struct BroadPermissionChips: View {
     let permissions: [String: String]
     let emphasisedKeys: Set<String>
+    var showsLevels = false
 
     var body: some View {
         ChipFlowLayout(spacing: Theme.Spacing.gutterXS) {
             ForEach(permissions.keys.sorted(), id: \.self) { key in
                 let level = permissions[key] ?? ""
                 let emphasised = emphasisedKeys.contains(key.lowercased())
+                let colors = chipColors(level: level, emphasised: emphasised)
                 Text(UIFormatting.permissionChipText(name: key, level: level))
                     .font(Theme.Typography.monoSM)
-                    .foregroundStyle(
-                        emphasised ? Theme.Colors.onWarningContainer : Theme.Colors.onSecondaryContainer
-                    )
+                    .foregroundStyle(colors.text)
                     .padding(.horizontal, Theme.Spacing.gutterSM)
                     .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(
-                        emphasised ? Theme.Colors.warningContainer : Theme.Colors.secondaryContainer
-                    )
+                    .background(colors.fill)
                     .clipShape(Capsule())
                     .overlay(
                         Capsule()
@@ -570,4 +495,20 @@ struct BroadPermissionChips: View {
             }
         }
     }
+
+    private func chipColors(level: String, emphasised: Bool) -> (fill: Color, text: Color) {
+        if showsLevels {
+            switch level {
+            case "admin": return (Theme.Colors.errorContainer, Theme.Colors.onErrorContainer)
+            case "write": return (Theme.Colors.warningContainer, Theme.Colors.onWarningContainer)
+            case "read": return (Theme.Colors.successContainer, Theme.Colors.onSuccessContainer)
+            default: break
+            }
+        }
+        if emphasised {
+            return (Theme.Colors.warningContainer, Theme.Colors.onWarningContainer)
+        }
+        return (Theme.Colors.secondaryContainer, Theme.Colors.onSecondaryContainer)
+    }
+
 }

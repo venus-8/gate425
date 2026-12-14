@@ -65,7 +65,7 @@ struct KVSourceImporter {
             createdAt: timestamp,
             updatedAt: timestamp
         )
-        try secretSource.store(credential, for: record)
+        try secretSource.store(credential, for: record, authorization: nil)
         sourceStore.upsert(record)
         return record
     }
@@ -83,13 +83,13 @@ struct KVSourceImporter {
 
         guard biometryAvailable() else { throw VaultError.noBiometry }
         guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-        authorization.invalidate()
+        defer { authorization.invalidate() }
 
         // Re-read: the source may have been removed while the sheet was up.
         guard var record = sourceStore.sources().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        try secretSource.store(credential, for: record)
+        try secretSource.store(credential, for: record, authorization: authorization)
         record.keyNames = credential.keyNames
         record.updatedAt = now()
         sourceStore.upsert(record)
@@ -179,17 +179,19 @@ struct KVSourceImporter {
         let changed = newCredential.flatMap { $0 == session?.credential ? nil : $0 }
         _ = try currentRecord(id: id, nameToUse: normalizedName)
 
+        var fresh: VaultAuthorization?
+        defer { fresh?.invalidate() }
         if changed != nil, !isUsable(session, for: id) {
             guard biometryAvailable() else { throw VaultError.noBiometry }
             guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-            authorization.invalidate()
+            fresh = authorization
         }
 
         // The list may have changed while a prompt or the sheet was up.
         var record = try currentRecord(id: id, nameToUse: normalizedName)
         guard changed != nil || record.name != normalizedName else { return record }
         if let changed {
-            try secretSource.store(changed, for: record)
+            try secretSource.store(changed, for: record, authorization: fresh ?? session?.authorization)
             record.keyNames = changed.keyNames
         }
         record.name = normalizedName
@@ -212,7 +214,7 @@ struct KVSourceImporter {
 
     /// Deletes the keychain item first, then the record: when the keychain delete fails the
     /// record stays and Remove can be retried, so a sealed secret is never left without a row to
-    /// remove it from. (Infisical's remove drops the record first.)
+    /// remove it from.
     func remove(id: KVSourceRecord.ID) throws {
         guard let record = sourceStore.sources().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured

@@ -238,7 +238,7 @@ private final class FakeKVSecretSource: KVSecretSource, @unchecked Sendable {
         lock.withLock { error = value }
     }
 
-    func store(_ credential: KVCredential, for record: KVSourceRecord) throws {}
+    func store(_ credential: KVCredential, for record: KVSourceRecord, authorization: VaultAuthorization?) throws {}
 
     func load(for record: KVSourceRecord, authorization: VaultAuthorization) throws -> KVCredential {
         let (fields, failure) = lock.withLock { () -> ([String: String]?, (any Error)?) in

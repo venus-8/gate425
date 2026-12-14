@@ -197,7 +197,7 @@ private final class CountingKVSource: KVSecretSource, @unchecked Sendable {
     private let lock = NSLock()
     private var loadCount = 0
     var loads: Int { lock.withLock { loadCount } }
-    func store(_ credential: KVCredential, for record: KVSourceRecord) throws {}
+    func store(_ credential: KVCredential, for record: KVSourceRecord, authorization: VaultAuthorization?) throws {}
     func load(for record: KVSourceRecord, authorization: VaultAuthorization) throws -> KVCredential {
         lock.withLock { loadCount += 1 }
         return try KVCredential(fields: ["CF_DNS_TOKEN": kvSecretValue])

@@ -276,6 +276,61 @@ struct KubernetesClusterImporterTests {
         #expect(record.serverHost == "other.example:6443")
     }
 
+    @Test func unsupportedDefaultKeepsAlternateContextAvailableForVerification() async throws {
+        let text = KubernetesImportRig.multiContextDocument()
+            .replacingOccurrences(of: "    token: first", with: "    exec:\n      command: fixture")
+            .replacingOccurrences(of: "    token: second", with: KubernetesImportRig.certUser())
+        var draft = KubernetesKubeconfigDraft()
+        draft.load(text, origin: .pasted)
+        let snapshot = draft.displaySnapshot
+        #expect(snapshot.selectedContext == "agents")
+        #expect(snapshot.contextNames == ["agents", "other-ok"])
+        #expect(throws: KubernetesKubeconfigError.exec) {
+            try KubernetesKubeconfig.parse(draft.text, contextName: snapshot.selectedContext)
+        }
+
+        let sheet = ImportKubernetesClusterSheetContent(
+            title: "Test import",
+            kubeconfigStatusLine: snapshot.statusLine,
+            parsedServer: nil,
+            parsedIdentity: nil,
+            identityModePill: nil,
+            contextNames: snapshot.contextNames,
+            selectedContext: .constant(snapshot.selectedContext),
+            onChooseFile: {},
+            onPaste: {},
+            tokenTarget: .idle,
+            namespace: .constant(""),
+            serviceAccount: .constant(""),
+            onNamespaceChange: { _ in },
+            onServiceAccountChange: { _ in },
+            onCreatePreferredAgent: {},
+            onCopyKubectlLine: {},
+            isCreatingAgent: false,
+            alias: .constant(""),
+            parseError: nil,
+            errorMessage: KubernetesSettingsFormatting.errorSentence(KubernetesKubeconfigError.exec),
+            isImporting: false,
+            canSubmit: false,
+            onCancel: {},
+            onImport: {}
+        )
+        #expect(sheet.showsDetectedClusterCard)
+
+        draft.selectContext("other-ok")
+        let rig = KubernetesImportRig()
+        let record = try await rig.importer().importCluster(
+            kubeconfigText: draft.text,
+            contextName: draft.selectedContext,
+            namespace: "ns-b",
+            serviceAccount: "sa-b",
+            alias: nil
+        )
+        #expect(record.serverHost == "other.example:6443")
+        #expect(rig.verifyCalls == 1)
+        #expect(rig.verifyBeforeBiometry)
+    }
+
     @Test func replaceKeepsIdOverwritesKeychainAndEndsGrants() async throws {
         let rig = KubernetesImportRig()
         let first = try await rig.importer().importCluster(

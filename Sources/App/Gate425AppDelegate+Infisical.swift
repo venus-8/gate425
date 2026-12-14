@@ -68,19 +68,27 @@ extension Gate425AppDelegate {
     /// the identity list immediately before load and inserts nothing once the record is gone.
     /// `endGrants` still runs when keychain removal throws, so a minter already built is revoked.
     func removeInfisicalIdentity(_ id: InfisicalIdentityRecord.ID) async throws {
-        let identityStore = InfisicalIdentityStore(defaults: .standard)
+        try await Self.removeInfisicalIdentity(id, defaults: .standard, store: KeychainKeyStore()) {
+            await broker.endGrants(forInfisicalIdentity: id)
+        }
+    }
+
+    static func removeInfisicalIdentity(
+        _ id: UUID, defaults: UserDefaults, store: any KeyStore, endGrants: () async -> Void
+    ) async throws {
+        let identityStore = InfisicalIdentityStore(defaults: defaults)
         guard let record = identityStore.identities().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        identityStore.remove(id: id)
-        let secretSource = KeychainInfisicalSecretSource(store: KeychainKeyStore())
+        let secretSource = KeychainInfisicalSecretSource(store: store)
         do {
             try secretSource.remove(for: record)
+            identityStore.remove(id: id)
         } catch {
-            await broker.endGrants(forInfisicalIdentity: id)
+            await endGrants()
             throw error
         }
-        await broker.endGrants(forInfisicalIdentity: id)
+        await endGrants()
     }
 
 }

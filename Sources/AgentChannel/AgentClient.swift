@@ -28,7 +28,13 @@ struct UnixSocketAgentClientTransport: AgentClientTransport {
         let rid = AgentTrace.short(request.id)
         do {
             let response = try transmit(request, deadline: deadline, started: started, rid: rid)
-            AgentTrace.client.notice("call \(rid, privacy: .public) \(request.op, privacy: .public): answered ok=\(response.ok) total=\(AgentTrace.ms(since: started))ms")
+            if let error = response.error {
+                // #373: the refusal code is what tells where a failure came from; log it here,
+                // the last hop before the agent.
+                AgentTrace.client.error("call \(rid, privacy: .public) \(request.op, privacy: .public): answered ok=\(response.ok) code=\(error.code, privacy: .public) message=\(error.message, privacy: .public) total=\(AgentTrace.ms(since: started))ms")
+            } else {
+                AgentTrace.client.notice("call \(rid, privacy: .public) \(request.op, privacy: .public): answered ok=\(response.ok) total=\(AgentTrace.ms(since: started))ms")
+            }
             return response
         } catch {
             let reason = (error as? AgentChannelError)?.code.rawValue ?? "other"

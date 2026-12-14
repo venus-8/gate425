@@ -69,19 +69,27 @@ extension Gate425AppDelegate {
     /// Removes the display record and the keychain item, then ends that cluster's grants.
     /// Delete runs first (same order as Infisical Remove). No Touch ID — mirrors Infisical.
     func removeKubernetesCluster(_ id: KubernetesClusterRecord.ID) async throws {
-        let clusterStore = KubernetesClusterStore(defaults: .standard)
+        try await Self.removeKubernetesCluster(id, defaults: .standard, store: KeychainKeyStore()) {
+            await endGrantsForKubernetesCluster(id)
+        }
+    }
+
+    static func removeKubernetesCluster(
+        _ id: UUID, defaults: UserDefaults, store: any KeyStore, endGrants: () async -> Void
+    ) async throws {
+        let clusterStore = KubernetesClusterStore(defaults: defaults)
         guard let record = clusterStore.clusters().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        clusterStore.remove(id: id)
-        let secretSource = KeychainKubernetesSecretSource(store: KeychainKeyStore())
+        let secretSource = KeychainKubernetesSecretSource(store: store)
         do {
             try secretSource.remove(for: record)
+            clusterStore.remove(id: id)
         } catch {
-            await endGrantsForKubernetesCluster(id)
+            await endGrants()
             throw error
         }
-        await endGrantsForKubernetesCluster(id)
+        await endGrants()
     }
 
     /// Ends live grants for this cluster after Replace or Remove.

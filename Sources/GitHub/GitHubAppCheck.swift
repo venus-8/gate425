@@ -45,6 +45,13 @@ struct GitHubAppCheckReport: Sendable, Equatable {
     let steps: [GitHubAppCheckStepResult]
     let appName: String?
     let owners: [String]?
+    /// Present once the Check has signed a JWT. Unlock and signing errors are transient UI feedback.
+    var signingKey: GitHubAppSigningKey?
+
+    func isCurrent(in apps: [GitHubAppRecord]) -> Bool {
+        guard let signingKey else { return true }
+        return apps.contains(where: signingKey.matches)
+    }
 
     var succeeded: Bool { steps.allSatisfy(\.ok) }
 
@@ -94,13 +101,14 @@ enum GitHubAppCheck {
 
     /// Runs the Check for `id`. `confirm` is the Touch ID sheet (import pattern); `hasLiveGrant`
     /// decides whether `vault.drop()` runs after the GitHub steps (keys stay while a grant lives).
+    /// Returns nil when the App no longer has the signing key used for this Check.
     static func run(
         id: GitHubAppRecord.ID,
         vault: Vault,
         client: GitHubAPIClient,
         confirm: @Sendable () async -> VaultAuthorization?,
         hasLiveGrant: @Sendable () async -> Bool
-    ) async -> GitHubAppCheckReport {
+    ) async -> GitHubAppCheckReport? {
         let apps = await vault.apps()
         guard let record = apps.first(where: { $0.id == id }) else {
             return GitHubAppCheckReport(
@@ -134,35 +142,35 @@ enum GitHubAppCheck {
             )
         }
 
-        let report = await runGitHubSteps(record: record, vault: vault, client: client)
+        var report: GitHubAppCheckReport
+        do {
+            let (jwt, signingKey) = try await vault.checkJWT(for: id)
+            report = await runGitHubSteps(jwt: jwt, appID: signingKey.appID, client: client)
+            report.signingKey = signingKey
+        } catch {
+            report = GitHubAppCheckReport(
+                steps: [.ok(.unlock), .failed(.jwt, message: ownerMessage(for: error))],
+                appName: nil,
+                owners: nil
+            )
+        }
         if await !hasLiveGrant() {
             await vault.drop()
         }
-        return report
+        return report.isCurrent(in: await vault.apps()) ? report : nil
     }
 
-    /// GitHub steps after the key is already in memory (unlock already recorded as ok).
     private static func runGitHubSteps(
-        record: GitHubAppRecord,
-        vault: Vault,
+        jwt: String,
+        appID: String,
         client: GitHubAPIClient
     ) async -> GitHubAppCheckReport {
-        var steps: [GitHubAppCheckStepResult] = [.ok(.unlock)]
-
-        let jwt: String
-        do {
-            jwt = try await vault.appJWT(for: record.id)
-            steps.append(.ok(.jwt))
-        } catch {
-            steps.append(.failed(.jwt, message: ownerMessage(for: error)))
-            return GitHubAppCheckReport(steps: steps, appName: nil, owners: nil)
-        }
+        var steps: [GitHubAppCheckStepResult] = [.ok(.unlock), .ok(.jwt)]
 
         let appInfo: GitHubAppInfo
         do {
             appInfo = try await client.getApp(jwt: jwt)
-            let expected = record.appID
-            guard String(appInfo.id) == expected else {
+            guard String(appInfo.id) == appID else {
                 steps.append(.failed(
                     .getApp,
                     message: String(localized: "this key belongs to App \(String(appInfo.id))")

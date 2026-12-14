@@ -5,6 +5,63 @@ import Testing
 
 /// Local SQLite history store: insert/read, TTL purge, reopen, closed sink safety.
 struct HistoryStoreTests {
+    @Test func v4WalletRowsKeepUnknownOperationWithoutFalseCacheMetadata() async throws {
+        let clock = FixedHistoryClock(instant: Date(timeIntervalSince1970: 1_700_000_000))
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("history-v4.sqlite")
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(file.path, &handle) == SQLITE_OK)
+        let db = try #require(handle)
+        let v4 = """
+            CREATE TABLE events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                client_product TEXT NOT NULL,
+                client_name TEXT NOT NULL,
+                agent_pid INTEGER,
+                process_chain TEXT NOT NULL,
+                reason TEXT,
+                owner TEXT NOT NULL,
+                repositories TEXT NOT NULL,
+                permissions TEXT NOT NULL,
+                grant_id TEXT,
+                authorized_now INTEGER NOT NULL,
+                token_expires_at INTEGER NOT NULL,
+                token_fingerprint TEXT NOT NULL,
+                cached INTEGER NOT NULL,
+                host TEXT,
+                relay_name TEXT,
+                provider TEXT NOT NULL DEFAULT 'github',
+                outcome TEXT NOT NULL DEFAULT 'served',
+                error_code TEXT
+            );
+            CREATE INDEX events_expires_at ON events(expires_at);
+            PRAGMA user_version = 4;
+            INSERT INTO events (
+                at, expires_at, client_product, client_name, process_chain, owner,
+                repositories, permissions, authorized_now, token_expires_at, token_fingerprint,
+                cached, provider
+            ) VALUES (
+                1700000000, 1702592000, 'claude', 'Claude', 'chain', 'sandbox',
+                '[]', '{}', 0, 1700003600, 'legacyfingerprint', 1, 'wallet'
+            );
+            """
+        #expect(sqlite3_exec(db, v4, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+
+        let store = HistoryStore(fileURL: file, clock: clock)
+        #expect(await store.open())
+        let rows = await store.fetchAll()
+        await store.close()
+        let row = try #require(rows.first)
+        #expect(!row.cached)
+        let request = HistoryEventMapping.recentGateRequest(from: row)
+        #expect(request.servedHow == .servedUnderExistingGrant)
+        #expect(UIFormatting.gateRecentDetailLine(op: request.op, target: request.target) == "wallet · sandbox")
+    }
+
     @Test func insertThenReadBack() async throws {
         let clock = FixedHistoryClock(instant: Date(timeIntervalSince1970: 1_700_000_000))
         let store = try await makeStore(clock: clock)
@@ -111,7 +168,7 @@ struct HistoryStoreTests {
         #expect(local.relayName == nil)
         #expect(local.provider == AuditProvider.github.rawValue)
         #expect(await store.userVersion() == HistoryStore.schemaVersion)
-        #expect(HistoryStore.schemaVersion == 4)
+        #expect(HistoryStore.schemaVersion == 5)
     }
 
     /// A real v1 file (user_version=1, no host column) migrates: rows kept, insert with host works.
@@ -165,7 +222,7 @@ struct HistoryStoreTests {
 
         let store = HistoryStore(fileURL: fileURL, clock: clock)
         #expect(await store.open())
-        #expect(await store.userVersion() == 4)
+        #expect(await store.userVersion() == 5)
         let kept = await store.fetchAll()
         #expect(kept.count == 1)
         #expect(kept.first?.grantID == oldGrant)
@@ -239,7 +296,7 @@ struct HistoryStoreTests {
 
         let store = HistoryStore(fileURL: fileURL, clock: clock)
         #expect(await store.open())
-        #expect(await store.userVersion() == 4)
+        #expect(await store.userVersion() == 5)
         let kept = await store.fetchAll()
         #expect(kept.count == 1)
         #expect(kept.first?.grantID == oldGrant)
@@ -321,7 +378,7 @@ struct HistoryStoreTests {
 
         let store = HistoryStore(fileURL: fileURL, clock: clock)
         #expect(await store.open())
-        #expect(await store.userVersion() == 4)
+        #expect(await store.userVersion() == 5)
         let kept = await store.fetchAll()
         #expect(kept.count == 1)
         #expect(kept.first?.grantID == oldGrant)
@@ -382,7 +439,7 @@ struct HistoryStoreTests {
 
         let store = HistoryStore(fileURL: fileURL, clock: clock)
         #expect(await store.open())
-        #expect(await store.userVersion() == 4)
+        #expect(await store.userVersion() == 5)
         let kept = await store.fetchAll()
         #expect(kept.count == 1)
         #expect(kept.first?.grantID == oldGrant)
@@ -405,7 +462,8 @@ struct HistoryStoreTests {
                 relayName: nil,
                 provider: .github,
                 outcome: HistoryOutcome.denied.rawValue,
-                errorCode: AgentErrorCode.denied.rawValue
+                errorCode: AgentErrorCode.denied.rawValue,
+                walletOperation: nil
             )
         )
         let rows = await store.fetchAll()

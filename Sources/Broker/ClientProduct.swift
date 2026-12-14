@@ -78,19 +78,22 @@ enum GrantSubject: Hashable, Sendable {
 /// for the string.
 struct GrantKey: Hashable, Sendable {
     private let value: String
+    let important: Bool
 
-    private init(value: String) {
+    private init(value: String, important: Bool) {
         self.value = value
+        self.important = important
     }
 
     /// Stable encoding. Production callers use equality; tests pin the subject strings.
-    var rendered: String { value }
+    var rendered: String { important ? "\(value)|important" : value }
 
     static func make(
         for identity: AgentClientIdentity,
         subject: GrantSubject,
         tier: GrantTier,
-        host: String? = nil
+        host: String? = nil,
+        important: Bool = false
     ) -> GrantKey {
         // identity / host kept for call-site compatibility; neither enters the key (2026-12-07).
         _ = identity
@@ -118,7 +121,7 @@ struct GrantKey: Hashable, Sendable {
             subjectToken = "kv:\(sourceID.uuidString.lowercased())"
             tierToken = GrantTier.login.rawValue
         }
-        return GrantKey(value: "\(subjectToken)|tier:\(tierToken)")
+        return GrantKey(value: "\(subjectToken)|tier:\(tierToken)", important: important)
     }
 
     /// GitHub call shape. Delegates to `make(for:subject:tier:host:)`.
@@ -127,13 +130,15 @@ struct GrantKey: Hashable, Sendable {
         githubOwner: String,
         appID: String? = nil,
         tier: GrantTier,
-        host: String? = nil
+        host: String? = nil,
+        important: Bool = false
     ) -> GrantKey {
         make(
             for: identity,
             subject: .github(owner: githubOwner, appID: appID),
             tier: tier,
-            host: host
+            host: host,
+            important: important
         )
     }
 

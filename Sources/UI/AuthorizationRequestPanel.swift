@@ -3,14 +3,13 @@ import SwiftUI
 /// Stitch 3b login approval foregrounds effective access. Elevated requests use
 /// ``BroadGrantApprovalPanel`` (3c). Allow starts
 /// biometry via `ApprovalStartGate`; Deny cancels. A grant is verified only after
-/// `evaluatePolicy` (or the phone) succeeds — never by the button alone.
+/// `evaluatePolicy` succeeds — never by the button alone.
 struct AuthorizationRequestPanel: View {
     let item: PendingAuthorizationSummary
-    let bindingCode: String?
     /// Window chrome header; false in the main grants list (section title already names it).
     var showsHeader: Bool = true
     var githubAppAvatar: Data? = nil
-    /// When true, the Touch ID Allow button is shown even alongside a phone waiting block.
+    /// Whether Touch ID can be evaluated on this Mac; Allow is disabled otherwise.
     var biometryAvailable: Bool = false
     /// Owner clicked Allow; system biometry sheet is (or will be) active.
     var isVerifying: Bool = false
@@ -23,7 +22,6 @@ struct AuthorizationRequestPanel: View {
         if item.request.isBroad {
             BroadGrantApprovalPanel(
                 item: item,
-                bindingCode: bindingCode,
                 githubAppAvatar: githubAppAvatar,
                 biometryAvailable: biometryAvailable,
                 isVerifying: isVerifying,
@@ -38,25 +36,18 @@ struct AuthorizationRequestPanel: View {
 
     private var normalBody: some View {
         let request = item.request
-        let phonePath = !request.requiresLocalBiometry && (bindingCode.map { !$0.isEmpty } ?? false)
         return VStack(spacing: 0) {
             if showsHeader {
-                header(phonePath: phonePath, owner: request.loginTitleOwner)
+                header(owner: request.loginTitleOwner)
             }
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                if request.importantSource {
-                    importantSourceBadge
+                if request.highRiskSource {
+                    HighRiskCautionBanner(sourceName: request.highRiskSourceName)
                 }
+                AuthorizationBatchMemberList(members: request.batchMembers)
                 approvingBlock(request)
                 requestBlock(request)
-                if phonePath, let bindingCode {
-                    phoneAuthorizer(code: bindingCode)
-                    if biometryAvailable {
-                        touchIDRow
-                    }
-                } else {
-                    touchIDRow
-                }
+                touchIDRow
             }
             .padding(Theme.Spacing.gutterXL)
             footer
@@ -71,12 +62,12 @@ struct AuthorizationRequestPanel: View {
 
     // MARK: - Header
 
-    private func header(phonePath: Bool, owner: String) -> some View {
+    private func header(owner: String) -> some View {
         HStack(spacing: Theme.Spacing.gutterSM) {
-            Image(systemName: phonePath ? "iphone" : "lock.shield")
+            Image(systemName: "lock.shield")
                 .font(.system(size: Theme.Layout.approvalHeaderGlyphPointSize))
                 .foregroundStyle(Theme.Colors.primary)
-            loginHeaderTitle(phonePath: phonePath, owner: owner)
+            loginHeaderTitle(owner: owner)
             Spacer(minLength: Theme.Spacing.gutterSM)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let seconds = Int(item.deadline.timeIntervalSince(context.date).rounded(.down))
@@ -98,13 +89,8 @@ struct AuthorizationRequestPanel: View {
 
     /// Local: "Log in to <owner>". Relayed: title + "from <relay>" subtitle.
     @ViewBuilder
-    private func loginHeaderTitle(phonePath: Bool, owner: String) -> some View {
-        if phonePath {
-            Text("Approve on Paired iPhone")
-                .font(Theme.Typography.titleSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .lineLimit(1)
-        } else if let relay = item.request.relayHost, !relay.isEmpty {
+    private func loginHeaderTitle(owner: String) -> some View {
+        if let relay = item.request.relayHost, !relay.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
                 Text("Log in to \(owner)")
                     .font(Theme.Typography.titleSM)
@@ -127,15 +113,6 @@ struct AuthorizationRequestPanel: View {
 
     // MARK: - Coverage and triggering request
 
-    private var importantSourceBadge: some View {
-        Label("Important source", systemImage: "exclamationmark.triangle")
-            .font(Theme.Typography.labelLG)
-            .foregroundStyle(Theme.Colors.onWarningContainer)
-            .padding(Theme.Spacing.gutterXS)
-            .background(Theme.Colors.warningContainer)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-    }
-
     private func requestBlock(_ request: AuthorizationRequest) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
             switch request.subject {
@@ -145,8 +122,6 @@ struct AuthorizationRequestPanel: View {
                 kubernetesRequestTop(request)
             case .r2:
                 r2RequestTop(request)
-            case .wallet:
-                walletRequestTop(request)
             case .kv:
                 kvRequestTop(request)
             case .github:
@@ -176,8 +151,6 @@ struct AuthorizationRequestPanel: View {
             kubernetesApprovingCard(request)
         case .r2:
             r2ApprovingCard(request)
-        case .wallet:
-            walletApprovingCard(request)
         case .kv:
             kvApprovingCard(request)
         case .github:
@@ -190,8 +163,8 @@ struct AuthorizationRequestPanel: View {
             .mapValues(\.rawValue)
         return VStack(spacing: 0) {
             ApprovalCoverageHeading(
-                title: UIFormatting.loginApprovingTitle(ttlHours: request.ttlHours, owner: request.owner),
-                duration: String(localized: "\(String(request.ttlHours)) h")
+                title: UIFormatting.loginApprovingTitle(ttlSeconds: request.ttlSeconds, owner: request.owner),
+                duration: String(localized: "\(String(request.ttlSeconds)) s")
             ) {
                 ApprovalGitHubAppIdentity(request: request, avatar: githubAppAvatar)
             }
@@ -222,8 +195,8 @@ struct AuthorizationRequestPanel: View {
     private func infisicalApprovingCard(_ request: AuthorizationRequest) -> some View {
         VStack(spacing: 0) {
             ApprovalCoverageHeading(
-                title: UIFormatting.loginApprovingTitleInfisical(ttlHours: request.ttlHours),
-                duration: String(localized: "\(String(request.ttlHours)) h")
+                title: UIFormatting.loginApprovingTitleInfisical(ttlSeconds: request.ttlSeconds),
+                duration: String(localized: "\(String(request.ttlSeconds)) s")
             ) {
                 HStack(spacing: Theme.Spacing.gutterSM) {
                     providerBadge(request)
@@ -303,7 +276,7 @@ struct AuthorizationRequestPanel: View {
         let namespace = request.kubernetesNamespace ?? ""
         let serviceAccount = request.kubernetesServiceAccount ?? ""
         return VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleKubernetes(ttlHours: request.ttlHours))
+            Text(UIFormatting.loginApprovingTitleKubernetes(ttlSeconds: request.ttlSeconds))
                 .font(Theme.Typography.labelLG)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -333,7 +306,7 @@ struct AuthorizationRequestPanel: View {
             Divider().overlay(Theme.Colors.outlineVariant)
             approvingRow(
                 label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlHours)) h"),
+                value: String(localized: "\(String(request.ttlSeconds)) s"),
                 valueFont: Theme.Typography.bodySM
             )
         }
@@ -384,9 +357,8 @@ struct AuthorizationRequestPanel: View {
     }
 
     private func r2ApprovingCard(_ request: AuthorizationRequest) -> some View {
-        let minutes = R2CredentialMinutes.forApproval(request.ttlMinutes)
         return VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleR2(ttlMinutes: minutes))
+            Text(UIFormatting.loginApprovingTitleR2(ttlSeconds: request.ttlSeconds))
                 .font(Theme.Typography.labelLG)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -399,71 +371,7 @@ struct AuthorizationRequestPanel: View {
                 }
             approvingRow(
                 label: String(localized: "Valid for"),
-                value: String(localized: "\(String(minutes)) min"),
-                valueFont: Theme.Typography.bodySM
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
-    }
-
-    private func walletRequestTop(_ request: AuthorizationRequest) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
-            HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                    Text("Target wallet")
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .textCase(.uppercase)
-                    Text(request.loginTitleOwner)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                providerBadge(request)
-            }
-            hairlineDivider
-            HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
-                Text("Asks for")
-                    .font(Theme.Typography.labelSM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    .textCase(.uppercase)
-                Spacer(minLength: Theme.Spacing.gutterSM)
-                Text(UIFormatting.loginAsksForWallet())
-                    .font(Theme.Typography.bodySM)
-                    .foregroundStyle(Theme.Colors.onSecondaryContainer)
-                    .padding(.horizontal, Theme.Spacing.gutterSM)
-                    .padding(.vertical, Theme.Spacing.gutterXXS)
-                    .background(Theme.Colors.secondaryContainer)
-                    .clipShape(Capsule())
-                    .fixedSize(horizontal: true, vertical: true)
-            }
-        }
-    }
-
-    private func walletApprovingCard(_ request: AuthorizationRequest) -> some View {
-        VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleWallet(ttlHours: request.ttlHours))
-                .font(Theme.Typography.labelLG)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterSM)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Theme.Colors.outlineVariant)
-                        .frame(height: Theme.Layout.hairline)
-                }
-            approvingRow(
-                label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlHours)) h"),
+                value: String(localized: "\(String(request.ttlSeconds)) s"),
                 valueFont: Theme.Typography.bodySM
             )
         }
@@ -525,7 +433,7 @@ struct AuthorizationRequestPanel: View {
 
     private func kvApprovingCard(_ request: AuthorizationRequest) -> some View {
         VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleKV(ttlHours: request.ttlHours))
+            Text(UIFormatting.loginApprovingTitleKV(ttlSeconds: request.ttlSeconds))
                 .font(Theme.Typography.labelLG)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -538,8 +446,9 @@ struct AuthorizationRequestPanel: View {
                 }
             approvingRow(
                 label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlHours)) h"),
-                valueFont: Theme.Typography.bodySM
+                value: String(localized: "\(String(request.ttlSeconds)) s"),
+                valueFont: Theme.Typography.bodySM,
+                valueAccessibilityID: "approval-grant-lifetime-value"
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -561,8 +470,6 @@ struct AuthorizationRequestPanel: View {
                 Text("Kubernetes")
             case .r2:
                 Text("AWS")
-            case .wallet:
-                Text("Wallet")
             case .kv:
                 Text("KV")
             case .github:
@@ -661,7 +568,8 @@ struct AuthorizationRequestPanel: View {
     private func approvingRow(
         label: String,
         value: String,
-        valueFont: Font
+        valueFont: Font,
+        valueAccessibilityID: String? = nil
     ) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             Text(label)
@@ -673,6 +581,7 @@ struct AuthorizationRequestPanel: View {
                 .foregroundStyle(Theme.Colors.onSurface)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(3)
+                .accessibilityIdentifier(valueAccessibilityID ?? "")
         }
         .padding(.horizontal, Theme.Spacing.gutterLG)
         .padding(.vertical, Theme.Spacing.gutterXS)
@@ -706,8 +615,7 @@ struct AuthorizationRequestPanel: View {
                 .lineLimit(1)
                 Text(
                     UIFormatting.approvalTouchIDDescription(
-                        ttlHours: item.request.ttlHours,
-                        ttlMinutes: r2ApprovalMinutes,
+                        ttlSeconds: item.request.ttlSeconds,
                         owner: item.request.owner
                     )
                 )
@@ -748,42 +656,6 @@ struct AuthorizationRequestPanel: View {
         )
     }
 
-    private var r2ApprovalMinutes: Int? {
-        guard case .r2 = item.request.subject else { return nil }
-        return R2CredentialMinutes.forApproval(item.request.ttlMinutes)
-    }
-
-    private func phoneAuthorizer(code: String) -> some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.gutterLG) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                Text("On your iPhone, approve only if it shows")
-                    .font(Theme.Typography.titleSM)
-                    .foregroundStyle(Theme.Colors.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Face ID required in PassSumo on your iPhone")
-                    .font(Theme.Typography.bodySM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-            }
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text(code)
-                .font(Theme.Typography.displayCode)
-                .tracking(Theme.Typography.displayCodeTracking)
-                .foregroundStyle(Theme.Colors.primary)
-                .monospacedDigit()
-                .textSelection(.disabled)
-                .lineLimit(1)
-                .minimumScaleFactor(Theme.Typography.displayCodeMinimumScaleFactor)
-        }
-        .padding(Theme.Spacing.gutterLG)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerHigh)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.primary, lineWidth: Theme.Layout.hairline)
-        )
-    }
-
     // MARK: - Footer
 
     private var footer: some View {
@@ -816,6 +688,47 @@ struct AuthorizationRequestPanel: View {
             Rectangle()
                 .fill(Theme.Colors.outlineVariant)
                 .frame(height: Theme.Layout.hairline)
+        }
+    }
+}
+
+struct AuthorizationBatchMemberList: View {
+    let members: [AuthorizationBatchMember]
+
+    var body: some View {
+        if !members.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                Text("Also approving")
+                    .font(Theme.Typography.labelSM)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                        ForEach(members) { member in
+                            HStack {
+                                Text("\(member.label) · \(Self.sourceType(member.subject))")
+                                Spacer(minLength: Theme.Spacing.gutterSM)
+                                Text(member.highRisk ? "High risk" : "Ordinary")
+                                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                            }
+                            .font(Theme.Typography.bodySM)
+                        }
+                    }
+                }
+                .frame(maxHeight: 120)
+                .accessibilityLabel("Additional approved sources")
+            }
+            .padding(Theme.Spacing.gutterMD)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Colors.surfaceContainerLow)
+        }
+    }
+
+    private static func sourceType(_ subject: GrantSubject) -> String {
+        switch subject {
+        case .kv: "KV"
+        case .r2: "AWS"
+        case .infisical: "Infisical"
+        case .kubernetes: "Kubernetes"
+        default: "GitHub"
         }
     }
 }

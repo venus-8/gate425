@@ -13,7 +13,9 @@ enum HistoryEventMapping {
             time: event.at,
             host: event.host,
             clientProduct: event.clientProduct,
-            op: op(forProvider: event.provider, walletOperation: event.walletOperation),
+            op: event.infisicalLocations.isEmpty
+                ? op(forProvider: event.provider)
+                : AgentOp.infisicalSecrets,
             target: target(from: event),
             outcome: RelayCallOutcome.from(errorCode: error),
             owner: event.owner,
@@ -25,7 +27,8 @@ enum HistoryEventMapping {
             errorCode: event.errorCode,
             servedHow: servedHow,
             tier: nil,
-            grantID: event.grantID
+            grantID: event.grantID,
+            infisicalLocations: event.infisicalLocations
         )
     }
 
@@ -44,22 +47,21 @@ enum HistoryEventMapping {
         }
     }
 
-    static func op(forProvider provider: String, walletOperation: WalletAuditOperation? = nil) -> String {
+    static func op(forProvider provider: String) -> String {
         switch provider {
         case AuditProvider.infisical.rawValue: return AgentOp.infisicalToken
         case AuditProvider.kubernetes.rawValue: return AgentOp.kubernetesToken
         case AuditProvider.r2.rawValue: return AgentOp.awsCredential
-        case AuditProvider.wallet.rawValue: return walletOperation?.rawValue ?? provider
         case AuditProvider.kv.rawValue: return AgentOp.kvEnv
         default: return AgentOp.githubToken
         }
     }
 
-    /// Bare repos joined, `*` when GitHub owner-wide, or the Infisical / Kubernetes / wallet owner label.
+    /// Bare repos joined, `*` when GitHub owner-wide, or the Infisical / Kubernetes / AWS / KV owner label.
     static func target(from event: HistoryEvent) -> String {
         switch event.provider {
         case AuditProvider.infisical.rawValue, AuditProvider.kubernetes.rawValue,
-             AuditProvider.r2.rawValue, AuditProvider.wallet.rawValue, AuditProvider.kv.rawValue:
+             AuditProvider.r2.rawValue, AuditProvider.kv.rawValue:
             return event.owner
         default:
             if event.repositories.isEmpty { return "*" }

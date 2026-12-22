@@ -8,7 +8,7 @@ struct GitHubTokenInvocation: Equatable, Sendable {
     /// Bare repository names when the caller asked for several; mutually exclusive with `repo`.
     var repos: [String]?
     var permissions: [String: String]
-    var ttlHours: Int?
+    var ttlSeconds: Int? = nil
     /// Optional App selector for MCP: GitHub App id or catalog alias. CLI leaves this nil.
     var app: String?
     var reason: String
@@ -44,8 +44,9 @@ enum GitHubTokenPreset: String, CaseIterable, Sendable {
 enum GitHubTokenArguments {
     /// Upper bound for the MCP/wire `repos` array (broker validates the same ceiling).
     static let maxRepos = 10
+    static let maxTTLSeconds = 24 * 365 * 3_600
 
-    /// `gate425 github-token (--repo owner/repo | --owner owner) [--permission k=v]… [--ttl-hours N] --reason text`
+    /// `gate425 github-token (--repo owner/repo | --owner owner) [--permission k=v]… [--ttl-seconds N] --reason text`
     ///
     /// Flags may appear in any order. Exactly one of `--repo` / `--owner`. `--reason` is required.
     static func parseCLI(_ arguments: [String]) throws(GitHubTokenUsageError) -> GitHubTokenInvocation {
@@ -54,6 +55,7 @@ enum GitHubTokenArguments {
         var sawRepo = false
         var sawOwner = false
         var permissions: [String: String] = [:]
+        var ttlSeconds: Int?
         var ttlHours: Int?
         var reason: String?
         var index = 0
@@ -98,7 +100,17 @@ enum GitHubTokenArguments {
                 guard let hours = Int(value), hours > 0 else {
                     throw GitHubTokenUsageError(message: "--ttl-hours needs a positive integer.")
                 }
+                guard hours <= maxTTLSeconds / 3_600 else {
+                    throw GitHubTokenUsageError(message: "--ttl-hours exceeds the maximum lifetime.")
+                }
                 ttlHours = hours
+            case "--ttl-seconds":
+                let value = try requireValue(after: flag, at: index, in: arguments)
+                index += 2
+                guard let seconds = Int(value), seconds > 0, seconds <= maxTTLSeconds else {
+                    throw GitHubTokenUsageError(message: "--ttl-seconds needs a positive integer.")
+                }
+                ttlSeconds = seconds
             case "--reason":
                 let value = try requireValue(after: flag, at: index, in: arguments)
                 index += 2
@@ -114,6 +126,9 @@ enum GitHubTokenArguments {
         if sawRepo && sawOwner {
             throw GitHubTokenUsageError(message: "Use either --repo or --owner, not both.")
         }
+        if ttlSeconds != nil && ttlHours != nil {
+            throw GitHubTokenUsageError(message: "Use --ttl-seconds or legacy --ttl-hours, not both.")
+        }
         guard let owner else {
             throw GitHubTokenUsageError(message: "Need --repo owner/repo or --owner owner.")
         }
@@ -125,7 +140,7 @@ enum GitHubTokenArguments {
             repo: repo,
             repos: nil,
             permissions: permissions,
-            ttlHours: ttlHours,
+            ttlSeconds: ttlSeconds ?? ttlHours.map { $0 * 3_600 },
             app: nil,
             reason: reason
         )
@@ -142,8 +157,8 @@ enum GitHubTokenArguments {
         if !invocation.permissions.isEmpty {
             args["permissions"] = .object(invocation.permissions.mapValues { .string($0) })
         }
-        if let ttlHours = invocation.ttlHours {
-            args["ttl_hours"] = .number(Double(ttlHours))
+        if let ttlSeconds = invocation.ttlSeconds {
+            args["ttl_seconds"] = .number(Double(ttlSeconds))
         }
         if let app = invocation.app {
             args["app"] = .string(app)
@@ -179,7 +194,16 @@ enum GitHubTokenArguments {
             ))
         }
         let permissions = try mcpPermissions(arguments)
-        let ttlHours = try optionalPositiveInt(arguments, "ttl_hours")
+        let seconds = try optionalPositiveInt(arguments, "ttl_seconds")
+        let hours = try optionalPositiveInt(arguments, "ttl_hours")
+        if seconds != nil && hours != nil {
+            throw AgentCallError(AgentWireError(code: .badRequest, message: "Pass ttl_seconds or legacy ttl_hours, not both."))
+        }
+        guard seconds.map({ $0 <= maxTTLSeconds }) ?? true,
+              hours.map({ $0 <= maxTTLSeconds / 3_600 }) ?? true else {
+            throw AgentCallError(AgentWireError(code: .badRequest, message: "Token lifetime exceeds the maximum."))
+        }
+        let ttlSeconds = seconds ?? hours.map { $0 * 3_600 }
         let app = try optionalString(arguments, "app")
         return makeRequest(
             GitHubTokenInvocation(
@@ -187,7 +211,7 @@ enum GitHubTokenArguments {
                 repo: repo,
                 repos: repos,
                 permissions: permissions,
-                ttlHours: ttlHours,
+                ttlSeconds: ttlSeconds,
                 app: app,
                 reason: reason
             )

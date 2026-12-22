@@ -6,7 +6,6 @@ import SwiftUI
 /// Mild (above-tier permission only): no checkbox; Allow is ready at once.
 struct BroadGrantApprovalPanel: View {
     let item: PendingAuthorizationSummary
-    let bindingCode: String?
     let githubAppAvatar: Data?
     var biometryAvailable: Bool = false
     var isVerifying: Bool = false
@@ -23,7 +22,6 @@ struct BroadGrantApprovalPanel: View {
 
     init(
         item: PendingAuthorizationSummary,
-        bindingCode: String?,
         githubAppAvatar: Data? = nil,
         biometryAvailable: Bool = false,
         isVerifying: Bool = false,
@@ -32,7 +30,6 @@ struct BroadGrantApprovalPanel: View {
         onDeny: @escaping () -> Void
     ) {
         self.item = item
-        self.bindingCode = bindingCode
         self.githubAppAvatar = githubAppAvatar
         self.biometryAvailable = biometryAvailable
         self.isVerifying = isVerifying
@@ -50,10 +47,13 @@ struct BroadGrantApprovalPanel: View {
 
     var body: some View {
         let request = item.request
-        let phonePath = bindingCode.map { !$0.isEmpty } ?? false
         VStack(spacing: 0) {
             broadHeader
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
+                if request.highRiskSource {
+                    HighRiskCautionBanner(sourceName: request.highRiskSourceName)
+                }
+                AuthorizationBatchMemberList(members: request.batchMembers)
                 scopeCard(request)
                 reasonsBlock(request)
                 clientBlock(request)
@@ -65,9 +65,6 @@ struct BroadGrantApprovalPanel: View {
                         .font(Theme.Typography.bodySM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                if phonePath, let bindingCode {
-                    phoneAuthorizer(code: bindingCode)
                 }
                 confirmationAndActions
             }
@@ -219,7 +216,7 @@ struct BroadGrantApprovalPanel: View {
     private func reasonUsesMono(_ reason: BroadReason) -> Bool {
         switch reason {
         case .adminPermission, .elevatedPermission: true
-        case .allRepositories, .importantSource: false
+        case .allRepositories, .highRiskSource: false
         }
     }
 
@@ -285,10 +282,10 @@ struct BroadGrantApprovalPanel: View {
 
     private func accessDuration(_ request: AuthorizationRequest, now: Date) -> String {
         if let expiry = item.existingGitHubGrantExpiry,
-           expiry > now.addingTimeInterval(TimeInterval(request.ttlHours) * 3600) {
+           expiry > now.addingTimeInterval(TimeInterval(request.ttlSeconds)) {
             return UIFormatting.untilClockText(at: expiry)
         }
-        return String(localized: "\(String(request.ttlHours)) h")
+        return String(localized: "\(String(request.ttlSeconds)) s")
     }
 
     private func repositoriesRow(owner: String, repositories: [String]) -> some View {
@@ -429,37 +426,6 @@ struct BroadGrantApprovalPanel: View {
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
-    }
-
-    private func phoneAuthorizer(code: String) -> some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.gutterLG) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                Text("On your iPhone, approve only if it shows")
-                    .font(Theme.Typography.titleSM)
-                    .foregroundStyle(Theme.Colors.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Face ID required in PassSumo on your iPhone")
-                    .font(Theme.Typography.bodySM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-            }
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text(code)
-                .font(Theme.Typography.displayCode)
-                .tracking(Theme.Typography.displayCodeTracking)
-                .foregroundStyle(Theme.Colors.primary)
-                .monospacedDigit()
-                .textSelection(.disabled)
-                .lineLimit(1)
-                .minimumScaleFactor(Theme.Typography.displayCodeMinimumScaleFactor)
-        }
-        .padding(Theme.Spacing.gutterLG)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerHigh)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.primary, lineWidth: Theme.Layout.hairline)
         )
     }
 }

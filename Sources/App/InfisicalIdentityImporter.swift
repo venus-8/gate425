@@ -1,8 +1,8 @@
 import Foundation
 
 /// Imports an Infisical machine identity (Universal Auth) into gate425.
-/// Touch ID only (design decision 5): no phone-sealed path. Injected seams match
-/// `GitHubKeyImporter` so unit tests cover the route without a keychain or biometry.
+/// Touch ID only (design decision 5). Injected seams match `GitHubKeyImporter` so unit tests
+/// run without a keychain or biometry.
 ///
 /// Nothing is written before Touch ID confirms. `clientSecret` is wiped on every failure path
 /// and after a successful store. A replace keeps the record id, overwrites the keychain item,
@@ -22,6 +22,24 @@ struct InfisicalIdentityImporter {
         String(localized: "Import Infisical identity into gate425")
     }
 
+    static var revealConfirmationTitle: String {
+        String(localized: "Reveal saved Infisical client secret")
+    }
+
+    /// Reads the persisted secret under a fresh Touch ID context. The caller owns the returned
+    /// display copy and must clear it when the reveal surface closes.
+    func revealClientSecret(id: InfisicalIdentityRecord.ID) async throws -> String {
+        guard let record = identityStore.identities().first(where: { $0.id == id }) else {
+            throw VaultError.notConfigured
+        }
+        guard biometryAvailable() else { throw VaultError.noBiometry }
+        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        defer { authorization.invalidate() }
+        let credential = try secretSource.load(for: record, authorization: authorization)
+        defer { credential.wipeSecret() }
+        return credential.clientSecret.withUnsafeBytes { String(bytes: $0, encoding: .utf8) ?? "" }
+    }
+
     static let defaultHost = "https://app.infisical.com"
 
     /// Validates host / client ID / secret / optional alias, confirms with Touch ID, stores the
@@ -33,10 +51,11 @@ struct InfisicalIdentityImporter {
         clientSecret: SecretBytes,
         organizationSlug: String?,
         alias: String?,
+        allowedSecretsJSON: String = "",
         replacing: InfisicalIdentityRecord.ID? = nil
     ) async throws -> InfisicalIdentityRecord {
         let parsedHost: InfisicalHost
-        let credential: InfisicalCredential
+        var credential: InfisicalCredential
         let normalizedAlias: String?
         do {
             let hostString = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,7 +68,8 @@ struct InfisicalIdentityImporter {
                 clientId: clientId,
                 clientSecret: clientSecret,
                 organizationSlug: organizationSlug,
-                alias: normalizedAlias
+                alias: normalizedAlias,
+                allowedSecrets: try Self.parseAllowedSecrets(allowedSecretsJSON)
             )
         } catch {
             clientSecret.wipe()
@@ -85,19 +105,43 @@ struct InfisicalIdentityImporter {
         )
 
         do {
-            defer { authorization.invalidate() }
+            defer {
+                authorization.invalidate()
+                credential.wipeSecret()
+            }
+            if replacing != nil {
+                guard identityStore.identities().contains(where: { $0.id == id }) else {
+                    throw VaultError.notConfigured
+                }
+                // A credential rotation with an empty field keeps the existing scope.
+                if credential.allowedSecrets == nil {
+                    do {
+                        let previous = try secretSource.load(for: record, authorization: authorization)
+                        defer { previous.wipeSecret() }
+                        credential = try credential.withAllowedSecrets(previous.allowedSecrets)
+                    } catch VaultError.notConfigured {
+                        // The display record survives a missing keychain item.
+                    }
+                }
+            }
             try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
-        } catch {
-            credential.wipeSecret()
-            throw error
         }
-        credential.wipeSecret()
         identityStore.upsert(record)
 
         if replacing != nil {
             await endIdentityGrants()
         }
         return record
+    }
+
+    private static func parseAllowedSecrets(_ json: String) throws -> [InfisicalSecretLocation]? {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            return try JSONDecoder().decode([InfisicalSecretLocation].self, from: Data(trimmed.utf8))
+        } catch {
+            throw InfisicalCredential.ValidationError.invalidAllowedSecrets
+        }
     }
 
     static var renameConfirmationTitle: String {

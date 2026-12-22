@@ -80,7 +80,8 @@ struct InfisicalAPIClient: Sendable {
         environment: String,
         secretPath: String,
         host: InfisicalHost,
-        accessToken: String
+        accessToken: String,
+        exactLocation: Bool = false
     ) async -> SecretFetchResult {
         let url: URL
         do {
@@ -89,7 +90,8 @@ struct InfisicalAPIClient: Sendable {
                 secretName: secretName,
                 projectID: projectID,
                 environment: environment,
-                secretPath: secretPath
+                secretPath: secretPath,
+                exactLocation: exactLocation
             )
         } catch {
             return .miss(message: "not returned")
@@ -108,7 +110,7 @@ struct InfisicalAPIClient: Sendable {
             return .miss(message: "\(response.status)")
         }
         guard (200..<300).contains(response.status) else {
-            let message = infisicalMessage(response.data)
+            let message = exactLocation ? "" : infisicalMessage(response.data)
             if message.isEmpty {
                 return .miss(message: "\(response.status)")
             }
@@ -134,7 +136,8 @@ struct InfisicalAPIClient: Sendable {
         secretName: String,
         projectID: String,
         environment: String,
-        secretPath: String
+        secretPath: String,
+        exactLocation: Bool = false
     ) throws -> URL {
         let base = host.url
             .appending(path: "api")
@@ -149,6 +152,14 @@ struct InfisicalAPIClient: Sendable {
             URLQueryItem(name: "environment", value: environment),
             URLQueryItem(name: "secretPath", value: secretPath),
         ]
+        if exactLocation {
+            components.queryItems?.append(contentsOf: [
+                URLQueryItem(name: "includeImports", value: "false"),
+                URLQueryItem(name: "expandSecretReferences", value: "false"),
+            ])
+            // Infisical decodes form-style query strings. Preserve literal plus signs.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = components.url else {
             throw InfisicalProviderError.malformedResponse("could not build secret URL")
         }

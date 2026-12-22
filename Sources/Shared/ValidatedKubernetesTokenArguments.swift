@@ -1,6 +1,6 @@
 import Foundation
 
-/// The validated `args` of `kubernetes_token`: `cluster?`, `ttl_hours?`, `expiration_seconds?`.
+/// The validated `args` of `kubernetes_token`: `cluster?`, `ttl_seconds?` (legacy `ttl_hours?`), `expiration_seconds?`.
 ///
 /// Lives in Shared, not Broker: `Gate425MCP.swift` is compiled into the CLI target, which does
 /// not compile Broker. Throws `AgentCallError` so MCP can refuse before the channel.
@@ -11,11 +11,12 @@ import Foundation
 struct ValidatedKubernetesTokenArguments: Sendable, Equatable {
     /// Trimmed selector, or nil when omitted or blank.
     let cluster: String?
-    let ttlHours: Int?
+    let ttlSeconds: Int?
+    var ttlHours: Int? { ttlSeconds.map { $0 / 3_600 + ($0 % 3_600 == 0 ? 0 : 1) } }
     /// Requested TokenRequest lifetime in seconds, before the grant clamp. Nil → 3600.
     let expirationSeconds: Int?
 
-    static let knownKeys: Set<String> = ["cluster", "ttl_hours", "expiration_seconds"]
+    static let knownKeys: Set<String> = ["cluster", "ttl_seconds", "ttl_hours", "expiration_seconds"]
     static let maxClusterCharacters = 512
     /// Same ceiling as `ValidatedGitHubTokenArguments.maxTTLHours` (Broker is not linked here).
     static let maxTTLHours = 24 * 365
@@ -27,12 +28,12 @@ struct ValidatedKubernetesTokenArguments: Sendable, Equatable {
         let args = args ?? [:]
         if args.keys.contains(where: { !knownKeys.contains($0) }) {
             throw Self.badRequest(
-                "Unknown argument; kubernetes_token takes cluster, ttl_hours, expiration_seconds."
+                "Unknown argument; kubernetes_token takes cluster, ttl_seconds (legacy ttl_hours is accepted), expiration_seconds."
             )
         }
         return ValidatedKubernetesTokenArguments(
             cluster: try parseCluster(args["cluster"]),
-            ttlHours: try parseTTL(args["ttl_hours"]),
+            ttlSeconds: try parseTTL(args["ttl_seconds"], legacyHours: args["ttl_hours"]),
             expirationSeconds: try parseExpirationSeconds(args["expiration_seconds"])
         )
     }
@@ -43,8 +44,8 @@ struct ValidatedKubernetesTokenArguments: Sendable, Equatable {
         if let cluster {
             object["cluster"] = .string(cluster)
         }
-        if let ttlHours {
-            object["ttl_hours"] = .number(Double(ttlHours))
+        if let ttlSeconds {
+            object["ttl_seconds"] = .number(Double(ttlSeconds))
         }
         if let expirationSeconds {
             object["expiration_seconds"] = .number(Double(expirationSeconds))
@@ -70,15 +71,25 @@ struct ValidatedKubernetesTokenArguments: Sendable, Equatable {
         }
     }
 
-    private static func parseTTL(_ value: AgentJSON?) throws(AgentCallError) -> Int? {
+    private static func parseTTL(_ value: AgentJSON?, legacyHours: AgentJSON?) throws(AgentCallError) -> Int? {
+        if value != nil && legacyHours != nil { throw Self.badRequest("Pass ttl_seconds or legacy ttl_hours, not both.") }
+        if let legacyHours {
+            switch legacyHours {
+            case .number(let hours) where hours.isFinite && hours.rounded() == hours && hours >= 1 && hours <= Double(maxTTLHours):
+                let (seconds, overflow) = Int(hours).multipliedReportingOverflow(by: 3_600)
+                guard !overflow else { throw Self.badRequest("ttl_hours is too large.") }
+                return seconds
+            default: throw Self.badRequest("ttl_hours must be a whole number of hours, at least 1.")
+            }
+        }
         switch value {
         case nil, .null?:
             return nil
-        case .number(let hours)? where hours.isFinite && hours.rounded() == hours
-            && hours >= 1 && hours <= Double(maxTTLHours):
-            return Int(hours)
+        case .number(let seconds)? where seconds.isFinite && seconds.rounded() == seconds
+            && seconds >= 1 && seconds <= Double(maxTTLHours * 3_600):
+            return Int(seconds)
         default:
-            throw Self.badRequest("ttl_hours must be a whole number of hours, at least 1.")
+            throw Self.badRequest("ttl_seconds must be a whole number of seconds, at least 1.")
         }
     }
 

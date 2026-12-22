@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Settings → Sources → AWS: the add and edit sheets. The list row lives in
-/// `SourcesSettingsView`. The secret and the session token are `SecureField`s: nothing sealed is
-/// ever shown in clear text and there is no reveal button.
+/// `SourcesSettingsView`. Saved values can be revealed from the edit sheet after Touch ID.
 
 private enum R2SheetLayout {
     static let minWidth: CGFloat = 480
@@ -16,6 +15,7 @@ struct ImportR2ProfileSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = R2FormModel()
+    @State private var highRisk = false
     @State private var isImporting = false
     @State private var errorMessage: String?
 
@@ -31,8 +31,14 @@ struct ImportR2ProfileSheet: View {
                     secretPlaceholder: String(localized: "Secret access key"),
                     sessionTokenPlaceholder: String(localized: "Session token (optional)"),
                     storedSessionToken: false,
+                    revealsSecret: .constant(false),
+                    revealsSessionToken: .constant(false),
+                    savedSecretText: nil,
+                    savedSessionTokenText: nil,
+                    canRevealSaved: false,
                     belowName: { EmptyView() }
                 )
+                HighRiskSourceField(isOn: $highRisk)
                 R2SealNote()
                 if let errorMessage {
                     Text(errorMessage)
@@ -82,6 +88,7 @@ struct ImportR2ProfileSheet: View {
                 secretAccessKey: secret,
                 sessionToken: model.addSessionToken
             )
+            await appDelegate.setHighRisk(record.id, highRisk)
             model.wipeTyped()
             onImported(record)
             dismiss()
@@ -115,6 +122,11 @@ struct EditR2ProfileSheet: View {
     @State private var session: R2EditSession?
     @State private var phase: Phase = .loading
     @State private var storedSessionToken = false
+    @State private var revealsSecret = false
+    @State private var revealsSessionToken = false
+    @State private var savedSecretText: String?
+    @State private var savedSessionTokenText: String?
+    @State private var highRisk = false
     @State private var isSaving = false
     @State private var errorMessage: String?
 
@@ -142,8 +154,14 @@ struct EditR2ProfileSheet: View {
                     secretPlaceholder: String(localized: "Leave empty to keep the stored secret"),
                     sessionTokenPlaceholder: String(localized: "Leave empty to keep the stored token"),
                     storedSessionToken: storedSessionToken,
+                    revealsSecret: $revealsSecret,
+                    revealsSessionToken: $revealsSessionToken,
+                    savedSecretText: savedSecretText,
+                    savedSessionTokenText: savedSessionTokenText,
+                    canRevealSaved: phase == .loaded,
                     belowName: { statusBlock }
                 )
+                HighRiskSourceField(isOn: $highRisk)
                 R2SealNote()
                 if let errorMessage {
                     Text(errorMessage)
@@ -175,6 +193,7 @@ struct EditR2ProfileSheet: View {
         }
         .frame(minWidth: R2SheetLayout.minWidth)
         .background(Theme.Colors.card)
+        .task { highRisk = await appDelegate.isHighRisk(record.id) }
         .task { await load() }
         .onDisappear { end() }
     }
@@ -225,6 +244,10 @@ struct EditR2ProfileSheet: View {
             session = opened
             storedSessionToken = opened.credential.sessionToken != nil
             model = R2FormModel(alias: model.alias, loadedAccessKeyId: opened.credential.accessKeyId)
+            savedSecretText = opened.credential.secretAccessKey.withUnsafeBytes {
+                String(bytes: $0, encoding: .utf8) ?? ""
+            }
+            savedSessionTokenText = opened.credential.sessionToken
             phase = .loaded
         } catch {
             guard !Task.isCancelled else { return }
@@ -251,6 +274,7 @@ struct EditR2ProfileSheet: View {
                 sessionToken: loaded ? model.sessionTokenEdit : .keep,
                 session: session
             )
+            await appDelegate.setHighRisk(saved.id, highRisk)
             end()
             onSaved(saved)
             dismiss()
@@ -265,6 +289,10 @@ struct EditR2ProfileSheet: View {
         session?.end()
         session = nil
         model.wipeTyped()
+        savedSecretText = nil
+        savedSessionTokenText = nil
+        revealsSecret = false
+        revealsSessionToken = false
     }
 }
 
@@ -301,6 +329,11 @@ private struct R2FormFields<Below: View>: View {
     let sessionTokenPlaceholder: String
     /// Edit only: the sealed credential carries a session token.
     let storedSessionToken: Bool
+    @Binding var revealsSecret: Bool
+    @Binding var revealsSessionToken: Bool
+    let savedSecretText: String?
+    let savedSessionTokenText: String?
+    let canRevealSaved: Bool
     @ViewBuilder var belowName: () -> Below
 
     var body: some View {
@@ -335,15 +368,35 @@ private struct R2FormFields<Below: View>: View {
                         .font(Theme.Typography.monoSM)
                 }
                 fieldBlock(title: String(localized: "Secret access key")) {
-                    SecureField(secretPlaceholder, text: $model.secretAccessKey)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                        SecureField(secretPlaceholder, text: $model.secretAccessKey)
                         .textFieldStyle(.plain)
                         .font(Theme.Typography.monoSM)
+                        if canRevealSaved {
+                            SettingsOutlineButton(title: String(localized: revealsSecret ? "Hide saved value" : "Reveal saved value")) {
+                                revealsSecret.toggle()
+                            }
+                            if revealsSecret, let savedSecretText {
+                                Text(verbatim: savedSecretText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                            }
+                        }
+                    }
                 }
                 fieldBlock(title: String(localized: "Session token")) {
-                    SecureField(sessionTokenPlaceholder, text: $model.sessionToken)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                        SecureField(sessionTokenPlaceholder, text: $model.sessionToken)
                         .textFieldStyle(.plain)
                         .font(Theme.Typography.monoSM)
                         .disabled(model.clearSessionToken)
+                        if canRevealSaved, savedSessionTokenText != nil {
+                            SettingsOutlineButton(title: String(localized: revealsSessionToken ? "Hide saved value" : "Reveal saved value")) {
+                                revealsSessionToken.toggle()
+                            }
+                            if revealsSessionToken, let savedSessionTokenText {
+                                Text(verbatim: savedSessionTokenText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                            }
+                        }
+                    }
                 }
                 if storedSessionToken {
                     HStack {

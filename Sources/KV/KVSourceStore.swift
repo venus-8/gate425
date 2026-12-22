@@ -7,7 +7,7 @@ struct KVSourceStore: @unchecked Sendable {
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = AppDefaults.standard) {
         self.defaults = defaults
     }
 

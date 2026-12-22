@@ -19,7 +19,7 @@ struct KubernetesStoreTests {
 
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        let json = try blob.withUnsafeBytes { String(bytes: $0, encoding: .utf8) ?? "" }
+        let json = blob.withUnsafeBytes { String(bytes: $0, encoding: .utf8) ?? "" }
         #expect(json.contains(token))
         let restored = try KubernetesCredential.deserialize(blob)
         defer { restored.wipeSecret() }
@@ -62,7 +62,7 @@ struct KubernetesStoreTests {
         let credential = try KubernetesFixtures.bearer()
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        let json = try blob.withUnsafeBytes { Data($0) }
+        let json = blob.withUnsafeBytes { Data($0) }
         let object = try #require(try JSONSerialization.jsonObject(with: json) as? [String: Any])
         var both = object
         both["clientCertificateData"] = Data(KubernetesFixtures.leafPEM.utf8).base64EncodedString()

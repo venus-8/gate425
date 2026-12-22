@@ -12,10 +12,9 @@ struct SourcesSettingsView: View {
     @State private var identities: [InfisicalIdentityRecord] = []
     @State private var profiles: [R2ProfileRecord] = []
     @State private var kvRecords: [KVSourceRecord] = []
-    @State private var walletRecords: [WalletRecord] = []
     @State private var avatars: [GitHubAppRecord.ID: Data] = [:]
-    @State private var importantIDs: Set<UUID> = []
-    @State private var updatingImportance: Set<UUID> = []
+    @State private var highRiskIDs: Set<UUID> = []
+    @State private var updatingHighRisk: Set<UUID> = []
     @State private var checkingID: GitHubAppRecord.ID?
     @State private var checkingKVID: KVSourceRecord.ID?
     @State private var checkingAWSID: R2ProfileRecord.ID?
@@ -42,6 +41,7 @@ struct SourcesSettingsView: View {
     @State private var replaceIdentity: InfisicalIdentityRecord?
     @State private var renameIdentity: InfisicalIdentityRecord?
     @State private var removeIdentity: InfisicalIdentityRecord?
+    @State private var revealIdentity: InfisicalIdentityRecord?
 
     @State private var editProfile: R2ProfileRecord?
     @State private var removeProfile: R2ProfileRecord?
@@ -49,9 +49,9 @@ struct SourcesSettingsView: View {
     @State private var editKV: KVSourceRecord?
     @State private var removeKV: KVSourceRecord?
 
-    @State private var showWalletImport = false
-    @State private var renameWalletTarget: WalletRecord?
-    @State private var removeWalletTarget: WalletRecord?
+    @State private var showExportBackup = false
+    @State private var restoreSelection: BackupRestoreSelection?
+    @AppStorage(AppModeSetting.defaultsKey) private var modeRaw = AppMode.gate.rawValue
 
     init(appDelegate: Gate425AppDelegate) {
         self.appDelegate = appDelegate
@@ -65,7 +65,6 @@ struct SourcesSettingsView: View {
         case .infisical: showInfisicalImport = true
         case .aws: showAWSImport = true
         case .kv: showKVImport = true
-        case .wallet: showWalletImport = true
         }
     }
 
@@ -83,19 +82,18 @@ struct SourcesSettingsView: View {
             infisicalCount: identities.count,
             awsCount: profiles.count,
             kvCount: kvRecords.count,
-            walletCount: walletRecords.count,
             checkingGitHubID: checkingID,
             checkingKVID: checkingKVID,
             checkingAWSID: checkingAWSID,
             statusMessage: statusMessage,
             statusIsError: statusIsError,
-            importantIDs: importantIDs,
-            updatingImportance: updatingImportance,
-            onImportanceChange: { id, important in
-                updatingImportance.insert(id)
+            highRiskIDs: highRiskIDs,
+            updatingHighRisk: updatingHighRisk,
+            onHighRiskChange: { id, highRisk in
+                updatingHighRisk.insert(id)
                 Task {
-                    importantIDs = await appDelegate.broker.setSourceImportance(id, important: important)
-                    updatingImportance.remove(id)
+                    highRiskIDs = await appDelegate.broker.setSourceHighRisk(id, highRisk: highRisk)
+                    updatingHighRisk.remove(id)
                 }
             },
             onAdd: {
@@ -105,10 +103,9 @@ struct SourcesSettingsView: View {
                     showAddTypeSheet = true
                 }
             },
-            onCopyInfisicalName: { name in
-                copyToPasteboard(name)
-                statusMessage = String(localized: "Copied name.")
-                statusIsError = false
+            onCopyName: { name in
+                NSPasteboard.general.clearContents()
+                return NSPasteboard.general.setString(name, forType: .string)
             },
             onCopyKV: { text, target in
                 copyToPasteboard(text)
@@ -131,16 +128,26 @@ struct SourcesSettingsView: View {
             onRenameInfisical: { renameIdentity = $0 },
             onReplaceInfisical: { replaceIdentity = $0 },
             onRemoveInfisical: { removeIdentity = $0 },
+            onRevealInfisical: { revealIdentity = $0 },
             onCheckAWS: { await runAWSCheck($0) },
             onEditAWS: { editProfile = $0 },
             onRemoveAWS: { removeProfile = $0 },
             onCheckKV: { await runKVCheck($0) },
             onEditKV: { editKV = $0 },
             onRemoveKV: { removeKV = $0 },
-            onRenameWallet: { renameWalletTarget = $0 },
-            onRemoveWallet: { removeWalletTarget = $0 }
+            backupUnavailableReason: AppMode(rawValue: modeRaw) == .relay ? BackupSettingsButtons.relayClientReason : nil,
+            onExportBackup: { showExportBackup = true },
+            onRestoreBackup: { chooseBackup() }
         )
         .task { await reload() }
+        .sheet(isPresented: $showExportBackup) {
+            ExportBackupSheet(service: appDelegate.backupService())
+        }
+        .sheet(item: $restoreSelection) { selection in
+            RestoreBackupSheet(service: appDelegate.backupService(), selection: selection) {
+                await reload()
+            }
+        }
         .sheet(isPresented: $showAddTypeSheet, onDismiss: {
             guard let pendingAddKind else { return }
             self.pendingAddKind = nil
@@ -172,6 +179,9 @@ struct SourcesSettingsView: View {
                 statusIsError = false
                 awaitMainReload()
             }
+        }
+        .sheet(item: $revealIdentity) { target in
+            RevealInfisicalSecretSheet(appDelegate: appDelegate, identity: target)
         }
         .sheet(isPresented: $showAWSImport) {
             ImportR2ProfileSheet(appDelegate: appDelegate) { record in
@@ -363,49 +373,16 @@ struct SourcesSettingsView: View {
         } message: {
             Text("Its sealed secrets are deleted from this Mac.")
         }
-#if !GATE425_STORE
-        .sheet(isPresented: $showWalletImport) {
-            ImportWalletSheet(appDelegate: appDelegate) { record in
-                statusMessage = String(localized: "Imported \(record.alias).")
-                statusIsError = false
-                awaitMainReload()
-            }
-        }
-        .sheet(item: $renameWalletTarget) { target in
-            RenameAliasSheet(
-                title: String(localized: "Rename test wallet"),
-                fieldTitle: String(localized: "Alias"),
-                placeholder: target.alias,
-                touchIDNote: String(localized: "Touch ID will confirm the new name. The recovery phrase stays as it is and live grants keep running."),
-                initialAlias: target.alias,
-                allowsEmpty: false,
-                errorSentence: { _ in String(localized: "Could not rename this test wallet.") }
-            ) { alias in
-                let record = try await appDelegate.renameWallet(target.id, alias: alias)
-                statusMessage = String(localized: "Renamed to \(record.displayName).")
-                statusIsError = false
-                awaitMainReload()
-            }
-        }
-        .confirmationDialog(
-            "Remove \(removeWalletTarget?.displayName ?? String(localized: "this wallet"))?",
-            isPresented: Binding(
-                get: { removeWalletTarget != nil },
-                set: { if !$0 { removeWalletTarget = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) {
-                if let removeWalletTarget {
-                    Task { await removeWalletRecord(removeWalletTarget) }
-                }
-            }
-            Button("Cancel", role: .cancel) { removeWalletTarget = nil }
-        } message: {
-            Text("Its recovery phrase is deleted from this Mac. Live grants end.")
-        }
-#endif
+    }
 
+    private func chooseBackup() {
+        statusMessage = nil
+        do {
+            restoreSelection = try BackupPanels.open()
+        } catch {
+            statusMessage = BackupFormatting.openError(error)
+            statusIsError = true
+        }
     }
 
     private var rows: [SourceRowModel] {
@@ -420,8 +397,7 @@ struct SourcesSettingsView: View {
                 githubApp: app,
                 kubernetes: nil,
                 infisical: nil,
-                aws: nil,
-                wallet: nil
+                aws: nil
             )
         }
         list += clusters.map { cluster in
@@ -434,8 +410,7 @@ struct SourcesSettingsView: View {
                 githubApp: nil,
                 kubernetes: cluster,
                 infisical: nil,
-                aws: nil,
-                wallet: nil
+                aws: nil
             )
         }
         list += identities.map { identity in
@@ -448,8 +423,7 @@ struct SourcesSettingsView: View {
                 githubApp: nil,
                 kubernetes: nil,
                 infisical: identity,
-                aws: nil,
-                wallet: nil
+                aws: nil
             )
         }
         list += profiles.map { profile in
@@ -462,8 +436,7 @@ struct SourcesSettingsView: View {
                 githubApp: nil,
                 kubernetes: nil,
                 infisical: nil,
-                aws: profile,
-                wallet: nil
+                aws: profile
             )
         }
         list += kvRecords.map { source in
@@ -477,22 +450,7 @@ struct SourcesSettingsView: View {
                 kubernetes: nil,
                 infisical: nil,
                 aws: nil,
-                wallet: nil,
                 kv: source
-            )
-        }
-        list += walletRecords.map { wallet in
-            SourceRowModel(
-                id: .wallet(wallet.id),
-                title: wallet.displayName,
-                chip: .wallet,
-                subtitle: wallet.address,
-                avatar: nil,
-                githubApp: nil,
-                kubernetes: nil,
-                infisical: nil,
-                aws: nil,
-                wallet: wallet
             )
         }
         list.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -510,8 +468,7 @@ struct SourcesSettingsView: View {
         identities = appDelegate.infisicalIdentities()
         profiles = appDelegate.r2Profiles()
         kvRecords = appDelegate.kvSources()
-        walletRecords = appDelegate.wallets()
-        importantIDs = await appDelegate.broker.importantSourceIDs()
+        highRiskIDs = await appDelegate.broker.highRiskSourceIDs()
         avatars = Self.loadedAvatars(for: list)
     }
 
@@ -645,20 +602,6 @@ struct SourcesSettingsView: View {
         }
     }
 
-#if !GATE425_STORE
-    private func removeWalletRecord(_ wallet: WalletRecord) async {
-        removeWalletTarget = nil
-        do {
-            try await appDelegate.removeWallet(wallet.id)
-            statusMessage = String(localized: "Removed \(wallet.displayName).")
-            statusIsError = false
-            await reload()
-        } catch {
-            statusMessage = String(localized: "Could not remove this test wallet.")
-            statusIsError = true
-        }
-    }
-#endif
 }
 
 // MARK: - Models
@@ -670,7 +613,6 @@ enum SourceFilter: String, CaseIterable, Identifiable {
     case infisical
     case aws
     case kv
-    case wallet
 
     var id: String { rawValue }
 }
@@ -681,7 +623,6 @@ enum SourceChip: String {
     case infisical
     case aws
     case kv
-    case wallet
 
     var label: String {
         switch self {
@@ -690,7 +631,6 @@ enum SourceChip: String {
         case .infisical: String(localized: "Infisical")
         case .aws: String(localized: "AWS")
         case .kv: String(localized: "KV")
-        case .wallet: String(localized: "Wallet")
         }
     }
 }
@@ -701,14 +641,124 @@ enum SourceRowID: Hashable {
     case infisical(InfisicalIdentityRecord.ID)
     case aws(R2ProfileRecord.ID)
     case kv(KVSourceRecord.ID)
-    case wallet(WalletRecord.ID)
 
     var uuid: UUID {
         switch self {
         case .github(let id), .kubernetes(let id), .infisical(let id),
-            .aws(let id), .kv(let id), .wallet(let id):
+            .aws(let id), .kv(let id):
             id
         }
+    }
+}
+
+private struct SourceGroupManager: View {
+    let rows: [SourceRowModel]
+    let highRiskIDs: Set<UUID>
+    let store: SourceGroupSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var groups: [SourceGroup]
+    @State private var selectedID: UUID?
+    @State private var label = ""
+    @State private var risk: SourceGroupRisk = .ordinary
+    @State private var members = Set<UUID>()
+    @State private var error: String?
+
+    init(rows: [SourceRowModel], highRiskIDs: Set<UUID>, store: SourceGroupSettingsStore) {
+        self.rows = rows
+        self.highRiskIDs = highRiskIDs
+        self.store = store
+        _groups = State(initialValue: store.groups)
+    }
+
+    private var sourcesForRisk: [SourceRowModel] {
+        rows.filter {
+            guard $0.chip != .github else { return false }
+            let matchesRisk = highRiskIDs.contains($0.id.uuid) == (risk == .highRisk)
+            return matchesRisk || members.contains($0.id.uuid)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Source labels").font(.title2)
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading) {
+                    ForEach(groups) { group in
+                        HStack {
+                            Button(group.label) { select(group) }
+                            Spacer()
+                            Button(role: .destructive) { delete(group) } label: { Image(systemName: "trash") }
+                        }
+                        // The same rule `eligibleGroups` applies: such a label is never offered.
+                        if !SourceGroupConfiguration.validate(
+                            [group], memberLimit: store.memberLimit, highRiskSourceIDs: highRiskIDs
+                        ) {
+                            Text("Not offered: a source changed risk.")
+                                .font(Theme.Typography.bodySM)
+                                .foregroundStyle(Theme.Colors.error)
+                        }
+                    }
+                    Button("New label…") { select(nil) }
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 170)
+                Form {
+                    TextField("Label", text: $label)
+                    Picker("Risk", selection: $risk) {
+                        Text("Ordinary").tag(SourceGroupRisk.ordinary)
+                        Text("High risk").tag(SourceGroupRisk.highRisk)
+                    }
+                    List(sourcesForRisk) { source in
+                        let hasRiskMismatch = highRiskIDs.contains(source.id.uuid) != (risk == .highRisk)
+                        Toggle(
+                            hasRiskMismatch ? "\(source.title) · Risk changed" : source.title,
+                            isOn: Binding(
+                            get: { members.contains(source.id.uuid) },
+                            set: { checked in
+                                if checked, !hasRiskMismatch { members.insert(source.id.uuid) }
+                                else { members.remove(source.id.uuid) }
+                            }
+                        ))
+                        .disabled(hasRiskMismatch && !members.contains(source.id.uuid))
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+            }
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Button("Save label", action: save)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 620, minHeight: 420)
+    }
+
+    private func select(_ group: SourceGroup?) {
+        selectedID = group?.id
+        label = group?.label ?? ""
+        risk = group?.risk ?? .ordinary
+        members = group?.sourceIDs ?? []
+        error = nil
+    }
+
+    private func save() {
+        let updated = SourceGroup(id: selectedID ?? UUID(), label: label, risk: risk, sourceIDs: members)
+        let next = groups.filter { $0.id != selectedID } + [updated]
+        guard store.save(next) else {
+            error = "Labels must be unique, use one risk level, and fit the configured member limit."
+            return
+        }
+        groups = next
+        select(updated)
+    }
+
+    private func delete(_ group: SourceGroup) {
+        let next = groups.filter { $0.id != group.id }
+        guard store.save(next) else { error = "Could not save label changes."; return }
+        groups = next
+        if selectedID == group.id { select(nil) }
     }
 }
 
@@ -722,7 +772,6 @@ struct SourceRowModel: Identifiable {
     let kubernetes: KubernetesClusterRecord?
     let infisical: InfisicalIdentityRecord?
     let aws: R2ProfileRecord?
-    let wallet: WalletRecord?
     var kv: KVSourceRecord? = nil
 
     func matches(filter: SourceFilter, query: String) -> Bool {
@@ -742,7 +791,6 @@ enum AddSourceKind: String, CaseIterable, Identifiable {
     case infisical
     case aws
     case kv
-    case wallet
 
     var id: String { rawValue }
 
@@ -755,7 +803,6 @@ enum AddSourceKind: String, CaseIterable, Identifiable {
         case .infisical: self = .infisical
         case .aws: self = .aws
         case .kv: self = .kv
-        case .wallet: self = .wallet
         }
     }
 
@@ -766,7 +813,6 @@ enum AddSourceKind: String, CaseIterable, Identifiable {
         case .infisical: String(localized: "Infisical")
         case .aws: String(localized: "AWS")
         case .kv: String(localized: "KV")
-        case .wallet: String(localized: "Wallet")
         }
     }
 
@@ -777,7 +823,6 @@ enum AddSourceKind: String, CaseIterable, Identifiable {
         case .infisical: "server.rack"
         case .aws: "cloud"
         case .kv: "curlybraces"
-        case .wallet: "coloncurrencysign.circle"
         }
     }
 }
@@ -785,6 +830,13 @@ enum AddSourceKind: String, CaseIterable, Identifiable {
 // MARK: - Content
 
 struct SourcesSettingsContent: View {
+    private let sourceGroupSettings = SourceGroupSettingsStore()
+    // The store is plain UserDefaults, which SwiftUI does not observe: the controls draw these
+    // copies, and every write reads the stored value back into them (#522).
+    @State private var groupsEnabled = SourceGroupSettingsStore().enabled
+    @State private var memberLimit = SourceGroupSettingsStore().memberLimit
+    @State private var memberFloor = SourceGroupSettingsStore().minimumMemberLimit
+    @State private var showSourceGroups = false
     @Binding var filter: SourceFilter
     @State private var query = ""
     let rows: [SourceRowModel]
@@ -793,18 +845,17 @@ struct SourcesSettingsContent: View {
     let infisicalCount: Int
     let awsCount: Int
     let kvCount: Int
-    let walletCount: Int
     let checkingGitHubID: GitHubAppRecord.ID?
     let checkingKVID: KVSourceRecord.ID?
     var checkingAWSID: R2ProfileRecord.ID? = nil
     let statusMessage: String?
     let statusIsError: Bool
-    var importantIDs: Set<UUID> = []
-    var updatingImportance: Set<UUID> = []
-    var onImportanceChange: (UUID, Bool) -> Void = { _, _ in }
+    var highRiskIDs: Set<UUID> = []
+    var updatingHighRisk: Set<UUID> = []
+    var onHighRiskChange: (UUID, Bool) -> Void = { _, _ in }
     var scrolls: Bool = true
     let onAdd: () -> Void
-    var onCopyInfisicalName: (String) -> Void = { _ in }
+    var onCopyName: (String) -> Bool = { _ in false }
     var onCopyKV: (String, KVSettingsFormatting.CopyTarget) -> Void = { _, _ in }
     var onCopyAWS: (String, R2SettingsFormatting.CopyTarget) -> Void = { _, _ in }
     let onCheckGitHub: (GitHubAppRecord) async -> Void
@@ -818,17 +869,19 @@ struct SourcesSettingsContent: View {
     let onRenameInfisical: (InfisicalIdentityRecord) -> Void
     let onReplaceInfisical: (InfisicalIdentityRecord) -> Void
     let onRemoveInfisical: (InfisicalIdentityRecord) -> Void
+    var onRevealInfisical: (InfisicalIdentityRecord) -> Void = { _ in }
     var onCheckAWS: (R2ProfileRecord) async -> Void = { _ in }
     let onEditAWS: (R2ProfileRecord) -> Void
     let onRemoveAWS: (R2ProfileRecord) -> Void
     let onCheckKV: (KVSourceRecord) async -> Void
     let onEditKV: (KVSourceRecord) -> Void
     let onRemoveKV: (KVSourceRecord) -> Void
-    let onRenameWallet: (WalletRecord) -> Void
-    let onRemoveWallet: (WalletRecord) -> Void
+    var backupUnavailableReason: String? = nil
+    var onExportBackup: () -> Void = {}
+    var onRestoreBackup: () -> Void = {}
 
     private var totalCount: Int {
-        githubCount + kubernetesCount + infisicalCount + awsCount + kvCount + walletCount
+        githubCount + kubernetesCount + infisicalCount + awsCount + kvCount
     }
 
     var body: some View {
@@ -845,6 +898,7 @@ struct SourcesSettingsContent: View {
     private var column: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterLG) {
             header
+            sourceGroupControls
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
                 FilterSearchField(
                     query: $query,
@@ -853,7 +907,7 @@ struct SourcesSettingsContent: View {
                 filterPills
             }
             listCard
-            Text("Parent keys stay in the keychain. An agent receives one only for the Touch ID grant.")
+            Text("Parent keys stay in the keychain; a copy leaves only in an encrypted backup you make. An agent receives one only for the Touch ID grant.")
                 .font(Theme.Typography.bodySM)
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
             if let statusMessage {
@@ -866,18 +920,93 @@ struct SourcesSettingsContent: View {
         .padding(Theme.Spacing.gutterXL)
     }
 
+    private var sourceGroupControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+            Toggle("Enable source group grants", isOn: Binding(
+                get: { groupsEnabled },
+                set: {
+                    sourceGroupSettings.enabled = $0
+                    groupsEnabled = sourceGroupSettings.enabled
+                }
+            ))
+            HStack {
+                Text("Maximum group members")
+                Spacer()
+                Stepper(value: Binding(
+                    get: { memberLimit },
+                    set: {
+                        sourceGroupSettings.memberLimit = $0
+                        memberLimit = sourceGroupSettings.memberLimit
+                    }
+                ), in: memberFloor...SourceGroupConfiguration.maximumMemberLimit) {
+                    Text(String(memberLimit))
+                        .monospacedDigit()
+                        .accessibilityIdentifier("source-group-member-limit")
+                }
+                .fixedSize()
+            }
+            .disabled(!groupsEnabled)
+            if groupsEnabled, memberFloor > 1, memberLimit == memberFloor {
+                Text("The largest label has \(String(memberFloor)) sources, so the limit cannot go lower.")
+                    .font(Theme.Typography.bodySM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            }
+            HStack {
+                Text("Source labels")
+                Spacer()
+                Button("Manage…") { showSourceGroups = true }
+                    .disabled(!groupsEnabled)
+            }
+            Text("New groups allow up to 10 sources by default. Groups cannot mix ordinary and high-risk sources.")
+                .font(Theme.Typography.bodySM)
+                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+        }
+        .padding(Theme.Spacing.gutterMD)
+        .background(Theme.Colors.settingsNoticeFill, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .sheet(isPresented: $showSourceGroups, onDismiss: {
+            memberFloor = sourceGroupSettings.minimumMemberLimit
+        }) {
+            SourceGroupManager(rows: rows, highRiskIDs: highRiskIDs, store: sourceGroupSettings)
+        }
+    }
+
     private var header: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            // One row where it fits; at the minimum window width the backup buttons take their own.
+            ViewThatFits(in: .horizontal) {
+                titleRow(withBackup: true)
+                VStack(alignment: .trailing, spacing: Theme.Spacing.gutterXS) {
+                    titleRow(withBackup: false)
+                    backupButtons
+                }
+            }
+            if let backupUnavailableReason {
+                SettingsChrome.sectionCaption(backupUnavailableReason)
+            }
+        }
+    }
+
+    private func titleRow(withBackup: Bool) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             SettingsChrome.sectionHeader(
                 String(localized: "Configured Sources (\(String(totalCount)))")
             )
             Spacer(minLength: Theme.Spacing.gutterMD)
+            if withBackup { backupButtons }
             SettingsPrimaryButton(
                 title: String(localized: "Add Source…"),
                 systemImage: "plus",
                 action: onAdd
             )
         }
+    }
+
+    private var backupButtons: some View {
+        BackupSettingsButtons(
+            unavailableReason: backupUnavailableReason,
+            onExport: onExportBackup,
+            onRestore: onRestoreBackup
+        )
     }
 
     private var filterPills: some View {
@@ -888,9 +1017,6 @@ struct SourcesSettingsContent: View {
             filterButton(.infisical, label: String(localized: "Infisical"))
             filterButton(.aws, label: String(localized: "AWS"))
             filterButton(.kv, label: String(localized: "KV"))
-            if WalletBuild.enabled {
-                filterButton(.wallet, label: String(localized: "Wallet"))
-            }
         }
         .padding(Theme.Spacing.gutterXS)
         .background(Theme.Colors.surfaceContainer)
@@ -942,9 +1068,9 @@ struct SourcesSettingsContent: View {
                     if index > 0 { SettingsCardDivider() }
                     SourceRowView(
                         row: row,
-                        important: importantIDs.contains(row.id.uuid),
-                        isUpdatingImportance: updatingImportance.contains(row.id.uuid),
-                        onImportanceChange: { onImportanceChange(row.id.uuid, $0) },
+                        highRisk: highRiskIDs.contains(row.id.uuid),
+                        isUpdatingHighRisk: updatingHighRisk.contains(row.id.uuid),
+                        onHighRiskChange: { onHighRiskChange(row.id.uuid, $0) },
                         isChecking: {
                             if let app = row.githubApp { return checkingGitHubID == app.id }
                             if let source = row.kv { return checkingKVID == source.id }
@@ -964,14 +1090,13 @@ struct SourcesSettingsContent: View {
                             if let source = row.kv { onEditKV(source) }
                             else if let profile = row.aws { onEditAWS(profile) }
                         },
-                        onCopyInfisicalName: onCopyInfisicalName,
+                        onCopyName: onCopyName,
                         onCopy: onCopyKV,
                         onCopyAWS: onCopyAWS,
                         onRename: {
                             if let app = row.githubApp { onRenameGitHub(app) }
                             else if let cluster = row.kubernetes { onRenameKubernetes(cluster) }
                             else if let identity = row.infisical { onRenameInfisical(identity) }
-                            else if let wallet = row.wallet { onRenameWallet(wallet) }
                         },
                         onReplace: {
                             if let app = row.githubApp { onReplaceGitHub(app) }
@@ -987,7 +1112,9 @@ struct SourcesSettingsContent: View {
                             else if let identity = row.infisical { onRemoveInfisical(identity) }
                             else if let profile = row.aws { onRemoveAWS(profile) }
                             else if let source = row.kv { onRemoveKV(source) }
-                            else if let wallet = row.wallet { onRemoveWallet(wallet) }
+                        },
+                        onRevealInfisical: {
+                            if let identity = row.infisical { onRevealInfisical(identity) }
                         }
                     )
                 }
@@ -1009,27 +1136,28 @@ struct SourcesSettingsContent: View {
             String(localized: "No AWS profiles in this filter.")
         case .kv:
             String(localized: "No KV sources in this filter.")
-        case .wallet:
-            String(localized: "No test wallets in this filter.")
         }
     }
 }
 
 private struct SourceRowView: View {
     let row: SourceRowModel
-    let important: Bool
-    let isUpdatingImportance: Bool
-    let onImportanceChange: (Bool) -> Void
+    let highRisk: Bool
+    let isUpdatingHighRisk: Bool
+    let onHighRiskChange: @MainActor (Bool) -> Void
     let isChecking: Bool
     let onCheck: () -> Void
     let onEdit: () -> Void
-    let onCopyInfisicalName: (String) -> Void
+    let onCopyName: (String) -> Bool
     let onCopy: (String, KVSettingsFormatting.CopyTarget) -> Void
     let onCopyAWS: (String, R2SettingsFormatting.CopyTarget) -> Void
     let onRename: () -> Void
     let onReplace: () -> Void
     var onAvatar: () -> Void = {}
     let onRemove: () -> Void
+    var onRevealInfisical: () -> Void = {}
+
+    @State private var nameCopyConfirmation: UUID?
 
     private var showsCheck: Bool { row.chip == .github || row.chip == .kv || row.chip == .aws }
 
@@ -1038,21 +1166,8 @@ private struct SourceRowView: View {
             HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
                 HStack(spacing: Theme.Spacing.gutterSM) {
                     avatar
-                    if let source = row.kv {
-                        copyButton(row.title, font: Theme.Typography.titleSM, color: Theme.Colors.onSurface) {
-                            onCopy(source.name, .name)
-                        }
-                        .lineLimit(1)
-                    } else if let profile = row.aws {
-                        copyButton(row.title, font: Theme.Typography.titleSM, color: Theme.Colors.onSurface) {
-                            onCopyAWS(profile.alias, .name)
-                        }
-                        .lineLimit(1)
-                    } else if row.infisical != nil {
-                        copyButton(row.title, font: Theme.Typography.titleSM, color: Theme.Colors.onSurface) {
-                            onCopyInfisicalName(row.title)
-                        }
-                        .lineLimit(1)
+                    if row.kv != nil || row.aws != nil || row.infisical != nil {
+                        nameCopyButton
                     } else {
                         Text(row.title)
                             .font(Theme.Typography.titleSM)
@@ -1074,6 +1189,9 @@ private struct SourceRowView: View {
                                 : Theme.Colors.surfaceVariant
                         )
                         .clipShape(Capsule())
+                    if highRisk {
+                        HighRiskSourceBadge()
+                    }
                 }
                 Spacer(minLength: Theme.Spacing.gutterSM)
                 HStack(spacing: Theme.Spacing.gutterXS) {
@@ -1091,12 +1209,19 @@ private struct SourceRowView: View {
                     } else {
                         Menu {
                             Button(String(localized: "Rename"), action: onRename)
-                            if row.chip != .wallet {
-                                Button(String(localized: "Replace"), action: onReplace)
+                            Button(String(localized: "Replace"), action: onReplace)
+                            if row.infisical != nil {
+                                Button(String(localized: "Reveal secret"), action: onRevealInfisical)
                             }
                             if row.chip == .github {
                                 Button(String(localized: "Change avatar…"), action: onAvatar)
                             }
+                            Divider()
+                            Toggle(
+                                String(localized: "High-risk secret"),
+                                isOn: Binding(get: { highRisk }, set: onHighRiskChange)
+                            )
+                            .disabled(isUpdatingHighRisk)
                         } label: {
                             Text(String(localized: "Edit"))
                                 .font(Theme.Typography.labelSM)
@@ -1166,12 +1291,41 @@ private struct SourceRowView: View {
             if let identity = row.infisical {
                 IdentityUIDLine(uid: identity.uidText)
             }
-            Toggle("Important", isOn: Binding(get: { important }, set: onImportanceChange))
-                .toggleStyle(.checkbox)
-                .font(Theme.Typography.labelSM)
-                .disabled(isUpdatingImportance)
         }
         .padding(Theme.Spacing.gutterLG)
+    }
+
+    private var nameCopyButton: some View {
+        let copied = nameCopyConfirmation != nil
+        return Button {
+            if onCopyName(row.title) {
+                nameCopyConfirmation = UUID()
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.gutterXXS) {
+                Text(verbatim: row.title)
+                    .font(Theme.Typography.titleSM)
+                    .lineLimit(1)
+                if copied {
+                    Image(systemName: "checkmark")
+                        .font(Theme.Typography.labelSM)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(copied ? Theme.Colors.success : Theme.Colors.onSurface)
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Click to copy"))
+        .accessibilityValue(copied ? String(localized: "Copied name.") : "")
+        .task(id: nameCopyConfirmation) {
+            guard let confirmation = nameCopyConfirmation else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                if nameCopyConfirmation == confirmation { nameCopyConfirmation = nil }
+            } catch {
+                return
+            }
+        }
     }
 
     private func copyButton(
@@ -1230,7 +1384,6 @@ private struct SourceRowView: View {
         case .infisical: "server.rack"
         case .aws: "cloud"
         case .kv: "curlybraces"
-        case .wallet: "coloncurrencysign.circle"
         }
     }
 }
@@ -1261,7 +1414,7 @@ private struct AddSourceTypeSheet: View {
                     .textCase(.uppercase)
 
                 HStack(spacing: Theme.Spacing.gutterXS) {
-                    ForEach(AddSourceKind.allCases.filter { $0 != .wallet || WalletBuild.enabled }) { kind in
+                    ForEach(AddSourceKind.allCases) { kind in
                         Button {
                             onSelect(kind)
                         } label: {
@@ -1294,5 +1447,49 @@ private struct AddSourceTypeSheet: View {
             .padding(Theme.Spacing.gutterLG)
         }
         .frame(minWidth: 500)
+    }
+}
+
+private struct RevealInfisicalSecretSheet: View {
+    let appDelegate: Gate425AppDelegate
+    let identity: InfisicalIdentityRecord
+    @Environment(\.dismiss) private var dismiss
+    @State private var secret: String?
+    @State private var error: String?
+    @State private var task: Task<Void, Never>?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
+            Text("Saved client secret").font(Theme.Typography.titleSM)
+            if let secret {
+                Text(verbatim: secret).font(Theme.Typography.monoSM).textSelection(.enabled)
+            } else if let error {
+                Text(error).foregroundStyle(Theme.Colors.error)
+            } else {
+                ProgressView("Waiting for Touch ID…")
+            }
+            HStack {
+                Spacer()
+                SettingsPrimaryButton(title: String(localized: "Hide")) { dismiss() }
+            }
+        }
+        .padding(Theme.Spacing.gutterLG)
+        .frame(minWidth: 480)
+        .task {
+            task = Task {
+                do {
+                    let value = try await appDelegate.revealInfisicalClientSecret(identity.id)
+                    guard !Task.isCancelled else { return }
+                    secret = value
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = UIFormatting.infisicalErrorSentence(error)
+                }
+            }
+        }
+        .onDisappear {
+            task?.cancel()
+            secret = nil
+        }
     }
 }

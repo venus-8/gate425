@@ -5,8 +5,8 @@ import XCTest
 /// The numeric-comparison pairing and its window, run in-process with every message
 /// framed and unframed as on the wire: the two roles, the claims the code makes, the message
 /// order, the terminal states, the three-try budget charged as the Mac's keys go out, and the
-/// audit-H1 check that a peer answering the initiator's connection learns nothing to test a guess
-/// The PIN pairing of is gone; what remains of it here is the grind that proves
+/// audit-H1 check that a peer answering the initiator's connection learns nothing to test a guess.
+/// The PIN pairing is gone; what remains of it here is the grind that proves
 /// nothing is left to grind.
 @MainActor
 final class ApprovalPairingTests: XCTestCase {
@@ -16,15 +16,11 @@ final class ApprovalPairingTests: XCTestCase {
     private let macName = "Test Mac"
     private let pairedAt = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private let signing = SoftwareApprovalSigner()
-    private let agreement = SoftwareUnlockKey()
     private let approverID = UUID()
 
-    private var phoneIdentity: PairingPhoneIdentity {
-        PairingPhoneIdentity(
-            approverID: approverID, deviceName: "  Test phone  ",
-            signingPublicKeyX963: signing.publicKeyX963, agreementPublicKeyX963: agreement.publicKeyX963
-        )
+    /// What a Mac client seals in its confirm: the relay's own identity, with a padded name.
+    private var clientIdentity: PairingPeerIdentity {
+        RelayClientPairing.identity(relayID: approverID, deviceName: "  Test client  ")
     }
 
     private func flippingFirstByte(_ data: Data) -> Data {
@@ -36,12 +32,12 @@ final class ApprovalPairingTests: XCTestCase {
     private enum HarnessFailure: Error { case theExchangeDidNotReachTheGrant, aFrameDoesNotFit }
 
 
-    // MARK: - H1: the peer that answers the phone's pairing connection
+    // MARK: - H1: the peer that answers the initiator's pairing connection
 
-    /// What a peer that answered the phone's pairing connection holds once the phone stops on its
-    /// own: every frame each side sent, as decoded off the wire.
+    /// What a peer that answered the initiator's pairing connection holds once the initiator stops
+    /// on its own: every frame each side sent, as decoded off the wire.
     private struct AnsweringPeerHarvest {
-        var phoneSent: [ApprovalEnvelope] = []
+        var clientSent: [ApprovalEnvelope] = []
         var peerSent: [ApprovalEnvelope] = []
     }
 
@@ -56,30 +52,22 @@ final class ApprovalPairingTests: XCTestCase {
         return try XCTUnwrap(try decoder.append(try ApprovalFraming.encode(envelope)).first)
     }
 
-    /// Drives the pairing exchange the phone runs in production (`ApproverModel.pair`, the Mac
-    /// client's and the phone's Wi-Fi sync pairing: ``SASPairingInitiator``) as the peer that
-    /// answered its connection, with an X25519 key and values of its own, and collects what the
-    /// phone sends before the person does anything more on the phone.
-    private func harvestTheProductionPhone() throws -> AnsweringPeerHarvest {
-        try harvestTheSASInitiator()
-    }
-
-    /// The same harvest against the numeric-comparison initiator: the answering peer
+    /// The harvest against the numeric-comparison initiator: the answering peer
     /// sends keys of its own, and the initiator sends its reveal and stops, waiting for the person's
     /// Match. Its confirm never leaves without that tap.
     private func harvestTheSASInitiator() throws -> AnsweringPeerHarvest {
         var harvest = AnsweringPeerHarvest()
-        var phone = SASPairingInitiator(identity: phoneIdentity)
-        harvest.phoneSent.append(try wire(try phone.start().envelope))
+        var client = SASPairingInitiator(identity: clientIdentity)
+        harvest.clientSent.append(try wire(try client.start().envelope))
         let ownKey = Curve25519.KeyAgreement.PrivateKey()
         let keys = try wire(SASPairingMessage.keys(
             publicKey: ownKey.publicKey.rawRepresentation, nonce: Data(repeating: 0xA5, count: 32)
         ).envelope)
         harvest.peerSent.append(keys)
-        guard case .sendAndCompare(let reveal, _) = try phone.advance(try XCTUnwrap(SASPairingMessage(envelope: keys))) else {
+        guard case .sendAndCompare(let reveal, _) = try client.advance(try XCTUnwrap(SASPairingMessage(envelope: keys))) else {
             throw HarnessFailure.theExchangeDidNotReachTheGrant
         }
-        harvest.phoneSent.append(try wire(reveal.envelope))
+        harvest.clientSent.append(try wire(reveal.envelope))
         return harvest
     }
 
@@ -94,8 +82,8 @@ final class ApprovalPairingTests: XCTestCase {
         }
     }
 
-    /// The fields of the phone's frames that the answering peer could NOT recompute from public
-    /// values. Public: the envelope's `v` and `type`, a protocol version, the phone's fresh public
+    /// The fields of the initiator's frames that the answering peer could NOT recompute from public
+    /// values. Public: the envelope's `v` and `type`, a protocol version, the initiator's fresh public
     /// key and nonce as sent, and a commitment equal to
     /// `SHA-256("passsumo pairing v2 commit" ‖ that key ‖ that nonce)`. Anything else (a MAC, a
     /// sealed box, a commitment to other values) is returned.
@@ -118,21 +106,21 @@ final class ApprovalPairingTests: XCTestCase {
     }
 
     /// The attacker's offline search: every 6-digit PIN, keyed under every 32-byte value the peer
-    /// itself sent, against every 32-byte field the phone sent that is not recomputable from public
+    /// itself sent, against every 32-byte field the initiator sent that is not recomputable from public
     /// values, in the PIN proof this app shipped (v1:
     /// `HKDF-SHA256(PIN ASCII, salt, "passsumo pairing v1")`, then
-    /// `HMAC-SHA256(K, "A" ‖ phone key ‖ peer key)`). Spelled out here rather than called from
+    /// `HMAC-SHA256(K, "A" ‖ initiator key ‖ peer key)`). Spelled out here rather than called from
     /// `ApprovalPairingCrypto`, so it outlives v1's deletion. Nothing to test against, nothing to
     /// grind: a candidate can only be confirmed against bytes that depend on it.
     private func grindEverySixDigitPIN(_ harvest: AnsweringPeerHarvest, targets: [Data]) throws -> String? {
         let proofs = Set(targets.filter { $0.count == 32 })
         guard !proofs.isEmpty else { return nil }
-        let phoneKey = try XCTUnwrap(try harvest.phoneSent.flatMap { try fields(of: $0) }
+        let clientKey = try XCTUnwrap(try harvest.clientSent.flatMap { try fields(of: $0) }
             .first { $0.name.hasSuffix(".pairingPublicKey") }?.bytes)
         let peerValues = try harvest.peerSent.flatMap { try fields(of: $0) }
         let peerKey = try XCTUnwrap(peerValues.first { $0.name.hasSuffix(".pairingPublicKey") }?.bytes)
         let salts = peerValues.compactMap(\.bytes).filter { $0.count == 32 }
-        let transcript = Data("A".utf8) + phoneKey + peerKey
+        let transcript = Data("A".utf8) + clientKey + peerKey
         let info = Data("passsumo pairing v1".utf8)
         for value in 0..<1_000_000 {
             let candidate = String(format: "%06d", value)
@@ -146,24 +134,24 @@ final class ApprovalPairingTests: XCTestCase {
         return nil
     }
 
-    /// Audit H1. A peer that answers the phone's pairing connection instead of
-    /// Mac on screen collects what the phone sends before the person does anything more, then
+    /// Audit H1. A peer that answers the initiator's pairing connection instead of the
+    /// Mac on screen collects what the initiator sends before the person does anything more, then
     /// tries all 10^6 PINs offline. It must find nothing to test a PIN against: every field the
-    /// phone sent is recomputable from public values, and the grind recovers nothing.
-    func testThePeerAnsweringThePhonesPairingConnectionCannotTestPINsOffline() throws {
-        let harvest = try harvestTheProductionPhone()
-        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.phoneSent)
-        XCTAssertEqual(unexplained.map(\.name), [], "the phone sent fields the answering peer cannot recompute from public values")
+    /// initiator sent is recomputable from public values, and the grind recovers nothing.
+    func testThePeerAnsweringTheInitiatorsPairingConnectionCannotTestPINsOffline() throws {
+        let harvest = try harvestTheSASInitiator()
+        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.clientSent)
+        XCTAssertEqual(unexplained.map(\.name), [], "the initiator sent fields the answering peer cannot recompute from public values")
         let recovered = try grindEverySixDigitPIN(harvest, targets: unexplained.compactMap(\.bytes))
-        XCTAssertNil(recovered, "H1: the answering peer recovered the PIN offline from what the phone sent")
+        XCTAssertNil(recovered, "H1: the answering peer recovered the PIN offline from what the initiator sent")
     }
 
     /// The same claim, asserted on the wire sequence: before the person's Match the initiator sends a version, a commitment that opens to
     /// its key and nonce, and that key and nonce. Nothing else, and nothing a guess can be tested on.
     func testBeforeTheMatchTheInitiatorSendsOnlyPublicValues() throws {
         let harvest = try harvestTheSASInitiator()
-        XCTAssertEqual(harvest.phoneSent.map(\.type), [.pairHello, .pairSasReveal])
-        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.phoneSent)
+        XCTAssertEqual(harvest.clientSent.map(\.type), [.pairHello, .pairSasReveal])
+        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.clientSent)
         XCTAssertEqual(unexplained.map(\.name), [])
         XCTAssertNil(try grindEverySixDigitPIN(harvest, targets: unexplained.compactMap(\.bytes)))
     }
@@ -172,13 +160,13 @@ final class ApprovalPairingTests: XCTestCase {
     /// keyed by a PIN is flagged, and the grind recovers that PIN from it.
     func testTheRecomputabilityCheckAndTheGrindCatchAFieldThatDependsOnASecret() throws {
         var harvest = try harvestTheSASInitiator()
-        var forged = harvest.phoneSent[0]
+        var forged = harvest.clientSent[0]
         forged.pairingCommit = flippingFirstByte(try XCTUnwrap(forged.pairingCommit))
         XCTAssertEqual(
-            try fieldsNotRecomputableFromPublicValues([forged, harvest.phoneSent[1]]).map(\.name), ["pairHello.pairingCommit"]
+            try fieldsNotRecomputableFromPublicValues([forged, harvest.clientSent[1]]).map(\.name), ["pairHello.pairingCommit"]
         )
         // A PIN proof as the PIN pairing built it, keyed under a value the peer sent.
-        let phoneKey = try XCTUnwrap(harvest.phoneSent[1].pairingPublicKey)
+        let clientKey = try XCTUnwrap(harvest.clientSent[1].pairingPublicKey)
         let peerKey = try XCTUnwrap(harvest.peerSent[0].pairingPublicKey)
         let peerNonce = try XCTUnwrap(harvest.peerSent[0].pairingNonce)
         let pinKey = HKDF<SHA256>.deriveKey(
@@ -186,9 +174,9 @@ final class ApprovalPairingTests: XCTestCase {
             info: Data("passsumo pairing v1".utf8), outputByteCount: 32
         )
         var proof = ApprovalEnvelope(type: .pairSasConfirm)
-        proof.pairingMAC = Data(HMAC<SHA256>.authenticationCode(for: Data("A".utf8) + phoneKey + peerKey, using: pinKey))
-        harvest.phoneSent.append(proof)
-        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.phoneSent)
+        proof.pairingMAC = Data(HMAC<SHA256>.authenticationCode(for: Data("A".utf8) + clientKey + peerKey, using: pinKey))
+        harvest.clientSent.append(proof)
+        let unexplained = try fieldsNotRecomputableFromPublicValues(harvest.clientSent)
         XCTAssertEqual(unexplained.map(\.name), ["pairSasConfirm.pairingMAC"])
         XCTAssertEqual(try grindEverySixDigitPIN(harvest, targets: unexplained.compactMap(\.bytes)), "000007")
     }
@@ -285,8 +273,8 @@ final class ApprovalPairingTests: XCTestCase {
 
     private let sasTrustKey = Data(repeating: 0x7E, count: 32)
 
-    private func makeInitiator(seed: Int = 1, identity: PairingPhoneIdentity? = nil) throws -> SASPairingInitiator {
-        try SASPairingInitiator.pinned(identity: identity ?? phoneIdentity, privateKey: try seededKey(seed, "A"), nonce: seeded(seed, "nA"))
+    private func makeInitiator(seed: Int = 1, identity: PairingPeerIdentity? = nil) throws -> SASPairingInitiator {
+        try SASPairingInitiator.pinned(identity: identity ?? clientIdentity, privateKey: try seededKey(seed, "A"), nonce: seeded(seed, "nA"))
     }
 
     private func makeListener(seed: Int = 1, name: String? = nil) throws -> SASPairingListener {
@@ -308,33 +296,30 @@ final class ApprovalPairingTests: XCTestCase {
         return (initiatorCode, listenerCode)
     }
 
-    private func assertPhonePaired(
-        _ granted: PairingGrantPayload, _ record: PairedApprover, file: StaticString = #filePath, line: UInt = #line
+    private func assertClientPaired(
+        _ granted: PairingGrantPayload, _ record: PairedNetworkClient, file: StaticString = #filePath, line: UInt = #line
     ) {
         XCTAssertEqual(granted.trustKey, sasTrustKey, file: file, line: line)
         XCTAssertEqual(record.trustKey, sasTrustKey, file: file, line: line)
         XCTAssertEqual(granted.macID, macID, file: file, line: line)
         XCTAssertEqual(granted.macName, macName, file: file, line: line)
-        XCTAssertEqual(record.approverID, approverID, file: file, line: line)
-        XCTAssertEqual(record.deviceName, "Test phone", "trimmed display text", file: file, line: line)
-        XCTAssertEqual(record.publicKeyX963, signing.publicKeyX963, file: file, line: line)
-        XCTAssertEqual(record.agreementPublicKeyX963, agreement.publicKeyX963, file: file, line: line)
+        XCTAssertEqual(record.clientID, approverID, file: file, line: line)
+        XCTAssertEqual(record.deviceName, "Test client", "trimmed display text", file: file, line: line)
         XCTAssertEqual(record.pairedAt, pairedAt, file: file, line: line)
-        XCTAssertFalse(record.needsRepairing, file: file, line: line)
-        XCTAssertEqual(granted.peerKind, PairingPeerKind.approver.rawValue, "the grant echoes the kind", file: file, line: line)
+        XCTAssertEqual(granted.peerKind, PairingPeerKind.macClient.rawValue, "the grant echoes the kind", file: file, line: line)
     }
 
     /// A grant sealed by hand under the attempt's real keys, as some other listener would send it:
     /// the initiator is left awaiting the grant.
     private func handMadeSASGrant(
-        _ payload: PairingGrantPayload, identity: PairingPhoneIdentity
+        _ payload: PairingGrantPayload, identity: PairingPeerIdentity
     ) throws -> (SASPairingInitiator, SASPairingMessage) {
         try handMadeSASGrant(sealing: try JSONEncoder().encode(payload), identity: identity)
     }
 
     /// The same with any bytes in the box: a box that opens under the real key and holds them.
     private func handMadeSASGrant(
-        sealing content: Data, identity: PairingPhoneIdentity
+        sealing content: Data, identity: PairingPeerIdentity
     ) throws -> (SASPairingInitiator, SASPairingMessage) {
         var initiator = try makeInitiator(seed: 6, identity: identity)
         let listenerKey = try seededKey(6, "B")
@@ -369,40 +354,40 @@ final class ApprovalPairingTests: XCTestCase {
     // MARK: - Numeric comparison: the happy path, both roles
 
     func testBothScreensShowTheSameCodeAndTheMacsMatchFirstEndsPaired() throws {
-        var phone = try makeInitiator()
+        var client = try makeInitiator()
         var mac = try makeListener()
-        let codes = try reachTheComparison(&phone, &mac)
+        let codes = try reachTheComparison(&client, &mac)
         XCTAssertEqual(codes.initiator, codes.listener)
-        XCTAssertEqual(phone.code, codes.initiator)
+        XCTAssertEqual(client.code, codes.initiator)
         XCTAssertEqual(mac.code, codes.listener)
         let macAnswer = try mac.personAnswered(matches: true)
         XCTAssertEqual(macAnswer, .waiting, "the Mac's Match alone grants nothing")
-        guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
-        guard case .paired(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)) else { return XCTFail("no grant") }
-        guard case .paired(let granted) = try phone.advance(try carry(grant)) else { return XCTFail("grant did not open") }
-        assertPhonePaired(granted, record)
+        guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
+        guard case .pairedClient(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)) else { return XCTFail("no grant") }
+        guard case .paired(let granted) = try client.advance(try carry(grant)) else { return XCTFail("grant did not open") }
+        assertClientPaired(granted, record)
     }
 
     func testAConfirmThatArrivesFirstWaitsForTheMacsMatchAndBothSidesEndTerminal() throws {
-        var phone = try makeInitiator(seed: 2)
+        var client = try makeInitiator(seed: 2)
         var mac = try makeListener(seed: 2)
-        let codes = try reachTheComparison(&phone, &mac)
+        let codes = try reachTheComparison(&client, &mac)
         XCTAssertEqual(codes.initiator, codes.listener)
-        guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
+        guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
         let macStep = try mac.advanceInAFreshWindow(try carry(confirm))
         XCTAssertEqual(macStep, .waiting, "a verified confirm alone grants nothing")
-        guard case .paired(let grant, let record) = try mac.personAnswered(matches: true) else { return XCTFail("no grant") }
-        guard case .paired(let granted) = try phone.advance(try carry(grant)) else { return XCTFail("grant did not open") }
-        assertPhonePaired(granted, record)
+        guard case .pairedClient(let grant, let record) = try mac.personAnswered(matches: true) else { return XCTFail("no grant") }
+        guard case .paired(let granted) = try client.advance(try carry(grant)) else { return XCTFail("grant did not open") }
+        assertClientPaired(granted, record)
         XCTAssertEqual(sasError { try mac.advanceInAFreshWindow(confirm) }, .exchangeAlreadyFinished)
         XCTAssertEqual(sasError { try mac.personAnswered(matches: true) }, .exchangeAlreadyFinished)
-        XCTAssertEqual(sasError { try phone.advance(grant) }, .exchangeAlreadyFinished)
-        XCTAssertEqual(sasError { try phone.personAnswered(matches: true) }, .exchangeAlreadyFinished)
+        XCTAssertEqual(sasError { try client.advance(grant) }, .exchangeAlreadyFinished)
+        XCTAssertEqual(sasError { try client.personAnswered(matches: true) }, .exchangeAlreadyFinished)
     }
 
     func testEveryComparisonAttemptMintsItsOwnKeysAndNonces() throws {
-        var first = SASPairingInitiator(identity: phoneIdentity)
-        var second = SASPairingInitiator(identity: phoneIdentity)
+        var first = SASPairingInitiator(identity: clientIdentity)
+        var second = SASPairingInitiator(identity: clientIdentity)
         XCTAssertNotEqual(try first.start(), try second.start(), "a fresh key and nonce make a fresh commitment")
         let hello = SASPairingMessage.hello(version: 2, commitment: Data(count: 32))
         var macOne = try SASPairingListener(macID: macID, macName: macName)
@@ -419,11 +404,11 @@ final class ApprovalPairingTests: XCTestCase {
     /// before then holds nothing to read: a listener's values cannot be known before the
     /// commitment that must not depend on them, and each copy mints its own.
     func testARoleCopiedBeforeItsAttemptStartsHoldsNoKeyOrNonceAndEachCopyMintsItsOwn() throws {
-        let phone = SASPairingInitiator(identity: phoneIdentity)
-        XCTAssertNil(phone.publicKey, "no key before start")
-        var phoneCopy = phone
-        var phoneOriginal = phone
-        XCTAssertNotEqual(try phoneCopy.start(), try phoneOriginal.start(), "a copy commits to values of its own")
+        let client = SASPairingInitiator(identity: clientIdentity)
+        XCTAssertNil(client.publicKey, "no key before start")
+        var clientCopy = client
+        var clientOriginal = client
+        XCTAssertNotEqual(try clientCopy.start(), try clientOriginal.start(), "a copy commits to values of its own")
         let mac = try SASPairingListener(macID: macID, macName: macName)
         XCTAssertNil(mac.publicKey, "no key before a commitment arrived")
         var macCopy = mac
@@ -437,7 +422,7 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(macCopy.publicKey, copyKey)
         // Kept past its hello, a role answers nothing a second time.
         XCTAssertEqual(sasError { try macCopy.advanceInAFreshWindow(hello) }, .unexpectedMessage)
-        XCTAssertEqual(sasError { try phoneCopy.start() }, .exchangeAlreadyFinished)
+        XCTAssertEqual(sasError { try clientCopy.start() }, .exchangeAlreadyFinished)
     }
 
     /// Owner, 2026-11-17: eight digits, shown as two groups of four.
@@ -460,16 +445,16 @@ final class ApprovalPairingTests: XCTestCase {
         let nB = seeded(11, "nB")
         let keyA = a.publicKey.rawRepresentation
         let keyB = b.publicKey.rawRepresentation
-        var phone = try SASPairingInitiator.pinned(identity: phoneIdentity, privateKey: a, nonce: nA)
+        var client = try SASPairingInitiator.pinned(identity: clientIdentity, privateKey: a, nonce: nA)
         var mac = try SASPairingListener.pinned(macID: macID, macName: macName, privateKey: b, nonce: nB, trustKey: sasTrustKey, pairedAt: pairedAt)
 
         // hello: version 2 and C = SHA-256("passsumo pairing v2 commit" ‖ A ‖ nA).
-        let hello = try carry(try phone.start())
+        let hello = try carry(try client.start())
         XCTAssertEqual(hello, .hello(version: 2, commitment: Data(SHA256.hash(data: Data("passsumo pairing v2 commit".utf8) + keyA + nA))))
         XCTAssertEqual(try fields(of: hello.envelope).map(\.name), ["pairHello.pairingCommit", "pairHello.pairingVersion", "pairHello.type", "pairHello.v"])
         guard case .send(let keys) = try mac.advanceInAFreshWindow(hello) else { return XCTFail("no keys") }
         XCTAssertEqual(keys, .keys(publicKey: keyB, nonce: nB))
-        guard case .sendAndCompare(let reveal, let phoneCode) = try phone.advance(try carry(keys)) else { return XCTFail("no reveal") }
+        guard case .sendAndCompare(let reveal, let clientCode) = try client.advance(try carry(keys)) else { return XCTFail("no reveal") }
         XCTAssertEqual(reveal, .reveal(publicKey: keyA, nonce: nA))
         guard case .compare(let macCode) = try mac.advanceInAFreshWindow(try carry(reveal)) else { return XCTFail("no code") }
 
@@ -480,9 +465,9 @@ final class ApprovalPairingTests: XCTestCase {
         // SAS = UInt64(big-endian first 8 bytes of SHA-256("passsumo pairing v2 sas" ‖ T)) mod 10^8.
         let digest = Array(SHA256.hash(data: Data("passsumo pairing v2 sas".utf8) + t))
         let wide = digest[0 ..< 8].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-        XCTAssertEqual(phoneCode.value, UInt32(wide % 100_000_000))
-        XCTAssertEqual(phoneCode.digits, String(format: "%08llu", wide % 100_000_000))
-        XCTAssertEqual(macCode, phoneCode)
+        XCTAssertEqual(clientCode.value, UInt32(wide % 100_000_000))
+        XCTAssertEqual(clientCode.digits, String(format: "%08llu", wide % 100_000_000))
+        XCTAssertEqual(macCode, clientCode)
 
         // Z = X25519(a, B); each key = HKDF-SHA256(ikm Z, salt SHA-256(T), info), 32 bytes.
         let z = try a.sharedSecretFromKeyAgreement(with: b.publicKey).withUnsafeBytes { Data($0) }
@@ -492,18 +477,18 @@ final class ApprovalPairingTests: XCTestCase {
             )
         }
         _ = try mac.personAnswered(matches: true)
-        guard case .send(.confirm(let proofA, let sealedIdentity)) = try phone.personAnswered(matches: true) else {
+        guard case .send(.confirm(let proofA, let sealedIdentity)) = try client.personAnswered(matches: true) else {
             return XCTFail("no confirm")
         }
         XCTAssertEqual(proofA, Data(HMAC<SHA256>.authenticationCode(for: Data("A".utf8) + t, using: key("passsumo pairing v2 confirm A"))))
         let identity = try JSONDecoder().decode(
-            PairingPhoneIdentity.self,
+            PairingPeerIdentity.self,
             from: try ChaChaPoly.open(try ChaChaPoly.SealedBox(combined: sealedIdentity), using: key("passsumo pairing v2 identity"))
         )
         XCTAssertEqual(identity.approverID, approverID)
-        XCTAssertEqual(identity.deviceName, "Test phone", "trimmed before sealing")
-        XCTAssertEqual(identity.signingPublicKeyX963, signing.publicKeyX963)
-        guard case .paired(.grant(let proofB, let sealedGrant), _) = try mac.advanceInAFreshWindow(try carry(.confirm(proof: proofA, sealedIdentity: sealedIdentity))) else {
+        XCTAssertEqual(identity.deviceName, "Test client", "trimmed before sealing")
+        XCTAssertEqual(identity.peerKind, PairingPeerKind.macClient.rawValue)
+        guard case .pairedClient(.grant(let proofB, let sealedGrant), _) = try mac.advanceInAFreshWindow(try carry(.confirm(proof: proofA, sealedIdentity: sealedIdentity))) else {
             return XCTFail("no grant")
         }
         XCTAssertEqual(proofB, Data(HMAC<SHA256>.authenticationCode(for: Data("B".utf8) + t, using: key("passsumo pairing v2 confirm B"))))
@@ -523,25 +508,25 @@ final class ApprovalPairingTests: XCTestCase {
     /// the defences: the adaptive relay below is the test that fails when one is removed.
     func testARelayThatRunsOneAttemptWithEachSideLeavesTheTwoScreensShowingDifferentCodes() throws {
         for seed in 0 ..< 200 {
-            var phone = try makeInitiator(seed: seed)
+            var client = try makeInitiator(seed: seed)
             var mac = try makeListener(seed: seed)
             let towardMac = try seededKey(seed, "E->B")
             let towardMacNonce = seeded(seed, "nE->B")
-            let towardPhone = try seededKey(seed, "E->A")
-            let towardPhoneNonce = seeded(seed, "nE->A")
+            let towardClient = try seededKey(seed, "E->A")
+            let towardClientNonce = seeded(seed, "nE->A")
 
-            guard case .hello = try carry(try phone.start()) else { return XCTFail("no hello") }
+            guard case .hello = try carry(try client.start()) else { return XCTFail("no hello") }
             let ownHello = SASPairingMessage.hello(
                 version: 2, commitment: SASPairingCrypto.commitment(publicKey: towardMac.publicKey.rawRepresentation, nonce: towardMacNonce)
             )
             guard case .send = try mac.advanceInAFreshWindow(try carry(ownHello)) else { return XCTFail("no keys from the Mac") }
-            let ownKeys = SASPairingMessage.keys(publicKey: towardPhone.publicKey.rawRepresentation, nonce: towardPhoneNonce)
-            guard case .sendAndCompare(_, let phoneCode) = try phone.advance(try carry(ownKeys)) else {
-                return XCTFail("no reveal from the phone")
+            let ownKeys = SASPairingMessage.keys(publicKey: towardClient.publicKey.rawRepresentation, nonce: towardClientNonce)
+            guard case .sendAndCompare(_, let clientCode) = try client.advance(try carry(ownKeys)) else {
+                return XCTFail("no reveal from the client")
             }
             let ownReveal = SASPairingMessage.reveal(publicKey: towardMac.publicKey.rawRepresentation, nonce: towardMacNonce)
             guard case .compare(let macCode) = try mac.advanceInAFreshWindow(try carry(ownReveal)) else { return XCTFail("no code on the Mac") }
-            XCTAssertNotEqual(phoneCode, macCode, "seed \(seed): the relay made both screens show \(phoneCode.grouped)")
+            XCTAssertNotEqual(clientCode, macCode, "seed \(seed): the relay made both screens show \(clientCode.grouped)")
         }
     }
 
@@ -571,16 +556,16 @@ final class ApprovalPairingTests: XCTestCase {
     /// An adaptive relay. E holds one attempt with each side,
     /// once a side's values are in, searches for values of its own that make that side show the
     /// other side's code. Toward the Mac its search lands on a reveal other than the one it
-    /// committed to, and the Mac's commitment check refuses it. Toward the phone its search needs
-    /// the phone's key and nonce before its own keys go out, and the phone's hello carries only
+    /// committed to, and the Mac's commitment check refuses it. Toward the client its search needs
+    /// the client's key and nonce before its own keys go out, and the client's hello carries only
     /// the commitment. Each half fails if its defence is removed: the check at the reveal, or a
     /// hello that carries the initiator's values.
     func testAnAdaptiveRelayFindsNoValuesThatMakeOneScreenShowTheOthersCode() throws {
-        // Toward the Mac. First the phone's code X, from E's attempt with the phone.
-        var phone = try makeInitiator(seed: 30)
-        _ = try phone.start()
-        let keysTowardPhone = SASPairingMessage.keys(publicKey: try seededKey(30, "E->A").publicKey.rawRepresentation, nonce: seeded(30, "nE->A"))
-        guard case .sendAndCompare(_, let phoneCode) = try phone.advance(try carry(keysTowardPhone)) else { return XCTFail("no code on the phone") }
+        // Toward the Mac. First the client's code X, from E's attempt with the client.
+        var client = try makeInitiator(seed: 30)
+        _ = try client.start()
+        let keysTowardClient = SASPairingMessage.keys(publicKey: try seededKey(30, "E->A").publicKey.rawRepresentation, nonce: seeded(30, "nE->A"))
+        guard case .sendAndCompare(_, let clientCode) = try client.advance(try carry(keysTowardClient)) else { return XCTFail("no code on the client") }
         let relayKey = try seededKey(30, "E->B").publicKey.rawRepresentation
         var mac = try makeListener(seed: 30)
         var window = try freshWindow()
@@ -588,16 +573,16 @@ final class ApprovalPairingTests: XCTestCase {
         guard case .send(.keys(let macKey, let macNonce)) = try mac.advance(try carry(committed), charging: &window, at: opened) else {
             return XCTFail("no keys from the Mac")
         }
-        let adaptiveNonce = try XCTUnwrap(grindNonceForTheFirstGroup(prefix: SASPairingCrypto.transcriptLabel + relayKey + macKey, suffix: macNonce, of: phoneCode))
+        let adaptiveNonce = try XCTUnwrap(grindNonceForTheFirstGroup(prefix: SASPairingCrypto.transcriptLabel + relayKey + macKey, suffix: macNonce, of: clientCode))
         let adaptiveCode = SASPairingCrypto.code(transcript: SASPairingCrypto.transcript(
             initiatorKey: relayKey, listenerKey: macKey, initiatorNonce: adaptiveNonce, listenerNonce: macNonce
         ))
-        XCTAssertEqual(firstGroup(adaptiveCode), firstGroup(phoneCode), "the search is real: this reveal steers the Mac's code")
+        XCTAssertEqual(firstGroup(adaptiveCode), firstGroup(clientCode), "the search is real: this reveal steers the Mac's code")
         let refused = sasError { try mac.advance(try carry(.reveal(publicKey: relayKey, nonce: adaptiveNonce)), charging: &window, at: opened) }
         XCTAssertEqual(refused, .commitmentMismatch, "the Mac took a reveal chosen after its keys")
         XCTAssertNil(mac.code)
 
-        // Toward the phone. First the Mac's code Y, from E's attempt with another Mac.
+        // Toward the client. First the Mac's code Y, from E's attempt with another Mac.
         var otherMac = try makeListener(seed: 31)
         var otherWindow = try freshWindow()
         let otherKey = try seededKey(31, "E->B").publicKey.rawRepresentation
@@ -608,18 +593,18 @@ final class ApprovalPairingTests: XCTestCase {
         }
         var victim = try makeInitiator(seed: 31)
         let hello = try wire(try victim.start().envelope)
-        // E's keys must go out now; it searches with whatever of the phone's values it can read.
+        // E's keys must go out now; it searches with whatever of the client's values it can read.
         let ownKey = try seededKey(31, "E->A").publicKey.rawRepresentation
         var ownNonce = seeded(31, "nE->A")
-        if let phoneKey = hello.pairingPublicKey, let phoneNonce = hello.pairingNonce {
+        if let clientKey = hello.pairingPublicKey, let clientNonce = hello.pairingNonce {
             ownNonce = try XCTUnwrap(grindNonceForTheFirstGroup(
-                prefix: SASPairingCrypto.transcriptLabel + phoneKey + ownKey + phoneNonce, suffix: Data(), of: macCode
+                prefix: SASPairingCrypto.transcriptLabel + clientKey + ownKey + clientNonce, suffix: Data(), of: macCode
             ))
         }
         guard case .sendAndCompare(_, let victimCode) = try victim.advance(try carry(.keys(publicKey: ownKey, nonce: ownNonce))) else {
-            return XCTFail("no code on the phone")
+            return XCTFail("no code on the client")
         }
-        XCTAssertNotEqual(firstGroup(victimCode), firstGroup(macCode), "the relay chose its keys after reading the phone's values")
+        XCTAssertNotEqual(firstGroup(victimCode), firstGroup(macCode), "the relay chose its keys after reading the client's values")
     }
 
     /// The listener refuses a reveal that does not open the commitment, so a relay cannot pick its
@@ -647,21 +632,21 @@ final class ApprovalPairingTests: XCTestCase {
     /// initiator's proof fails at the listener.
     func testATamperedListenerKeyOrNonceBreaksTheProof() throws {
         for rewritesTheKey in [true, false] {
-            var phone = try makeInitiator(seed: 3)
+            var client = try makeInitiator(seed: 3)
             var mac = try makeListener(seed: 3)
-            guard case .send(.keys(let key, let nonce)) = try mac.advanceInAFreshWindow(try carry(try phone.start())) else {
+            guard case .send(.keys(let key, let nonce)) = try mac.advanceInAFreshWindow(try carry(try client.start())) else {
                 return XCTFail("no keys")
             }
             let relayKey = try seededKey(4, "E").publicKey.rawRepresentation
             let rewritten = rewritesTheKey
                 ? SASPairingMessage.keys(publicKey: relayKey, nonce: nonce)
                 : SASPairingMessage.keys(publicKey: key, nonce: flippingFirstByte(nonce))
-            guard case .sendAndCompare(let reveal, let phoneCode) = try phone.advance(try carry(rewritten)),
+            guard case .sendAndCompare(let reveal, let clientCode) = try client.advance(try carry(rewritten)),
                   case .compare(let macCode) = try mac.advanceInAFreshWindow(try carry(reveal))
             else { return XCTFail("did not reach the comparison") }
-            XCTAssertNotEqual(phoneCode, macCode)
+            XCTAssertNotEqual(clientCode, macCode)
             _ = try mac.personAnswered(matches: true)
-            guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
+            guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
             let error = sasError { try mac.advanceInAFreshWindow(try carry(confirm)) }
             XCTAssertEqual(error, .proofMismatch, rewritesTheKey ? "key" : "nonce")
             XCTAssertEqual(error?.failureReason, .badProof)
@@ -670,11 +655,11 @@ final class ApprovalPairingTests: XCTestCase {
 
     func testATamperedConfirmProofOrIdentityBoxEndsTheAttempt() throws {
         for tampersTheProof in [true, false] {
-            var phone = try makeInitiator(seed: 5)
+            var client = try makeInitiator(seed: 5)
             var mac = try makeListener(seed: 5)
-            _ = try reachTheComparison(&phone, &mac)
+            _ = try reachTheComparison(&client, &mac)
             _ = try mac.personAnswered(matches: true)
-            guard case .send(.confirm(let proof, let sealed)) = try phone.personAnswered(matches: true) else {
+            guard case .send(.confirm(let proof, let sealed)) = try client.personAnswered(matches: true) else {
                 return XCTFail("no confirm")
             }
             let tampered = tampersTheProof
@@ -689,28 +674,28 @@ final class ApprovalPairingTests: XCTestCase {
 
     func testATamperedGrantProofOrGrantBoxHandsTheInitiatorNoTrustKey() throws {
         for tampersTheProof in [true, false] {
-            var phone = try makeInitiator(seed: 5)
+            var client = try makeInitiator(seed: 5)
             var mac = try makeListener(seed: 5)
-            _ = try reachTheComparison(&phone, &mac)
+            _ = try reachTheComparison(&client, &mac)
             _ = try mac.personAnswered(matches: true)
-            guard case .send(let confirm) = try phone.personAnswered(matches: true),
-                  case .paired(.grant(let proof, let sealed), _) = try mac.advanceInAFreshWindow(try carry(confirm))
+            guard case .send(let confirm) = try client.personAnswered(matches: true),
+                  case .pairedClient(.grant(let proof, let sealed), _) = try mac.advanceInAFreshWindow(try carry(confirm))
             else { return XCTFail("no grant") }
             let tampered = tampersTheProof
                 ? SASPairingMessage.grant(proof: flippingFirstByte(proof), sealedGrant: sealed)
                 : SASPairingMessage.grant(proof: proof, sealedGrant: flippingFirstByte(sealed))
-            let error = sasError { try phone.advance(try carry(tampered)) }
+            let error = sasError { try client.advance(try carry(tampered)) }
             XCTAssertEqual(error, tampersTheProof ? .proofMismatch : .grantNotOpened)
             XCTAssertEqual(error?.failureReason, .badProof)
-            XCTAssertEqual(sasError { try phone.advance(.grant(proof: proof, sealedGrant: sealed)) }, .exchangeAlreadyFinished)
+            XCTAssertEqual(sasError { try client.advance(.grant(proof: proof, sealedGrant: sealed)) }, .exchangeAlreadyFinished)
         }
     }
 
     func testAGrantWithAShortTrustKeyOrNoMacIDIsRefused() throws {
-        let short = try handMadeSASGrant(PairingGrantPayload(trustKey: Data(count: 16), macID: "m", macName: "M"), identity: phoneIdentity)
+        let short = try handMadeSASGrant(PairingGrantPayload(trustKey: Data(count: 16), macID: "m", macName: "M"), identity: clientIdentity)
         var shortInitiator = short.0
         XCTAssertEqual(sasError { try shortInitiator.advance(try carry(short.1)) }, .malformedTrustKey(byteCount: 16))
-        let anonymous = try handMadeSASGrant(PairingGrantPayload(trustKey: sasTrustKey, macID: "", macName: "M"), identity: phoneIdentity)
+        let anonymous = try handMadeSASGrant(PairingGrantPayload(trustKey: sasTrustKey, macID: "", macName: "M"), identity: clientIdentity)
         var anonymousInitiator = anonymous.0
         XCTAssertEqual(sasError { try anonymousInitiator.advance(try carry(anonymous.1)) }, .malformedGrant)
     }
@@ -719,13 +704,13 @@ final class ApprovalPairingTests: XCTestCase {
     /// usable JSON came from the real peer, not from a tamper, so it is `malformed`, not `badProof`.
     func testABoxThatOpensButHoldsNoUsableJSONIsMalformedNotABadProof() throws {
         for content in [Data("not json".utf8), Data("{}".utf8)] {
-            var phone = try makeInitiator(seed: 15)
+            var client = try makeInitiator(seed: 15)
             var mac = try makeListener(seed: 15)
-            _ = try reachTheComparison(&phone, &mac)
+            _ = try reachTheComparison(&client, &mac)
             let identityError = sasError { try mac.advanceInAFreshWindow(try carry(try handMadeSASConfirm(sealing: content, seed: 15))) }
             XCTAssertEqual(identityError, .malformedIdentity)
             XCTAssertEqual(identityError?.failureReason, .malformed)
-            let made = try handMadeSASGrant(sealing: content, identity: phoneIdentity)
+            let made = try handMadeSASGrant(sealing: content, identity: clientIdentity)
             var initiator = made.0
             let grantError = sasError { try initiator.advance(try carry(made.1)) }
             XCTAssertEqual(grantError, .malformedGrant)
@@ -733,35 +718,23 @@ final class ApprovalPairingTests: XCTestCase {
         }
     }
 
-    func testAComparisonIdentityWithKeysThatAreNotP256PointsIsRefused() throws {
-        var identity = phoneIdentity
-        identity.signingPublicKeyX963 = Data(count: 65)
-        var phone = try makeInitiator(identity: identity)
-        var mac = try makeListener()
-        _ = try reachTheComparison(&phone, &mac)
-        guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
-        let error = sasError { try mac.advanceInAFreshWindow(try carry(confirm)) }
-        XCTAssertEqual(error, .malformedIdentity)
-        XCTAssertEqual(error?.failureReason, .malformed)
-    }
-
     /// Every frame fits `ApprovalFraming` (16 KiB) whatever either device is named: the names are
     /// capped before sealing. `carry` measures each body before encoding it.
     func testEveryFrameFitsTheFrameLimitWhateverTheDevicesAreNamed() throws {
         let hostile = String(repeating: "\u{01}/\u{1F600}\"\\", count: 20_000)
         XCTAssertGreaterThan(hostile.utf8.count, ApprovalFraming.maximumFrameLength, "uncapped, the name alone would not fit")
-        var identity = phoneIdentity
+        var identity = clientIdentity
         identity.deviceName = hostile
-        var phone = try makeInitiator(seed: 7, identity: identity)
+        var client = try makeInitiator(seed: 7, identity: identity)
         var mac = try makeListener(seed: 7, name: hostile)
-        _ = try reachTheComparison(&phone, &mac)
+        _ = try reachTheComparison(&client, &mac)
         _ = try mac.personAnswered(matches: true)
-        guard case .send(let confirm) = try phone.personAnswered(matches: true),
-              case .paired(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)),
-              case .paired(let granted) = try phone.advance(try carry(grant))
+        guard case .send(let confirm) = try client.personAnswered(matches: true),
+              case .pairedClient(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)),
+              case .paired(let granted) = try client.advance(try carry(grant))
         else { return XCTFail("did not pair") }
-        XCTAssertLessThanOrEqual(record.deviceName.utf8.count, ApprovalRequest.maximumStringBytes)
-        XCTAssertLessThanOrEqual(granted.macName.utf8.count, ApprovalRequest.maximumStringBytes)
+        XCTAssertLessThanOrEqual(record.deviceName.utf8.count, ApprovalCanonical.maximumStringBytes)
+        XCTAssertLessThanOrEqual(granted.macName.utf8.count, ApprovalCanonical.maximumStringBytes)
         for reason in SASPairingFailureReason.allCases {
             XCTAssertEqual(try carry(.failure(reason)), .failure(reason))
         }
@@ -769,11 +742,11 @@ final class ApprovalPairingTests: XCTestCase {
 
     // MARK: - Numeric comparison: Doesn't Match, order, versions, keys
 
-    func testThePhonesDoesNotMatchEndsTheAttemptOnBothSides() throws {
-        var phone = try makeInitiator(seed: 8)
+    func testTheClientsDoesNotMatchEndsTheAttemptOnBothSides() throws {
+        var client = try makeInitiator(seed: 8)
         var mac = try makeListener(seed: 8)
-        _ = try reachTheComparison(&phone, &mac)
-        let error = sasError { try phone.personAnswered(matches: false) }
+        _ = try reachTheComparison(&client, &mac)
+        let error = sasError { try client.personAnswered(matches: false) }
         XCTAssertEqual(error, .codeMismatch)
         let reason = try XCTUnwrap(error?.failureReason)
         XCTAssertEqual(reason, .mismatch)
@@ -781,20 +754,20 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(told, .peerRefused(.mismatch))
         XCTAssertNil(told?.failureReason, "a refusal is not answered with another")
         XCTAssertEqual(sasError { try mac.personAnswered(matches: true) }, .exchangeAlreadyFinished, "a late Match grants nothing")
-        XCTAssertEqual(sasError { try phone.personAnswered(matches: true) }, .exchangeAlreadyFinished)
+        XCTAssertEqual(sasError { try client.personAnswered(matches: true) }, .exchangeAlreadyFinished)
     }
 
     func testTheMacsDoesNotMatchEndsTheAttemptEvenAfterAVerifiedConfirm() throws {
-        var phone = try makeInitiator(seed: 9)
+        var client = try makeInitiator(seed: 9)
         var mac = try makeListener(seed: 9)
-        _ = try reachTheComparison(&phone, &mac)
-        guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
+        _ = try reachTheComparison(&client, &mac)
+        guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
         let macStep = try mac.advanceInAFreshWindow(try carry(confirm))
         XCTAssertEqual(macStep, .waiting)
         let error = sasError { try mac.personAnswered(matches: false) }
         XCTAssertEqual(error, .codeMismatch)
         XCTAssertEqual(error?.failureReason, .mismatch)
-        XCTAssertEqual(sasError { try phone.advance(try carry(.failure(.mismatch))) }, .peerRefused(.mismatch))
+        XCTAssertEqual(sasError { try client.advance(try carry(.failure(.mismatch))) }, .peerRefused(.mismatch))
     }
 
     func testTheComparisonRolesRefuseMessagesOutOfOrder() throws {
@@ -812,10 +785,10 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(answerFirst, .notAwaitingAnswer)
         XCTAssertEqual(answerFirst?.failureReason, .outOfOrder)
         // One confirm per attempt (a repeated Match: the next test).
-        var phoneTwo = try makeInitiator(seed: 10)
+        var clientTwo = try makeInitiator(seed: 10)
         var macTwo = try makeListener(seed: 10)
-        _ = try reachTheComparison(&phoneTwo, &macTwo)
-        guard case .send(let confirm) = try phoneTwo.personAnswered(matches: true) else { return XCTFail("no confirm") }
+        _ = try reachTheComparison(&clientTwo, &macTwo)
+        guard case .send(let confirm) = try clientTwo.personAnswered(matches: true) else { return XCTFail("no confirm") }
         _ = try macTwo.advanceInAFreshWindow(try carry(confirm))
         XCTAssertEqual(sasError { try macTwo.advanceInAFreshWindow(try carry(confirm)) }, .unexpectedMessage)
 
@@ -842,31 +815,31 @@ final class ApprovalPairingTests: XCTestCase {
     /// nothing on either side and the attempt still pairs; a Doesn't Match after a Match still
     /// ends it.
     func testARepeatedMatchChangesNothingAndTheAttemptStillPairs() throws {
-        var phone = try makeInitiator(seed: 14)
+        var client = try makeInitiator(seed: 14)
         var mac = try makeListener(seed: 14)
-        _ = try reachTheComparison(&phone, &mac)
+        _ = try reachTheComparison(&client, &mac)
         XCTAssertEqual(try mac.personAnswered(matches: true), .waiting)
         XCTAssertEqual(try mac.personAnswered(matches: true), .waiting, "a second Match on the Mac")
-        guard case .send(let confirm) = try phone.personAnswered(matches: true) else { return XCTFail("no confirm") }
-        XCTAssertEqual(try phone.personAnswered(matches: true), .waiting, "a second Match on the phone")
-        guard case .paired(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)),
-              case .paired(let granted) = try phone.advance(try carry(grant))
+        guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
+        XCTAssertEqual(try client.personAnswered(matches: true), .waiting, "a second Match on the client")
+        guard case .pairedClient(let grant, let record) = try mac.advanceInAFreshWindow(try carry(confirm)),
+              case .paired(let granted) = try client.advance(try carry(grant))
         else { return XCTFail("a repeated Match broke the attempt") }
-        assertPhonePaired(granted, record)
+        assertClientPaired(granted, record)
 
-        var phoneTwo = try makeInitiator(seed: 16)
+        var clientTwo = try makeInitiator(seed: 16)
         var macTwo = try makeListener(seed: 16)
-        _ = try reachTheComparison(&phoneTwo, &macTwo)
+        _ = try reachTheComparison(&clientTwo, &macTwo)
         _ = try macTwo.personAnswered(matches: true)
         XCTAssertEqual(sasError { try macTwo.personAnswered(matches: false) }, .codeMismatch, "Doesn't Match after Match on the Mac")
-        _ = try phoneTwo.personAnswered(matches: true)
-        XCTAssertEqual(sasError { try phoneTwo.personAnswered(matches: false) }, .codeMismatch, "Doesn't Match after Match on the phone")
+        _ = try clientTwo.personAnswered(matches: true)
+        XCTAssertEqual(sasError { try clientTwo.personAnswered(matches: false) }, .codeMismatch, "Doesn't Match after Match on the client")
     }
 
-    /// A phone on the PIN pairing cannot read `pairSasFailure`. The
+    /// A peer on the PIN pairing cannot read `pairSasFailure`. The
     /// listener answers its hello with the PIN pairing's own `pairFailure` carrying the Mac's
-    /// text, which such a phone decodes and shows as it is. No keys went out: no try spent.
-    func testAPhoneOnThePINPairingIsToldToUpdateInItsOwnFrame() throws {
+    /// text, which such a peer decodes and shows as it is. No keys went out: no try spent.
+    func testAPeerOnThePINPairingIsToldToUpdateInItsOwnFrame() throws {
         var olderHello = ApprovalEnvelope(type: .pairHello)
         olderHello.pairingPublicKey = Data(repeating: 9, count: 32)
         var mac = try makeListener()
@@ -874,10 +847,10 @@ final class ApprovalPairingTests: XCTestCase {
         let error = try XCTUnwrap(sasError {
             try mac.advance(try XCTUnwrap(SASPairingMessage(envelope: try wire(olderHello))), charging: &window, at: opened)
         })
-        let text = "Update PassSumo on this iPhone."
+        let text = "Update Gate425 on this Mac."
         let reply = try wire(try XCTUnwrap(SASPairingListener.refusal(for: error, olderPeerText: text)))
         XCTAssertEqual(reply.type, .pairFailure)
-        XCTAssertEqual(reply.failure, "malformed", "the reason a phone on the PIN pairing decodes")
+        XCTAssertEqual(reply.failure, "malformed", "the reason a peer on the PIN pairing decodes")
         XCTAssertEqual(reply.macMessage, text)
         XCTAssertEqual(window.remainingAttempts, 3)
         // Any other end goes out as `pairSasFailure`.
@@ -902,17 +875,17 @@ final class ApprovalPairingTests: XCTestCase {
             var mac = try makeListener()
             let macError = try XCTUnwrap(sasError { try mac.advanceInAFreshWindow(message) }, label)
             XCTAssertNil(SASPairingListener.refusal(for: macError, olderPeerText: "x"), "the listener answered \(label)")
-            var phone = try makeInitiator()
-            _ = try phone.start()
-            let phoneError = try XCTUnwrap(sasError { try phone.advance(message) }, label)
-            XCTAssertNil(SASPairingInitiator.refusal(for: phoneError), "the initiator answered \(label)")
+            var client = try makeInitiator()
+            _ = try client.start()
+            let clientError = try XCTUnwrap(sasError { try client.advance(message) }, label)
+            XCTAssertNil(SASPairingInitiator.refusal(for: clientError), "the initiator answered \(label)")
         }
     }
 
-    /// A device on the PIN pairing gets a version reason, so phase 2 can say "update PassSumo on
+    /// A device on the PIN pairing gets a version reason, so the app can say "update Gate425 on
     /// the other device" instead of a generic failure; so does a newer version.
     func testAnOlderOrNewerPeerEndsTheAttemptWithAVersionReason() throws {
-        // A PIN-pairing phone's hello: a key and no `pairingVersion`.
+        // A PIN-pairing client's hello: a key and no `pairingVersion`.
         var olderHello = ApprovalEnvelope(type: .pairHello)
         olderHello.pairingPublicKey = Data(repeating: 9, count: 32)
         let older = try XCTUnwrap(SASPairingMessage(envelope: try wire(olderHello)))
@@ -925,11 +898,11 @@ final class ApprovalPairingTests: XCTestCase {
         // device on the older pairing, not answered.
         var oldFailure = ApprovalEnvelope(type: .pairFailure)
         oldFailure.failure = "malformed"
-        var phone = try makeInitiator()
-        _ = try phone.start()
-        let phoneError = sasError { try phone.advance(try XCTUnwrap(SASPairingMessage(envelope: try wire(oldFailure)))) }
-        XCTAssertEqual(phoneError, .olderPeerRefused)
-        XCTAssertNil(phoneError?.failureReason)
+        var client = try makeInitiator()
+        _ = try client.start()
+        let clientError = sasError { try client.advance(try XCTUnwrap(SASPairingMessage(envelope: try wire(oldFailure)))) }
+        XCTAssertEqual(clientError, .olderPeerRefused)
+        XCTAssertNil(clientError?.failureReason)
         for kind in [ApprovalEnvelope.Kind.pairOffer, .pairConfirm, .pairGrant] {
             XCTAssertEqual(SASPairingMessage(envelope: ApprovalEnvelope(type: kind)), .olderPairing(kind))
         }
@@ -961,11 +934,11 @@ final class ApprovalPairingTests: XCTestCase {
         let lowOrderPoints = [Data(count: 32), Data([1]) + Data(count: 31)]
         for point in lowOrderPoints {
             // The initiator, before it reveals anything.
-            var phone = try makeInitiator()
-            _ = try phone.start()
-            let phoneError = sasError { try phone.advance(.keys(publicKey: point, nonce: seeded(1, "nB"))) }
-            XCTAssertEqual(phoneError, .keyAgreementFailed)
-            XCTAssertEqual(phoneError?.failureReason, .malformed)
+            var client = try makeInitiator()
+            _ = try client.start()
+            let clientError = sasError { try client.advance(.keys(publicKey: point, nonce: seeded(1, "nB"))) }
+            XCTAssertEqual(clientError, .keyAgreementFailed)
+            XCTAssertEqual(clientError?.failureReason, .malformed)
             // The listener, for a low-order key the initiator committed to.
             var mac = try makeListener()
             let nonce = seeded(1, "nA")
@@ -990,7 +963,7 @@ final class ApprovalPairingTests: XCTestCase {
             XCTAssertEqual(sasError { try mac.advanceInAFreshWindow(reveal) }, expected)
         }
         let anyKey = try seededKey(1, "A")
-        XCTAssertEqual(sasError { try SASPairingInitiator.pinned(identity: phoneIdentity, privateKey: anyKey, nonce: Data(count: 16)) }, .malformedNonce(byteCount: 16))
+        XCTAssertEqual(sasError { try SASPairingInitiator.pinned(identity: clientIdentity, privateKey: anyKey, nonce: Data(count: 16)) }, .malformedNonce(byteCount: 16))
         XCTAssertEqual(sasError { try SASPairingListener.pinned(macID: macID, macName: macName, privateKey: anyKey, nonce: Data(count: 16)) }, .malformedNonce(byteCount: 16))
         XCTAssertEqual(sasError { try SASPairingListener(macID: macID, macName: macName, trustKey: Data(count: 16)) }, .malformedTrustKey(byteCount: 16))
     }
@@ -1021,24 +994,24 @@ final class ApprovalPairingTests: XCTestCase {
     // MARK: - Numeric comparison: charging the window
 
     private enum SASFault {
-        case honest, phoneSaysNoMatch, macSaysNoMatch, revealBreaksTheCommitment, confirmProofTampered, olderPhone
+        case honest, clientSaysNoMatch, macSaysNoMatch, revealBreaksTheCommitment, confirmProofTampered, olderPeer
     }
 
     /// One whole attempt against `window`, as phase 2's Mac coordinator is to run it: the Mac's
     /// listener charges the window itself as its keys go out, and nothing else charges or refunds
-    /// it; a grant closes it. A failure on the phone reaches the Mac as its `failure` frame.
-    /// Returns the phone's trust key or the Mac's error.
+    /// it; a grant closes it. A failure on the client reaches the Mac as its `failure` frame.
+    /// Returns the client's trust key or the Mac's error.
     private func sasAttempt(window: inout ApprovalPairingWindow, fault: SASFault) throws -> Result<Data, SASPairingError> {
-        var phone = SASPairingInitiator(identity: phoneIdentity)
+        var client = SASPairingInitiator(identity: clientIdentity)
         var mac = try SASPairingListener(macID: macID, macName: macName)
         do {
-            if fault == .olderPhone {
+            if fault == .olderPeer {
                 var hello = ApprovalEnvelope(type: .pairHello)
                 hello.pairingPublicKey = Data(repeating: 9, count: 32)
                 _ = try mac.advance(try XCTUnwrap(SASPairingMessage(envelope: try wire(hello))), charging: &window, at: opened)
             }
-            guard case .send(let keys) = try mac.advance(try carry(try phone.start()), charging: &window, at: opened),
-                  case .sendAndCompare(var reveal, _) = try phone.advance(try carry(keys))
+            guard case .send(let keys) = try mac.advance(try carry(try client.start()), charging: &window, at: opened),
+                  case .sendAndCompare(var reveal, _) = try client.advance(try carry(keys))
             else { throw HarnessFailure.theExchangeDidNotReachTheGrant }
             if fault == .revealBreaksTheCommitment, case .reveal(let key, let nonce) = reveal {
                 reveal = .reveal(publicKey: key, nonce: flippingFirstByte(nonce))
@@ -1049,9 +1022,9 @@ final class ApprovalPairingTests: XCTestCase {
             _ = try mac.personAnswered(matches: fault != .macSaysNoMatch)
             let answer: SASPairingInitiator.Step
             do {
-                answer = try phone.personAnswered(matches: fault != .phoneSaysNoMatch)
+                answer = try client.personAnswered(matches: fault != .clientSaysNoMatch)
             } catch let error as SASPairingError {
-                // The phone tells the Mac why it stopped; the Mac's listener ends on that.
+                // The client tells the Mac why it stopped; the Mac's listener ends on that.
                 _ = try mac.advance(try carry(.failure(try XCTUnwrap(error.failureReason))), charging: &window, at: opened)
                 throw error
             }
@@ -1059,8 +1032,8 @@ final class ApprovalPairingTests: XCTestCase {
             if fault == .confirmProofTampered, case .confirm(let proof, let sealed) = confirm {
                 confirm = .confirm(proof: flippingFirstByte(proof), sealedIdentity: sealed)
             }
-            guard case .paired(let grant, _) = try mac.advance(try carry(confirm), charging: &window, at: opened),
-                  case .paired(let granted) = try phone.advance(try carry(grant))
+            guard case .pairedClient(let grant, _) = try mac.advance(try carry(confirm), charging: &window, at: opened),
+                  case .paired(let granted) = try client.advance(try carry(grant))
             else { throw HarnessFailure.theExchangeDidNotReachTheGrant }
             window.recordSuccess()
             return .success(granted.trustKey)
@@ -1071,7 +1044,7 @@ final class ApprovalPairingTests: XCTestCase {
 
     func testEveryComparisonThatReachedTheKeysCostsOneTryAndAMatchGrantsOnce() throws {
         var window = try freshWindow()
-        let refused = try sasAttempt(window: &window, fault: .phoneSaysNoMatch)
+        let refused = try sasAttempt(window: &window, fault: .clientSaysNoMatch)
         XCTAssertEqual(refused, .failure(.peerRefused(.mismatch)))
         XCTAssertEqual(window.remainingAttempts, 2)
         let broken = try sasAttempt(window: &window, fault: .revealBreaksTheCommitment)
@@ -1084,16 +1057,16 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(try sasAttempt(window: &window, fault: .honest), .failure(.windowClosed(.closed)))
     }
 
-    func testThreeFailedComparisonsCloseTheWindowAndAnOlderPhoneCostsNothing() throws {
+    func testThreeFailedComparisonsCloseTheWindowAndAnOlderPeerCostsNothing() throws {
         var window = try freshWindow()
-        let older = try sasAttempt(window: &window, fault: .olderPhone)
+        let older = try sasAttempt(window: &window, fault: .olderPeer)
         XCTAssertEqual(older, .failure(.peerUsesOlderPairing))
         XCTAssertEqual(window.remainingAttempts, 3, "refused before the keys: no code drawn, no try spent")
         let mismatch = try sasAttempt(window: &window, fault: .macSaysNoMatch)
         XCTAssertEqual(mismatch, .failure(.codeMismatch))
         let forged = try sasAttempt(window: &window, fault: .confirmProofTampered)
         XCTAssertEqual(forged, .failure(.proofMismatch))
-        let refused = try sasAttempt(window: &window, fault: .phoneSaysNoMatch)
+        let refused = try sasAttempt(window: &window, fault: .clientSaysNoMatch)
         XCTAssertEqual(refused, .failure(.peerRefused(.mismatch)))
         XCTAssertEqual(window.remainingAttempts, 0)
         XCTAssertTrue(window.isClosed)
@@ -1105,25 +1078,25 @@ final class ApprovalPairingTests: XCTestCase {
     /// them has spent a try.
     func testAnAttemptAbandonedAfterTheKeysCostsOneTry() throws {
         var window = try freshWindow()
-        var phone = try makeInitiator(seed: 17)
+        var client = try makeInitiator(seed: 17)
         var mac = try makeListener(seed: 17)
-        guard case .send(.keys) = try mac.advance(try carry(try phone.start()), charging: &window, at: opened) else {
+        guard case .send(.keys) = try mac.advance(try carry(try client.start()), charging: &window, at: opened) else {
             return XCTFail("no keys")
         }
         // The connection drops here: no reveal, no failure frame, nothing more from either side.
         XCTAssertEqual(window.remainingAttempts, 2)
     }
 
-    /// The attack behind finding 1: E plays the phone toward the Mac with one fixed commitment,
+    /// The attack behind finding 1: E plays the client toward the Mac with one fixed commitment,
     /// computes the Mac's code from each fresh set of keys, and drops every attempt whose code is
-    /// not the one the phone shows in E's other session. Were drops free it would draw a code per
+    /// not the one the client shows in E's other session. Were drops free it would draw a code per
     /// connection for the whole window; charged at the keys it draws three, then gets no keys.
     func testARelayThatDropsEveryAttemptWhoseCodeMissesDrawsThreeCodesPerWindow() throws {
         var window = try freshWindow()
         let relayKey = try seededKey(18, "E").publicKey.rawRepresentation
         let relayNonce = seeded(18, "nE")
         let hello = SASPairingMessage.hello(version: 2, commitment: SASPairingCrypto.commitment(publicKey: relayKey, nonce: relayNonce))
-        let phoneCode = try XCTUnwrap(PairingSAS(value: 421_735))
+        let clientCode = try XCTUnwrap(PairingSAS(value: 421_735))
         var draws = 0
         var refusal: SASPairingError?
         for seed in 100 ..< 1_100 {
@@ -1136,7 +1109,7 @@ final class ApprovalPairingTests: XCTestCase {
                 let macCode = SASPairingCrypto.code(transcript: SASPairingCrypto.transcript(
                     initiatorKey: relayKey, listenerKey: key, initiatorNonce: relayNonce, listenerNonce: nonce
                 ))
-                XCTAssertNotEqual(macCode, phoneCode, "seed \(seed): E would reveal here and both screens would match")
+                XCTAssertNotEqual(macCode, clientCode, "seed \(seed): E would reveal here and both screens would match")
                 // E drops the connection.
             } catch let error as SASPairingError {
                 refusal = error
@@ -1154,22 +1127,13 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(late.remainingAttempts, 3)
     }
 
-    // MARK: - Numeric comparison: Wi-Fi sync peer kinds
+    // MARK: - Numeric comparison: the Mac client
 
-    /// Same sealed identity as the companion app's Mac-client pairing (empty keys + mac-client kind).
-    private func clientIdentity() -> PairingPhoneIdentity {
-        var identity = PairingPhoneIdentity(
-            approverID: UUID(), deviceName: "Client Mac", signingPublicKeyX963: Data(), agreementPublicKeyX963: Data()
-        )
-        identity.peerKind = PairingPeerKind.macClient.rawValue
-        return identity
-    }
-
+    /// The relay's own sealed identity (empty keys + mac-client kind).
     func testAClientMacPairsByComparisonAndIsRecordedAsAClientWithTheEcho() throws {
-        let identity = clientIdentity()
+        let identity = clientIdentity
         var client = try makeInitiator(seed: 12, identity: identity)
         var mac = try makeListener(seed: 12)
-        mac.acceptedPeerKind = .macClient
         let codes = try reachTheComparison(&client, &mac)
         XCTAssertEqual(codes.initiator, codes.listener)
         guard case .send(let confirm) = try client.personAnswered(matches: true) else { return XCTFail("no confirm") }
@@ -1180,41 +1144,56 @@ final class ApprovalPairingTests: XCTestCase {
         XCTAssertEqual(granted.peerKind, PairingPeerKind.macClient.rawValue)
         XCTAssertEqual(granted.trustKey, record.trustKey)
         XCTAssertEqual(record.clientID, identity.approverID)
-        XCTAssertEqual(record.deviceName, "Client Mac")
+        XCTAssertEqual(record.deviceName, "Test client")
     }
 
-    func testEachComparisonWindowAdmitsOnlyItsOwnPeerKind() throws {
-        var unknown = phoneIdentity
-        unknown.peerKind = "admin"
-        let cases: [(PairingPhoneIdentity, PairingPeerKind)] = [
-            (phoneIdentity, .macClient), (clientIdentity(), .approver), (unknown, .approver), (unknown, .macClient),
-        ]
-        for (identity, window) in cases {
-            var initiator = try makeInitiator(seed: 13, identity: identity)
+    func testTheInitiatorChecksTheKindEchoInTheGrant() throws {
+        let client = clientIdentity
+        let cases: [(String?, Bool)] = [(nil, false), ("approver", false), ("mac-client", true)]
+        for (echo, accepted) in cases {
+            var payload = PairingGrantPayload(trustKey: sasTrustKey, macID: "other-mac", macName: "Other Mac")
+            payload.peerKind = echo
+            let made = try handMadeSASGrant(payload, identity: client)
+            var initiator = made.0
+            let error = sasError { try initiator.advance(try carry(made.1)) }
+            XCTAssertEqual(error, accepted ? nil : .malformedGrant, "given \(echo ?? "no echo")")
+        }
+    }
+
+    func testAnIdentityOfAnyOtherKindIsNotAdmitted() throws {
+        var other = clientIdentity
+        for kind in [nil, "approver", "admin"] as [String?] {
+            other.peerKind = kind
+            var initiator = try makeInitiator(seed: 13, identity: other)
             var mac = try makeListener(seed: 13)
-            mac.acceptedPeerKind = window
             _ = try reachTheComparison(&initiator, &mac)
             guard case .send(let confirm) = try initiator.personAnswered(matches: true) else { return XCTFail("no confirm") }
             let error = sasError { try mac.advanceInAFreshWindow(try carry(confirm)) }
-            XCTAssertEqual(error, .malformedIdentity, "\(identity.peerKind ?? "approver") in a \(window.rawValue) window")
+            XCTAssertEqual(error, .malformedIdentity, "kind \(kind ?? "absent")")
             XCTAssertEqual(error?.failureReason, .malformed)
         }
     }
 
-    func testTheInitiatorChecksTheKindEchoInTheGrant() throws {
-        let client = clientIdentity()
-        let cases: [(PairingPhoneIdentity, String?, Bool)] = [
-            (client, nil, false), (client, "approver", false), (client, "mac-client", true),
-            (phoneIdentity, nil, true), (phoneIdentity, "approver", true), (phoneIdentity, "mac-client", false),
-        ]
-        for (identity, echo, accepted) in cases {
-            var payload = PairingGrantPayload(trustKey: sasTrustKey, macID: "other-mac", macName: "Other Mac")
-            payload.peerKind = echo
-            let made = try handMadeSASGrant(payload, identity: identity)
-            var initiator = made.0
-            let error = sasError { try initiator.advance(try carry(made.1)) }
-            XCTAssertEqual(error, accepted ? nil : .malformedGrant, "\(identity.peerKind ?? "approver") given \(echo ?? "no echo")")
+    /// The sealed payloads are a wire contract with every earlier build: their JSON keys do not move.
+    func testThePairingPayloadsKeepTheirWireKeys() throws {
+        func keys<T: Encodable>(_ value: T) throws -> [String] {
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(value)) as? [String: Any])
+            return object.keys.sorted()
         }
+        XCTAssertEqual(
+            try keys(clientIdentity),
+            ["agreementPublicKeyX963", "approverID", "deviceName", "peerKind", "signingPublicKeyX963"]
+        )
+        var grant = PairingGrantPayload(trustKey: sasTrustKey, macID: macID, macName: macName)
+        grant.peerKind = PairingPeerKind.macClient.rawValue
+        XCTAssertEqual(try keys(grant), ["macID", "macName", "peerKind", "trustKey"])
+        XCTAssertEqual(PairingPeerKind.macClient.rawValue, "mac-client")
+        let decoded = try JSONDecoder().decode(
+            PairingPeerIdentity.self,
+            from: Data(#"{"approverID":"6F9619FF-8B86-D011-B42D-00C04FC964FF","deviceName":"n","signingPublicKeyX963":"","agreementPublicKeyX963":"","peerKind":"mac-client"}"#.utf8)
+        )
+        XCTAssertEqual(decoded.approverID, UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF"))
+        XCTAssertEqual(decoded.peerKind, "mac-client")
     }
 
     // MARK: The attach proof 

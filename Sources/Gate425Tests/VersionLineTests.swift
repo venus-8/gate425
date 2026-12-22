@@ -29,12 +29,6 @@ struct VersionLineTests {
             "version": "1.2.3",
         ])
         #expect(VersionLine.serverFields(info: nil) == [:])
-        #expect(VersionLine.catalogBuildLabel(from: [
-            "version": "0.0.0",
-            "build": "14",
-            "commit": "abc1234",
-        ]) == "gate425 0.0.0 (14)")
-        #expect(VersionLine.catalogBuildLabel(from: ["version": "0.0.0"]) == nil)
         #expect(VersionLine.versionObject([:]) == nil)
         #expect(VersionLine.versionObject(["version": "1.2.3"]) == .object([
             "version": .string("1.2.3"),

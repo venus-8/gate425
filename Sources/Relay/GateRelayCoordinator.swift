@@ -4,8 +4,7 @@ import os
 
 /// Gate-side remote-relay pairing and session listener.
 ///
-/// Separate from `PhoneApprovalCoordinator`: Bonjour types and store differ; NWApprovalHost is
-/// parameterized for `_gate425-*` services and `pk=mac-client`. No UI in this unit (E3).
+/// NWApprovalHost advertises the `_gate425-*` services and `pk=mac-client`. No UI in this unit (E3).
 @MainActor
 @Observable
 final class GateRelayCoordinator {
@@ -35,7 +34,7 @@ final class GateRelayCoordinator {
     @ObservationIgnored private let transport: any ApprovalHostTransport
     @ObservationIgnored private let store: any PairedRelayStoring
     @ObservationIgnored private let broker: any RelayBrokerDispatching
-    @ObservationIgnored private let linkClock: any PhoneApprovalClock
+    @ObservationIgnored private let linkClock: any LinkClock
     @ObservationIgnored private let now: @MainActor () -> Date
 
     let macID: String
@@ -52,9 +51,9 @@ final class GateRelayCoordinator {
     @ObservationIgnored private var transportRunning = false
     @ObservationIgnored private var pairingWindow: ApprovalPairingWindow?
     @ObservationIgnored private var pairingGeneration = 0
-    @ObservationIgnored private var pairingExpiry: (any PhoneApprovalScheduledAction)?
-    @ObservationIgnored private var pairingStepTimer: (any PhoneApprovalScheduledAction)?
-    @ObservationIgnored private var pairingComparisonTimer: (any PhoneApprovalScheduledAction)?
+    @ObservationIgnored private var pairingExpiry: (any LinkScheduledAction)?
+    @ObservationIgnored private var pairingStepTimer: (any LinkScheduledAction)?
+    @ObservationIgnored private var pairingComparisonTimer: (any LinkScheduledAction)?
     @ObservationIgnored private var pairingAttempt: PairingAttempt?
     @ObservationIgnored private var pairingConnections: Set<ApprovalConnectionID> = []
     @ObservationIgnored private var lastPublishedPairingCode: String?
@@ -63,8 +62,8 @@ final class GateRelayCoordinator {
     @ObservationIgnored private var attached: [ApprovalConnectionID: UUID] = [:]
     @ObservationIgnored private var sessionIdentities: [ApprovalConnectionID: UUID] = [:]
     @ObservationIgnored private var attachChallenges: [ApprovalConnectionID: Data] = [:]
-    @ObservationIgnored private var attachDeadlines: [ApprovalConnectionID: any PhoneApprovalScheduledAction] = [:]
-    @ObservationIgnored private var idleTimers: [ApprovalConnectionID: any PhoneApprovalScheduledAction] = [:]
+    @ObservationIgnored private var attachDeadlines: [ApprovalConnectionID: any LinkScheduledAction] = [:]
+    @ObservationIgnored private var idleTimers: [ApprovalConnectionID: any LinkScheduledAction] = [:]
 
     private struct PairingAttempt {
         let connection: ApprovalConnectionID
@@ -81,7 +80,7 @@ final class GateRelayCoordinator {
         broker: any RelayBrokerDispatching,
         macID: String,
         macName: String,
-        linkClock: any PhoneApprovalClock = SystemPhoneApprovalClock(),
+        linkClock: any LinkClock = SystemLinkClock(),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.transport = transport
@@ -259,7 +258,6 @@ final class GateRelayCoordinator {
             transport.close(id)
             return
         }
-        listener.acceptedPeerKind = .macClient
         pairingAttempt = PairingAttempt(connection: id, listener: listener, generation: pairingGeneration)
         armPairingStep(id)
         publishPairingWindow()
@@ -360,9 +358,6 @@ final class GateRelayCoordinator {
             publishPairingWindow()
         case .waiting:
             publishPairingWindow()
-        case .paired:
-            // Approver grant on a macClient window: refuse.
-            refusePairing(reason: .malformed)
         case .pairedClient(let grant, let record):
             admit(record, grant: grant)
         }
@@ -793,56 +788,6 @@ final class GateRelayCoordinator {
             case .failure(let failure):
                 outcome = .failure(code: failure.code.rawValue, message: failure.message)
             }
-#if !GATE425_STORE
-        case "wallet_address":
-            guard let args = RelayBrokerBridge.args(from: envelope.relayArgs) else {
-                outcome = .failure(code: "bad_request", message: "Malformed args.")
-                break
-            }
-            let walletAddressArgs: ValidatedWalletAddressArguments
-            do {
-                walletAddressArgs = try ValidatedWalletAddressArguments.parse(args)
-            } catch {
-                outcome = .failure(code: error.code, message: error.message)
-                break
-            }
-            switch await broker.walletAddress(
-                arguments: walletAddressArgs,
-                reason: envelope.relayReason,
-                peer: peer,
-                host: hostToken,
-                relayName: relayName
-            ) {
-            case .success(let result):
-                outcome = .success(result)
-            case .failure(let failure):
-                outcome = .failure(code: failure.code.rawValue, message: failure.message)
-            }
-        case "wallet_send":
-            guard let args = RelayBrokerBridge.args(from: envelope.relayArgs) else {
-                outcome = .failure(code: "bad_request", message: "Malformed args.")
-                break
-            }
-            let walletSendArgs: ValidatedWalletSendArguments
-            do {
-                walletSendArgs = try ValidatedWalletSendArguments.parse(args)
-            } catch {
-                outcome = .failure(code: error.code, message: error.message)
-                break
-            }
-            switch await broker.walletSend(
-                arguments: walletSendArgs,
-                reason: envelope.relayReason,
-                peer: peer,
-                host: hostToken,
-                relayName: relayName
-            ) {
-            case .success(let result):
-                outcome = .success(result)
-            case .failure(let failure):
-                outcome = .failure(code: failure.code.rawValue, message: failure.message)
-            }
-#endif
         case "repositories":
             guard let args = RelayBrokerBridge.args(from: envelope.relayArgs) else {
                 outcome = .failure(code: "bad_request", message: "Malformed args.")

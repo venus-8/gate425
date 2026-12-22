@@ -38,7 +38,7 @@ struct AgentChannelSocketTests {
         do {
             try client.ping()
             Issue.record("expected app_not_running")
-        } catch let error as AgentCallError {
+        } catch {
             #expect(error.code == "app_not_running")
         }
     }
@@ -400,7 +400,7 @@ struct AgentChannelSocketTests {
         do {
             try AgentChannelClient(transport: transport).ping()
             Issue.record("expected protocol_error")
-        } catch let error as AgentCallError {
+        } catch {
             #expect(error.code == "protocol_error")
         }
 

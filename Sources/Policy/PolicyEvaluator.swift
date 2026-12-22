@@ -14,15 +14,14 @@ enum PolicyEvaluator {
     ///   - requestedRepositories: Optional bare repo names. `nil` / empty is owner-wide `["*"]`.
     ///   - requestedPermissions: When `nil` or empty, the policy's `normal` set is used.
     ///     Otherwise the requested map is used as-is (levels above or outside `normal` elevate).
-    ///   - requestedTTLHours: For a normal request: when `nil`, `grant.default_ttl_hours`;
-    ///     otherwise clamped into `1...grant.max_ttl_hours`. Ignored for elevation
-    ///     (`grant.elevation_ttl_hours` is used).
+    ///   - requestedTTLSeconds: For a normal request, clamped to the policy maximum. Ignored for
+    ///     elevation, which uses the policy's exact elevation duration.
     static func evaluate(
         policy: PolicyDocument,
         owner: String,
         requestedRepositories: [String]?,
         requestedPermissions: [String: PolicyPermissionLevel]?,
-        requestedTTLHours: Int?
+        requestedTTLSeconds: Int?
     ) -> PolicyDecision {
         let repositories = effectiveRepositories(requestedRepositories: requestedRepositories)
         let permissions = effectivePermissions(normal: policy.normal, requested: requestedPermissions)
@@ -35,9 +34,9 @@ enum PolicyEvaluator {
         let ttl: Int
         switch tier {
         case .normal:
-            ttl = effectiveTTL(policy.grant, requested: requestedTTLHours)
+            ttl = effectiveTTL(policy.grant, requested: requestedTTLSeconds)
         case .elevated:
-            ttl = policy.grant.elevationTTLHours
+            ttl = policy.grant.elevationTTLSeconds
         }
         guard ttl > 0 else {
             return .deny(.ttlUnavailable)
@@ -45,7 +44,7 @@ enum PolicyEvaluator {
         return .allow(PolicyAllowance(
             repositories: repositories,
             permissions: permissions,
-            ttlHours: ttl,
+            ttlSeconds: ttl,
             tier: tier
         ))
     }
@@ -56,15 +55,40 @@ enum PolicyEvaluator {
         owner: String,
         repo: String?,
         requestedPermissions: [String: PolicyPermissionLevel]?,
-        requestedTTLHours: Int?
+        requestedTTLSeconds: Int?
     ) -> PolicyDecision {
         evaluate(
             policy: policy,
             owner: owner,
             requestedRepositories: repo.map { [$0] },
             requestedPermissions: requestedPermissions,
-            requestedTTLHours: requestedTTLHours
+            requestedTTLSeconds: requestedTTLSeconds
         )
+    }
+
+    /// Compatibility overload for hour-based callers. New callers pass seconds.
+    static func evaluate(
+        policy: PolicyDocument,
+        owner: String,
+        requestedRepositories: [String]?,
+        requestedPermissions: [String: PolicyPermissionLevel]?,
+        requestedTTLHours: Int?
+    ) -> PolicyDecision {
+        evaluate(policy: policy, owner: owner, requestedRepositories: requestedRepositories,
+                 requestedPermissions: requestedPermissions,
+                 requestedTTLSeconds: requestedTTLHours.map { $0 * 3_600 })
+    }
+
+    static func evaluate(
+        policy: PolicyDocument,
+        owner: String,
+        repo: String?,
+        requestedPermissions: [String: PolicyPermissionLevel]?,
+        requestedTTLHours: Int?
+    ) -> PolicyDecision {
+        evaluate(policy: policy, owner: owner, repo: repo,
+                 requestedPermissions: requestedPermissions,
+                 requestedTTLSeconds: requestedTTLHours.map { $0 * 3_600 })
     }
 
     // MARK: - Catalog
@@ -97,8 +121,8 @@ enum PolicyEvaluator {
     }
 
     private static func effectiveTTL(_ grant: PolicyGrantLimits, requested: Int?) -> Int {
-        let ceiling = grant.maxTTLHours
-        let defaultTTL = grant.defaultTTLHours
+        let ceiling = grant.maxTTLSeconds
+        let defaultTTL = grant.defaultTTLSeconds
         guard ceiling > 0, defaultTTL > 0 else { return 0 }
         guard let requested else { return min(defaultTTL, ceiling) }
         if requested <= 0 { return min(defaultTTL, ceiling) }

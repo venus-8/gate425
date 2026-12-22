@@ -6,11 +6,13 @@ struct KVFormRow: Identifiable, Equatable {
     let id: UUID
     var key: String
     var value: String
+    var isValueRevealed: Bool
 
     init(id: UUID = UUID(), key: String = "", value: String = "") {
         self.id = id
         self.key = key
         self.value = value
+        isValueRevealed = false
     }
 
     /// Nothing typed in either half: the row is ignored, not an error.

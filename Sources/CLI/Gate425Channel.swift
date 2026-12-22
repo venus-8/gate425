@@ -143,11 +143,8 @@ enum Gate425Commands {
                 print(stdout)
                 return GateExit.failure
             }
-        } catch let error as AgentCallError {
-            return report(error)
         } catch {
-            fputs("error: internal_error: \(error)\n", stderr)
-            return GateExit.failure
+            return report(error)
         }
     }
 
@@ -246,15 +243,13 @@ enum Gate425Commands {
                 return GateExit.status(forCode: AgentErrorCode.protocolError.rawValue)
             }
             return status
-        } catch let error as AgentCallError {
-            return report(error)
         } catch {
-            fputs("error: internal_error: \(error)\n", stderr)
-            return GateExit.failure
+            return report(error)
         }
     }
 
-    /// `gate425 infisical-token --identity <alias>`. Writes the token file; stdout is the path.
+    /// `gate425 infisical-token --identity <alias>`. The app writes the token file; stdout is
+    /// the path.
     static func infisicalToken(arguments: [String]) -> Int32 {
         let identity: String
         do {
@@ -268,29 +263,22 @@ enum Gate425Commands {
                 AgentRequest(
                     op: AgentOp.infisicalToken,
                     args: ["identity": .string(identity)],
-                    reason: "gate425 infisical-token"
+                    reason: "gate425 infisical-token",
+                    delivery: MCPTokenDelivery.file.rawValue
                 ),
                 timeout: AgentClientTimeout.operation
             )
-            // Same directory / name / purge rules as MCP infisical_token delivery=file.
-            let rewritten = try MCPTokenFileDelivery().deliverFileReply(
-                from: result,
-                now: Date(),
-                includeHelpers: false
-            )
-            guard case .object(let object) = rewritten,
-                  case .string(let path)? = object["token_file"], !path.isEmpty
+            let verified = try TokenFileReply.verified(result, op: AgentOp.infisicalToken)
+            guard case .object(let object) = verified,
+                  case .string(let path)? = object["token_file"]
             else {
                 fputs("error: protocol_error: infisical_token file delivery had no token_file\n", stderr)
                 return GateExit.status(forCode: AgentErrorCode.protocolError.rawValue)
             }
             print(path)
             return GateExit.success
-        } catch let error as AgentCallError {
-            return report(error)
         } catch {
-            fputs("error: internal_error: \(error)\n", stderr)
-            return GateExit.failure
+            return report(error)
         }
     }
 
@@ -326,10 +314,8 @@ enum Gate425Commands {
         let items: [InfisicalSecretRequestItem]
         do {
             items = try ValidatedInfisicalSecretsArguments.parseRequestArray(from: data)
-        } catch let error as AgentCallError {
-            throw InfisicalCLIUsageError(message: error.message)
         } catch {
-            throw InfisicalCLIUsageError(message: "request file must be a JSON array of secret objects.")
+            throw InfisicalCLIUsageError(message: error.message)
         }
         if flags.shell {
             for item in items where !InfisicalSecretsCLIFormatting.isShellIdentifier(item.name) {
@@ -389,7 +375,7 @@ enum Gate425Commands {
                                 repo: repo,
                                 repos: nil,
                                 permissions: [:],
-                                ttlHours: nil,
+                                ttlSeconds: nil,
                                 reason: reason
                             )
                         ),
@@ -412,8 +398,9 @@ enum Gate425Commands {
     /// `gate425 mcp`: newline-delimited JSON-RPC on stdio until EOF.
     ///
     /// When `make local` replaces the on-disk binary, the next non-empty line triggers an
-    /// in-place re-exec (`execv`) so the peer check sees the new file. Resume state travels
-    /// in `GATE425_MCP_RESUME`. Stdin is unbuffered so no bytes sit past the current line.
+    /// in-place re-exec (`execv`) into the new `gate425-resume`, so the peer check sees a new
+    /// file. Resume state travels in `GATE425_MCP_RESUME`. Stdin is unbuffered so no bytes sit
+    /// past the current line.
     static func mcp() -> Int32 {
         // Drop the resume env before anything this process might spawn can see it.
         let resumePayload = takeResumePayload()
@@ -427,9 +414,6 @@ enum Gate425Commands {
         let server = Gate425MCPServer(versionLine: version, serverInfo: serverFields) { request, timeout in
             try Gate425Channel.perform(request, timeout: timeout)
         }
-        // Drop expired delivery files left by earlier MCP sessions.
-        server.purgeExpiredTokenFiles()
-
         let parent = getppid()
         AgentTrace.mcp.notice(
             "mcp start pid=\(getpid(), privacy: .public) ppid=\(parent, privacy: .public) parent=\(processName(parent), privacy: .public) client=\(resumePayload?.clientName ?? "-", privacy: .public) resumed=\(resumePayload != nil, privacy: .public) build=\(version, privacy: .public)"
@@ -498,11 +482,18 @@ enum Gate425Commands {
         return payload
     }
 
-    /// If the binary at `launch.path` was replaced, re-exec with the pending line. On `execv`
-    /// failure, log and return so the caller handles the line in this process.
+    /// If the binary at `launch.path` was replaced, re-exec the resume image beside it with the
+    /// pending line. When there is none, or `execv` fails, log and return so the caller handles
+    /// the line in this process.
     private static func maybeReexec(launch: MCPResume.Identity, line: String, clientName: String?) {
         let current = MCPReexecSupport.identity(at: launch.path)
         guard MCPResume.decide(launch: launch, current: current) == .reexec else { return }
+        let image = MCPResume.resumeImagePath(launchPath: launch.path)
+        guard access(image, X_OK) == 0 else {
+            // A replaced app without the image: never exec `gate425` itself from the sandbox.
+            AgentTrace.mcp.error("mcp re-exec skipped: no resume image at \(image, privacy: .public); serving from the old image")
+            return
+        }
         let payload = MCPResume.Payload(clientName: clientName, line: line)
         guard let encoded = MCPResume.encode(payload) else {
             fputs("gate425 mcp: could not encode resume payload\n", stderr)
@@ -514,7 +505,7 @@ enum Gate425Commands {
         )
         // An ignored disposition survives execv: hand the new image the defaults; it installs its own.
         for sig in loggedSignals { signal(sig, SIG_DFL) }
-        let err = MCPReexecSupport.reexec(path: launch.path, resumeEncoded: encoded)
+        let err = MCPReexecSupport.reexec(path: image, resumeEncoded: encoded)
         for sig in loggedSignals { signal(sig, SIG_IGN) }
         fputs("gate425 mcp: re-exec failed: \(String(cString: strerror(err)))\n", stderr)
         AgentTrace.mcp.error("mcp re-exec failed: \(String(cString: strerror(err)), privacy: .public); serving from the old image")

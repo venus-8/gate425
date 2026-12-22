@@ -1,10 +1,10 @@
 {
     "version": 2,
     "grant": {
-        "default_ttl_hours": 4,
-        "max_ttl_hours": 24,
-        "elevation_ttl_hours": 1,
-        "max_r2_ttl_minutes": 720
+        "default_ttl_seconds": 14400,
+        "max_ttl_seconds": 86400,
+        "elevation_ttl_seconds": 3600,
+        "max_r2_ttl_seconds": 43200
     },
     "normal": {
         "contents": "write",

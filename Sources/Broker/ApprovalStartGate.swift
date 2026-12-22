@@ -4,7 +4,7 @@ import Foundation
 /// Shared by the UI (`GrantsModel.allow`) and that authorizer.
 ///
 /// Security: the button only STARTS the biometric check. A grant still exists only after
-/// `evaluatePolicy` succeeds (or the phone verifies). Nothing in the UI resolves an authorization
+/// `evaluatePolicy` succeeds. Nothing in the UI resolves an authorization
 /// as verified.
 final class ApprovalStartGate: @unchecked Sendable {
     private let lock = NSLock()

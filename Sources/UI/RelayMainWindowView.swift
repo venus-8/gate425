@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Main window when `AppMode` is relay (/ Stitch 1r). Gate chrome (key / Touch ID / iPhone)
+/// Main window when `AppMode` is relay (/ Stitch 1r). Gate chrome (key / Touch ID)
 /// is hidden; approval stays on the gate Mac.
 struct RelayMainWindowView: View {
     let relayClientHost: RelayClientHost
@@ -265,12 +265,7 @@ struct RelayMainWindowContent: View {
     }
 
     private func waitingRow(_ call: RelayForwardedCall, now: Date) -> some View {
-        let detail = switch call.op {
-        case AgentOp.walletAddress, AgentOp.walletSend:
-            UIFormatting.gateRecentDetailLine(op: call.op, target: call.summary)
-        default:
-            call.summary
-        }
+        let detail = call.summary
         return HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
                 HStack(spacing: Theme.Spacing.gutterSM) {

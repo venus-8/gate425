@@ -39,7 +39,7 @@ final class RelayClientCoordinator {
     @ObservationIgnored private let store: any PairedGateServerStoring
     @ObservationIgnored private let browser: any RelayMacBrowsing
     @ObservationIgnored private let links: any RelayClientLinkFactory
-    @ObservationIgnored private let linkClock: any PhoneApprovalClock
+    @ObservationIgnored private let linkClock: any LinkClock
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let deviceName: String
     let ownMacID: String
@@ -60,15 +60,15 @@ final class RelayClientCoordinator {
     @ObservationIgnored private var discovered: [RelayDiscoveredGate] = []
     @ObservationIgnored private var pairingAttempt: RelayClientPairing?
     @ObservationIgnored private var pairingEndpoint: NWEndpoint?
-    @ObservationIgnored private var pairingDeadline: (any PhoneApprovalScheduledAction)?
-    @ObservationIgnored private var pairingComparisonDeadline: (any PhoneApprovalScheduledAction)?
+    @ObservationIgnored private var pairingDeadline: (any LinkScheduledAction)?
+    @ObservationIgnored private var pairingComparisonDeadline: (any LinkScheduledAction)?
     @ObservationIgnored private var session: RelayClientSession?
     @ObservationIgnored private var connecting = false
     @ObservationIgnored private var connectWaiters: [CheckedContinuation<RelayClientSession, any Error>] = []
-    @ObservationIgnored private var heartbeatTimer: (any PhoneApprovalScheduledAction)?
+    @ObservationIgnored private var heartbeatTimer: (any LinkScheduledAction)?
     @ObservationIgnored private var maintainEnabled = false
     @ObservationIgnored private var maintainTask: Task<Void, Never>?
-    @ObservationIgnored private var retryTimer: (any PhoneApprovalScheduledAction)?
+    @ObservationIgnored private var retryTimer: (any LinkScheduledAction)?
     @ObservationIgnored private var backoffSeconds: TimeInterval = RelayClientCoordinator.initialBackoffSeconds
 
     /// Seam for tests: when set, ``call`` / maintain use this instead of browsing/connecting.
@@ -84,7 +84,7 @@ final class RelayClientCoordinator {
         links: any RelayClientLinkFactory,
         ownMacID: String,
         deviceName: String,
-        linkClock: any PhoneApprovalClock = SystemPhoneApprovalClock(),
+        linkClock: any LinkClock = SystemLinkClock(),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.store = store
@@ -627,8 +627,7 @@ final class RelayClientCoordinator {
 
     private static func shouldRecordInLog(op: String) -> Bool {
         op == AgentOp.githubToken || op == AgentOp.infisicalToken || op == AgentOp.infisicalSecrets
-            || op == AgentOp.kubernetesToken || op == AgentOp.awsCredential
-            || op == AgentOp.walletAddress || op == AgentOp.walletSend || op == AgentOp.kvEnv
+            || op == AgentOp.kubernetesToken || op == AgentOp.awsCredential || op == AgentOp.kvEnv
     }
 
     private func beginForwardedCall(

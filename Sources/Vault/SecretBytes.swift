@@ -4,8 +4,7 @@ import Foundation
 ///
 /// Holds key material between the PEM file and the keychain/`SecKey` (PEM text, PKCS#8 DER,
 /// PKCS#1 DER). A class over a raw allocation, not `Data`/`[UInt8]`: those are copy-on-write and
-/// the standard library may reallocate them, leaving copies nobody can zero. Same shape as
-/// the phone layer's `SecureBytes`, plus an explicit `wipe()` so a buffer is zero at a known point (the
+/// the standard library may reallocate them, leaving copies nobody can zero. With an explicit `wipe()` so a buffer is zero at a known point (the
 /// end of an import), not whenever the last reference happens to go.
 ///
 /// Limits, not controllable from Swift: pages can be swapped (encrypted swap), and every copy an

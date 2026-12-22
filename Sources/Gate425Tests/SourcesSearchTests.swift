@@ -15,7 +15,7 @@ struct SourcesSearchTests {
         )
         let row = SourceRowModel(
             id: .kv(id), title: kv.name, chip: .kv, subtitle: "",
-            avatar: nil, githubApp: nil, kubernetes: nil, infisical: nil, aws: nil, wallet: nil, kv: kv
+            avatar: nil, githubApp: nil, kubernetes: nil, infisical: nil, aws: nil, kv: kv
         )
 
         #expect(row.matches(filter: .all, query: "  EXAMPLE  "))
@@ -31,7 +31,7 @@ struct SourcesSearchTests {
         let id = UUID()
         let row = SourceRowModel(
             id: .infisical(id), title: "Test", chip: .infisical, subtitle: "https://vault.example.test",
-            avatar: nil, githubApp: nil, kubernetes: nil, infisical: nil, aws: nil, wallet: nil
+            avatar: nil, githubApp: nil, kubernetes: nil, infisical: nil, aws: nil
         )
 
         #expect(row.matches(filter: .infisical, query: "vault.example.test"))

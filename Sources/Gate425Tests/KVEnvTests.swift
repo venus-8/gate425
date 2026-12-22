@@ -16,8 +16,8 @@ import Testing
     }
 
     @Test func exactlyOneSelectorIsRequired() {
-        #expect(cli(["--source", "cloudflare-denis", "CF_DNS_TOKEN"]) == .success(
-            ValidatedKVEnvArguments(selector: .source("cloudflare-denis"), keys: ["CF_DNS_TOKEN"])
+        #expect(cli(["--source", "cloudflare-demo", "CF_DNS_TOKEN"]) == .success(
+            ValidatedKVEnvArguments(selector: .source("cloudflare-demo"), keys: ["CF_DNS_TOKEN"])
         ))
         #expect(cli(["--uid", "kv_7f3a9c", "CF_DNS_TOKEN"]) == .success(
             ValidatedKVEnvArguments(selector: .uid("kv_7f3a9c"), keys: ["CF_DNS_TOKEN"])
@@ -50,10 +50,10 @@ import Testing
 
     @Test func wireParseMirrorsTheCLIRules() throws {
         let ok = try ValidatedKVEnvArguments.parse([
-            "source": .string("cloudflare-denis"),
+            "source": .string("cloudflare-demo"),
             "keys": .array([.string("CF_DNS_TOKEN"), .string("HCLOUD_TOKEN")]),
         ])
-        #expect(ok.selector == .source("cloudflare-denis"))
+        #expect(ok.selector == .source("cloudflare-demo"))
         #expect(ok.keys == ["CF_DNS_TOKEN", "HCLOUD_TOKEN"])
         #expect(try ValidatedKVEnvArguments.parse(ok.wireArgs) == ok)
 
@@ -207,7 +207,7 @@ private enum KVFixture {
 
     static func record(
         id: UUID = cloudflareID,
-        name: String = "cloudflare-denis",
+        name: String = "cloudflare-demo",
         fields: [String: String] = cloudflareFields,
         updatedAt: Date = created
     ) -> KVSourceRecord {
@@ -245,7 +245,6 @@ private final class FakeKVSecretSource: KVSecretSource, @unchecked Sendable {
             loadCount += 1
             return (fieldsByID[record.id], error)
         }
-        defer { authorization.invalidate() }
         #expect(!authorization.isInvalidated, "the broker handed the KV source a spent authorization")
         if let failure { throw failure }
         guard let fields else { throw VaultError.notConfigured }
@@ -259,13 +258,34 @@ private struct KVHarness {
     let clock = FakeClock()
     let authorizer: FakeAuthorizer
     let source = FakeKVSecretSource()
+    let r2Source = FakeR2SecretSource()
+    let infisicalSource = FakeInfisicalSecretSource()
+    let infisicalMinters: FakeInfisicalMinterFactory
+    let kubernetesSource = FakeKubernetesSecretSource()
+    let kubernetesMinters: FakeKubernetesMinterFactory
     let audit = FakeAuditSink()
     let records: MutableBox<[KVSourceRecord]>
     let broker: Broker
 
-    init(script: FakeAuthorizer.Script = .verify, records initial: [KVSourceRecord] = [KVFixture.record()]) {
+    init(
+        script: FakeAuthorizer.Script = .verify,
+        records initial: [KVSourceRecord] = [KVFixture.record()],
+        highRiskSources: HighRiskSourceStore = HighRiskSourceStore(),
+        sourceGroupSettings: SourceGroupSettingsStore = SourceGroupSettingsStore(),
+        r2Profiles: [R2ProfileRecord] = [],
+        r2Seconds: Int = 15 * 60,
+        infisicalIdentities: [InfisicalIdentityRecord] = [],
+        kubernetesClusters: [KubernetesClusterRecord] = [],
+        brokerAuthorizer: (any Authorizer)? = nil,
+        highRiskSeconds: Int = HighRiskGrantDuration.defaultSeconds
+    ) {
         let authorizer = FakeAuthorizer(script)
         let minters = FakeMinterFactory(clock: clock)
+        let r2Minters = FakeR2MinterFactory(clock: clock)
+        let infisicalMinters = FakeInfisicalMinterFactory(clock: clock)
+        self.infisicalMinters = infisicalMinters
+        let kubernetesMinters = FakeKubernetesMinterFactory(clock: clock)
+        self.kubernetesMinters = kubernetesMinters
         let records = MutableBox(initial)
         self.authorizer = authorizer
         self.records = records
@@ -273,24 +293,35 @@ private struct KVHarness {
         let sources: @Sendable () -> [KVSourceRecord] = { records.value }
         self.broker = Broker(
             policy: BrokerTests.policy,
-            authorizer: authorizer,
+            authorizer: brokerAuthorizer ?? authorizer,
             keySource: FakeKeySource(),
             makeMinter: githubFactory,
             audit: audit,
             clock: clock,
             ttlRange: { GrantTTLRange.standard },
             listApps: { [] },
-            infisicalIdentities: { [] },
-            kubernetesClusters: { [] },
-            r2Profiles: { [] },
-            wallets: { [] },
+            infisicalIdentities: { infisicalIdentities },
+            infisicalSecrets: infisicalSource,
+            makeInfisicalMinter: { infisicalMinters.make($0) },
+            kubernetesClusters: { kubernetesClusters },
+            kubernetesSecrets: kubernetesSource,
+            makeKubernetesMinter: { credential, id, expiry in
+                kubernetesMinters.make(credential, recordID: id, grantEndsAt: expiry)
+            },
+            r2Profiles: { r2Profiles },
+            r2Secrets: r2Source,
+            makeR2Minter: { credential, grantEndsAt in r2Minters.make(credential, grantEndsAt: grantEndsAt) },
+            r2Seconds: { r2Seconds },
             kvSources: sources,
-            kvSecrets: source
+            kvSecrets: source,
+            highRiskSources: highRiskSources,
+            sourceGroupSettings: sourceGroupSettings,
+            highRiskSeconds: { highRiskSeconds }
         )
     }
 
     func kvEnv(
-        _ selector: KVEnvSelector = .source("cloudflare-denis"),
+        _ selector: KVEnvSelector = .source("cloudflare-demo"),
         keys: [String] = ["CF_DNS_TOKEN"],
         peer: AgentPeer = BrokerTests.claudePeer,
         reason: String? = "terragrunt plan",
@@ -317,6 +348,375 @@ private extension Result where Failure == BrokerFailure {
 // MARK: - Broker
 
 @Suite struct KVEnvBrokerTests {
+    @Test func sourceGroupKVApprovalStagesEveryCredentialBeforeCreatingGrants() async throws {
+        let suite = "Gate425Tests.kv.group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record(updatedAt: KVFixture.created.addingTimeInterval(0.375))
+        let member = KVFixture.record(
+            id: KVFixture.otherID, name: "node", fields: ["NODE_TOKEN": "node-secret"],
+            updatedAt: KVFixture.created.addingTimeInterval(0.625)
+        )
+        let third = KVFixture.record(id: UUID(), name: "cache", fields: ["CACHE_TOKEN": "cache-secret"])
+        let transitive = KVFixture.record(id: UUID(), name: "outside", fields: ["OUTSIDE_TOKEN": "outside-secret"])
+        let sourceGroups = SourceGroupSettingsStore(defaults: defaults)
+        sourceGroups.enabled = true
+        #expect(sourceGroups.save([
+            SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [trigger.id, member.id]),
+            SourceGroup(label: "shared", risk: .ordinary, sourceIDs: [trigger.id, member.id, third.id]),
+            SourceGroup(label: "transitive", risk: .ordinary, sourceIDs: [member.id, transitive.id])
+        ]))
+        let h = KVHarness(
+            records: [trigger, member, third, transitive],
+            highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: sourceGroups
+        )
+        h.source.setFields(["NODE_TOKEN": "node-secret"], for: member.id)
+        h.source.setFields(["CACHE_TOKEN": "cache-secret"], for: third.id)
+        h.source.setFields(["OUTSIDE_TOKEN": "outside-secret"], for: transitive.id)
+
+        _ = try await h.kvEnv().get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 3)
+        #expect(await h.broker.snapshot().grants.count == 3)
+    }
+
+    @Test func sourceGroupCombinedLimitIncludesTriggerAndFallsBackToRequestedSource() async throws {
+        let suite = "Gate425Tests.kv.group-limit.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record()
+        let first = KVFixture.record(id: UUID(), name: "first", fields: ["FIRST": "first-secret"])
+        let second = KVFixture.record(id: UUID(), name: "second", fields: ["SECOND": "second-secret"])
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.memberLimit = 2
+        groups.enabled = true
+        #expect(groups.save([
+            SourceGroup(label: "one", risk: .ordinary, sourceIDs: [trigger.id, first.id]),
+            SourceGroup(label: "two", risk: .ordinary, sourceIDs: [trigger.id, second.id])
+        ]))
+        let h = KVHarness(records: [trigger, first, second], sourceGroupSettings: groups)
+        let result = await h.kvEnv()
+        _ = try result.get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(await h.broker.snapshot().grants.count == 1)
+    }
+
+    @Test func concurrentRequestsForDifferentGroupMembersShareOneApproval() async throws {
+        let suite = "Gate425Tests.kv.group-parallel.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record()
+        let member = KVFixture.record(id: KVFixture.otherID, name: "node", fields: ["NODE": "node-secret"])
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [trigger.id, member.id])]))
+        let authorizer = FakeAuthorizer(.gated)
+        let h = KVHarness(records: [trigger, member], sourceGroupSettings: groups, brokerAuthorizer: authorizer)
+        h.source.setFields(["NODE": "node-secret"], for: member.id)
+        defer { authorizer.release() }
+        let first = Task { await h.kvEnv(.source("cloudflare-demo")) }
+        try await eventually { await h.broker.snapshot().pendingAuthorizations.count == 1 }
+        let second = Task { await h.kvEnv(.source("node"), keys: ["NODE"]) }
+        try await eventually {
+            await h.broker.snapshot().pendingAuthorizations.first?.waiters == 2
+        }
+        authorizer.release()
+        _ = try await first.value.get()
+        _ = try await second.value.get()
+        #expect(authorizer.callCount == 1)
+        #expect(await h.broker.snapshot().grants.count == 2)
+        let issued = authorizer.issued
+        let invalidated = issued.allSatisfy { $0.isInvalidated }
+        #expect(issued.count == 1)
+        #expect(invalidated)
+    }
+
+    @Test func relayedGroupCreatesOneGrantAuditPerMemberWithoutDeliveryForUnusedMember() async throws {
+        let suite = "Gate425Tests.kv.group-relay-audit.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record()
+        let member = KVFixture.record(id: KVFixture.otherID, name: "node", fields: ["NODE_TOKEN": "node-secret"])
+        let group = SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [trigger.id, member.id])
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([group]))
+        let h = KVHarness(records: [trigger, member], highRiskSources: HighRiskSourceStore(defaults: defaults), sourceGroupSettings: groups)
+        h.source.setFields(["NODE_TOKEN": "node-secret"], for: member.id)
+        let relayID = UUID().uuidString
+
+        _ = try await h.kvEnv(host: relayID, relayName: "build Mac").get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.audit.records.count == 1)
+        #expect(h.audit.records[0].host == relayID)
+        #expect(h.audit.records[0].relayName == "build Mac")
+        let events = h.audit.sourceGroupGrants
+        #expect(events.count == 2)
+        #expect(Set(events.map(\.sourceID)) == [trigger.id, member.id])
+        #expect(events.allSatisfy { $0.groupID == group.id && $0.groupLabel == "infra" && $0.risk == .ordinary })
+        #expect(events.allSatisfy { $0.host == relayID && $0.relayName == "build Mac" })
+        #expect(!events.contains { $0.sourceName.contains("node-secret") })
+    }
+
+    @Test func sourceGroupKVFailureCreatesNoPartialNewGrants() async throws {
+        let suite = "Gate425Tests.kv.group-failure.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record()
+        let member = KVFixture.record(id: KVFixture.otherID, name: "node", fields: ["NODE_TOKEN": "node-secret"])
+        let sourceGroups = SourceGroupSettingsStore(defaults: defaults)
+        sourceGroups.enabled = true
+        #expect(sourceGroups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [trigger.id, member.id])]))
+        let h = KVHarness(
+            records: [trigger, member],
+            highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: sourceGroups
+        )
+        h.source.setFields(["CHANGED_TOKEN": "changed"], for: member.id)
+
+        #expect(await h.kvEnv().brokerFailure?.code == .denied)
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 2)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+    }
+
+    @Test func sourceGroupKVAndR2ShareOneApprovalAndIssueSeparateGrants() async throws {
+        let suite = "Gate425Tests.kv.r2-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let trigger = KVFixture.record()
+        let profileID = UUID(uuidString: "33333333-3333-5555-6666-777777777777")!
+        let profile = R2ProfileRecord(
+            id: profileID, alias: "archive", keychainAccount: R2ProfileRecord.keychainAccount(for: profileID),
+            importedAt: KVFixture.created.addingTimeInterval(0.375)
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [trigger.id, profile.id])]))
+        let h = KVHarness(
+            records: [trigger], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, r2Profiles: [profile], r2Seconds: 1_007
+        )
+        h.r2Source.setInvalidateOnLoad(false)
+
+        _ = try await h.kvEnv().get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 1)
+        #expect(h.r2Source.loads == 1)
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        #expect(Set(grants.map(\.provider)) == [.kv, .r2])
+        let r2Grant = try #require(grants.first(where: { $0.provider == .r2 }))
+        #expect(r2Grant.ttlSeconds == 1_007)
+        #expect(r2Grant.expiresAt == h.clock.start.addingTimeInterval(1_007))
+        let aws = try await h.broker.awsCredential(
+            ValidatedAwsCredentialArguments(profile: "archive"), reason: "plan",
+            peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+        #expect(aws.profileID == profile.id)
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.r2Source.loads == 1)
+    }
+
+    @Test func sourceGroupKVAndInfisicalPreserveRestrictedCredentialWithoutMinting() async throws {
+        let suite = "Gate425Tests.kv.infisical-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let identity = BrokerTests.identityRecord(
+            BrokerTests.identityA, alias: "secrets", displayHost: "https://app.infisical.com"
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [kv.id, identity.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, infisicalIdentities: [identity]
+        )
+        let allowed = InfisicalSecretLocation(projectID: "project", environment: "prod", secretPath: "/app", secretName: "TOKEN")
+        let credential = try FakeInfisicalSecretSource.credential(alias: "secrets", displayHost: identity.displayHost)
+            .withAllowedSecrets([allowed])
+        h.infisicalSource.pin(credential)
+        h.infisicalSource.setInvalidateOnLoad(false)
+
+        _ = try await h.kvEnv().get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.infisicalSource.loads == 1)
+        #expect(h.infisicalMinters.issuedCount == 0)
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        #expect(Set(grants.map(\.provider)) == [.kv, .infisical])
+        #expect(h.infisicalMinters.all.first?.allowedSecrets == [allowed])
+    }
+
+    @Test func sourceGroupInfisicalTriggerGrantsKVAndInfisicalTogether() async throws {
+        let suite = "Gate425Tests.infisical.kv-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let identity = BrokerTests.identityRecord(
+            BrokerTests.identityA, alias: "secrets", displayHost: "https://app.infisical.com"
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [kv.id, identity.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, infisicalIdentities: [identity]
+        )
+        h.infisicalSource.setInvalidateOnLoad(false)
+
+        let reply = try await h.broker.infisicalToken(
+            ValidatedInfisicalTokenArguments(identity: "secrets", ttlSeconds: nil), reason: "plan",
+            peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+
+        #expect(reply.identityID == identity.id)
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.infisicalSource.loads == 1)
+        #expect(h.infisicalMinters.issuedCount == 1)
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        #expect(Set(grants.map(\.provider)) == [.kv, .infisical])
+
+        _ = try await h.kvEnv().get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 1)
+    }
+
+    @Test func sourceGroupKVAndKubernetesStageWithoutRequestingToken() async throws {
+        let suite = "Gate425Tests.kv.kubernetes-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let clusterID = UUID(uuidString: "44444444-4444-5555-6666-777777777777")!
+        let cluster = KubernetesClusterRecord(
+            id: clusterID, alias: "prod", serverHost: "k8s.example:6443", namespace: "agents",
+            serviceAccount: "gate425", keychainAccount: KubernetesClusterRecord.keychainAccount(for: clusterID),
+            importedAt: KVFixture.created.addingTimeInterval(0.375)
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [kv.id, cluster.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, kubernetesClusters: [cluster]
+        )
+        h.kubernetesSource.setInvalidateOnLoad(false)
+
+        _ = try await h.kvEnv().get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.kubernetesSource.loads == 1)
+        #expect(h.kubernetesMinters.all.first?.tokenCalls == 0)
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        #expect(Set(grants.map(\.provider)) == [.kv, .kubernetes])
+        let kube = try await h.broker.kubernetesToken(
+            ValidatedKubernetesTokenArguments(cluster: "prod", ttlSeconds: nil, expirationSeconds: nil),
+            reason: "plan", peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+        #expect(kube.clusterID == cluster.id)
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.kubernetesSource.loads == 1)
+        #expect(h.kubernetesMinters.all.first?.tokenCalls == 1)
+    }
+
+    @Test func sourceGroupKubernetesTriggerGrantsKVAndKubernetesTogether() async throws {
+        let suite = "Gate425Tests.kubernetes.kv-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let clusterID = UUID(uuidString: "44444444-4444-5555-6666-777777777777")!
+        let cluster = KubernetesClusterRecord(
+            id: clusterID, alias: "prod", serverHost: "k8s.example:6443", namespace: "agents",
+            serviceAccount: "gate425", keychainAccount: KubernetesClusterRecord.keychainAccount(for: clusterID),
+            importedAt: KVFixture.created.addingTimeInterval(0.375)
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [kv.id, cluster.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, kubernetesClusters: [cluster]
+        )
+        h.kubernetesSource.setInvalidateOnLoad(false)
+
+        _ = try await h.broker.kubernetesToken(
+            ValidatedKubernetesTokenArguments(cluster: "prod", ttlSeconds: nil, expirationSeconds: nil),
+            reason: "plan", peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.kubernetesSource.loads == 1)
+        #expect(h.kubernetesMinters.all.first?.tokenCalls == 1)
+        #expect(await h.broker.snapshot().grants.count == 2)
+        _ = try await h.kvEnv().get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 1)
+    }
+
+    @Test func highRiskAppliesToAllKeysAndReusesApprovalUntilGrantExpiry() async throws {
+        let suite = "Gate425Tests.highrisk.kv.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = KVHarness(highRiskSources: .init(defaults: defaults))
+        _ = try await h.kvEnv().get()
+        _ = await h.broker.setSourceHighRisk(KVFixture.cloudflareID, highRisk: true)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+
+        _ = try await h.kvEnv(keys: ["HCLOUD_TOKEN"]).get()
+        _ = try await h.kvEnv(keys: ["CF_DNS_TOKEN"]).get()
+        #expect(h.authorizer.requests.map(\.highRiskSource) == [false, true])
+        let grant = try #require(await h.broker.snapshot().grants.first)
+        #expect(grant.ttlSeconds == HighRiskGrantDuration.defaultSeconds)
+    }
+
+    @Test func sourceGroupR2AndKVShareOneApprovalAndUsePerProviderTTLs() async throws {
+        let suite = "Gate425Tests.r2.kv-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let profileID = UUID(uuidString: "33333333-3333-5555-6666-777777777777")!
+        let profile = R2ProfileRecord(
+            id: profileID, alias: "archive", keychainAccount: R2ProfileRecord.keychainAccount(for: profileID),
+            importedAt: KVFixture.created.addingTimeInterval(0.375)
+        )
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [kv.id, profile.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups, r2Profiles: [profile]
+        )
+        h.r2Source.setInvalidateOnLoad(false)
+
+        _ = try await h.broker.awsCredential(
+            ValidatedAwsCredentialArguments(profile: "archive"), reason: "plan",
+            peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.r2Source.loads == 1)
+        #expect(h.source.loads == 1)
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        let kvGrant = try #require(grants.first(where: { $0.provider == .kv }))
+        #expect(kvGrant.expiresAt == h.clock.start.addingTimeInterval(
+            TimeInterval(GrantTTLRange.standard.clamp(requested: nil)) * 3600
+        ))
+
+        _ = try await h.kvEnv().get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.source.loads == 1)
+        #expect(h.r2Source.loads == 1)
+    }
+
     @Test func firstRequestAsksOnceAndTheSecondReusesTheGrant() async throws {
         let h = KVHarness()
         let first = try await h.kvEnv(keys: ["CF_DNS_TOKEN", "HCLOUD_TOKEN"]).get()
@@ -325,18 +725,18 @@ private extension Result where Failure == BrokerFailure {
             "HCLOUD_TOKEN": "hc-secret-value-1",
         ])
         #expect(first.missing.isEmpty)
-        #expect(first.sourceName == "cloudflare-denis")
+        #expect(first.sourceName == "cloudflare-demo")
         #expect(first.uid == "kv_7f3a9c")
         #expect(h.authorizer.callCount == 1)
         #expect(h.source.loads == 1)
 
         let request = try #require(h.authorizer.requests.first)
         #expect(request.requiresLocalBiometry)
-        #expect(request.owner == "cloudflare-denis")
+        #expect(request.owner == "cloudflare-demo")
         #expect(request.kvUID == "kv_7f3a9c")
         #expect(request.kvRequestedKeys == ["CF_DNS_TOKEN", "HCLOUD_TOKEN"])
-        #expect(request.loginTitleOwner == "KV · cloudflare-denis")
-        #expect(request.summary.contains("KV · cloudflare-denis"))
+        #expect(request.loginTitleOwner == "KV · cloudflare-demo")
+        #expect(request.summary.contains("KV · cloudflare-demo"))
         #expect(
             GrantKey.make(for: BrokerTests.claude, subject: .kv(sourceID: KVFixture.cloudflareID), tier: .login).rendered
                 == "kv:7f3a9c00-0000-0000-0000-000000000001|tier:login"
@@ -351,7 +751,7 @@ private extension Result where Failure == BrokerFailure {
         let grants = await h.broker.snapshot().grants
         #expect(grants.count == 1)
         #expect(grants.first?.provider == .kv)
-        #expect(grants.first?.owner == "cloudflare-denis")
+        #expect(grants.first?.owner == "cloudflare-demo")
     }
 
     @Test func aMissingKeyReturnsTheNamesAndNoValue() async throws {
@@ -374,7 +774,7 @@ private extension Result where Failure == BrokerFailure {
         #expect(byUID.brokerFailure?.code == .notFound)
         #expect(byUID.brokerFailure?.message.contains("kv_ffffff") == true)
         // Names are exact and case-sensitive.
-        let wrongCase = await h.kvEnv(.source("Cloudflare-Denis"))
+        let wrongCase = await h.kvEnv(.source("Cloudflare-Demo"))
         #expect(wrongCase.brokerFailure?.code == .notFound)
         #expect(h.authorizer.callCount == 0)
         #expect(h.source.loads == 0)
@@ -384,11 +784,11 @@ private extension Result where Failure == BrokerFailure {
     }
 
     @Test func anAmbiguousSelectorIsBadRequestAndNeverTheFirstHit() async {
-        let twin = KVFixture.record(id: KVFixture.otherID, name: "cloudflare-denis")
+        let twin = KVFixture.record(id: KVFixture.otherID, name: "cloudflare-demo")
         let h = KVHarness(records: [KVFixture.record(), twin])
         let result = await h.kvEnv()
         #expect(result.brokerFailure?.code == .badRequest)
-        #expect(result.brokerFailure?.message.contains("cloudflare-denis") == true)
+        #expect(result.brokerFailure?.message.contains("cloudflare-demo") == true)
         #expect(h.authorizer.callCount == 0)
         #expect(h.source.loads == 0)
     }
@@ -473,13 +873,11 @@ private extension Result where Failure == BrokerFailure {
     }
 
     @Test func onlyTouchIDOpensASource() async {
-        for script in [FakeAuthorizer.Script.steps([.phoneUnlock]), .steps([.approvalOnly]), .unavailable] {
-            let h = KVHarness(script: script)
-            let result = await h.kvEnv()
-            #expect(result.brokerFailure?.code == .noBiometry)
-            #expect(await h.broker.snapshot().grants.isEmpty)
-            #expect(h.source.loads == 0)
-        }
+        let h = KVHarness(script: .unavailable)
+        let result = await h.kvEnv()
+        #expect(result.brokerFailure?.code == .noBiometry)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+        #expect(h.source.loads == 0)
     }
 
     @Test func aDeniedApprovalLoadsNothing() async {
@@ -524,7 +922,7 @@ private extension Result where Failure == BrokerFailure {
         #expect(records.count == 2)
         for record in records {
             #expect(record.provider == .kv)
-            #expect(record.owner == "cloudflare-denis")
+            #expect(record.owner == "cloudflare-demo")
             #expect(record.kvUID == "kv_7f3a9c")
             #expect(record.tokenFingerprint.isEmpty)
             #expect(record.repositories.isEmpty)
@@ -537,7 +935,7 @@ private extension Result where Failure == BrokerFailure {
 
         let line = UnifiedLogAuditSink.message(for: records[0])
         #expect(line.hasPrefix("kv_env served: "))
-        #expect(line.contains("source=\"cloudflare-denis\""))
+        #expect(line.contains("source=\"cloudflare-demo\""))
         #expect(line.contains("uid=kv_7f3a9c"))
         #expect(line.contains("keys=CF_DNS_TOKEN,HCLOUD_TOKEN"))
         #expect(!line.contains("token_sha256"))
@@ -572,7 +970,7 @@ private extension Result where Failure == BrokerFailure {
         let response = await handler.handle(
             AgentRequest(
                 op: AgentOp.kvEnv,
-                args: ValidatedKVEnvArguments(selector: .source("cloudflare-denis"), keys: ["CF_DNS_TOKEN"]).wireArgs,
+                args: ValidatedKVEnvArguments(selector: .source("cloudflare-demo"), keys: ["CF_DNS_TOKEN"]).wireArgs,
                 reason: "gate425 kv-env"
             ),
             from: BrokerTests.claudePeer
@@ -582,7 +980,7 @@ private extension Result where Failure == BrokerFailure {
             Issue.record("result was not an object")
             return
         }
-        #expect(object["source"] == .string("cloudflare-denis"))
+        #expect(object["source"] == .string("cloudflare-demo"))
         #expect(object["uid"] == .string("kv_7f3a9c"))
         #expect(object["secrets"] == .object(["CF_DNS_TOKEN": .string("cf-secret-value-1")]))
         #expect(object["missing"] == .array([]))
@@ -606,3 +1004,123 @@ private extension Result where Failure == BrokerFailure {
         #expect(AgentOp.rejection(for: AgentRequest(op: AgentOp.kvEnv)) == nil)
     }
 }
+
+@Suite struct KVHighRiskTests {
+    @Test func aHighRiskSourceReusesApprovalEvenRelayed() async throws {
+        let suite = "Gate425Tests.highrisk.kv.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HighRiskSourceStore(defaults: defaults)
+        store.save([KVFixture.cloudflareID])
+        let h = KVHarness(highRiskSources: store)
+
+        _ = try await h.kvEnv().get()
+        _ = try await h.kvEnv().get()
+        _ = try await h.kvEnv(host: "mac-relay-1", relayName: "Laptop").get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(h.authorizer.requests.allSatisfy { $0.highRiskSource })
+        #expect(await h.broker.snapshot().grants.count == 1)
+    }
+}
+
+/// Here because the KV fixtures are private to this file.
+extension HighRiskDurationTests {
+    @Test func kvUsesTheHighRiskDuration() async throws {
+        let (defaults, suite) = try Self.defaults("kv")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = KVHarness(
+            highRiskSources: Self.marked([KVFixture.cloudflareID], defaults), highRiskSeconds: 1_800
+        )
+
+        _ = try await h.kvEnv().get()
+
+        let grant = try #require(await h.broker.snapshot().grants.first)
+        #expect(grant.expiresAt == h.clock.start.addingTimeInterval(1_800))
+    }
+
+    @Test(arguments: [(900, 900), (7_200, 1_800)])
+    func aHighRiskGroupNeverLengthensAMember(window: Int, served: Int) async throws {
+        let (defaults, suite) = try Self.defaults("group")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kv = KVFixture.record()
+        let profileID = UUID(uuidString: "33333333-3333-5555-6666-777777777777")!
+        let profile = R2ProfileRecord(
+            id: profileID, alias: "archive", keychainAccount: R2ProfileRecord.keychainAccount(for: profileID),
+            importedAt: KVFixture.created.addingTimeInterval(0.375)
+        )
+        let store = Self.marked([kv.id, profile.id], defaults)
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([SourceGroup(label: "prod", risk: .highRisk, sourceIDs: [kv.id, profile.id])]))
+        let h = KVHarness(
+            records: [kv], highRiskSources: store, sourceGroupSettings: groups,
+            r2Profiles: [profile], r2Seconds: window, highRiskSeconds: 1_800
+        )
+        h.r2Source.setInvalidateOnLoad(false)
+
+        _ = try await h.kvEnv().get()
+
+        let grants = await h.broker.snapshot().grants
+        #expect(grants.count == 2)
+        let kvGrant = try #require(grants.first(where: { $0.provider == .kv }))
+        #expect(kvGrant.expiresAt == h.clock.start.addingTimeInterval(1_800))
+        let awsGrant = try #require(grants.first(where: { $0.provider == .r2 }))
+        #expect(awsGrant.expiresAt == h.clock.start.addingTimeInterval(TimeInterval(served)))
+    }
+}
+
+#if DEBUG
+/// The UI-test stub authorizer end to end through the Broker: the approval panel's Allow and Deny
+/// decide a high-risk `kv_env` request with no Touch ID (the stub exists for the Tart guest).
+@Suite struct KVHighRiskStubAuthorizerTests {
+    private static func harness(gate: ApprovalStartGate, defaults: UserDefaults) -> KVHarness {
+        let store = HighRiskSourceStore(defaults: defaults)
+        store.save([KVFixture.cloudflareID])
+        return KVHarness(highRiskSources: store, brokerAuthorizer: GateOnlyAuthorizer(gate: gate))
+    }
+
+    private static func pendingID(_ broker: Broker) async -> UUID? {
+        for _ in 0..<100 {
+            if let id = await broker.snapshot().pendingAuthorizations.first?.id { return id }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    @Test func denyFromThePanelRefusesTheRequestAndShowsTheCaution() async throws {
+        let suite = "Gate425Tests.highrisk.stub.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Self.harness(gate: ApprovalStartGate(), defaults: defaults)
+        let request = Task { await h.kvEnv() }
+        let id = try #require(await Self.pendingID(h.broker))
+        let pending = await h.broker.snapshot().pendingAuthorizations
+        #expect(pending.first?.request.highRiskSource == true)
+        await h.broker.denyAuthorization(id: id)
+        let failure = try #require(await request.value.brokerFailure)
+        #expect(failure.code != .noBiometry)
+        #expect(h.source.loads == 0)
+    }
+
+    @Test func allowFromThePanelServesTheSecretAndLeavesAReusableHighRiskGrant() async throws {
+        let suite = "Gate425Tests.highrisk.stub.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gate = ApprovalStartGate()
+        let h = Self.harness(gate: gate, defaults: defaults)
+        let request = Task { await h.kvEnv() }
+        let id = try #require(await Self.pendingID(h.broker))
+        gate.allow(id)
+        _ = try await request.value.get()
+        let first = await h.broker.snapshot()
+        #expect(first.grants.count == 1)
+        #expect(first.grants.first?.provider == .kv)
+        #expect(first.pendingAuthorizations.isEmpty)
+        _ = try await h.kvEnv().get()
+        let reused = await h.broker.snapshot()
+        #expect(reused.grants.count == 1)
+        #expect(reused.pendingAuthorizations.isEmpty)
+        #expect(h.source.loads == 1)
+    }
+}
+#endif

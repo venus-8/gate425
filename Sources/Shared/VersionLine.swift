@@ -47,7 +47,7 @@ enum VersionLine {
                gate425 git-credential get|store|erase
                gate425 github-token (--repo owner/repo | --owner owner)
                                     [--permission key=level]...
-                                    [--ttl-hours N] --reason text
+                                    [--ttl-seconds N] --reason text
                gate425 infisical-secrets --identity <alias> --request <json-file|-> [--sh]
                gate425 infisical-token --identity <alias>
                gate425 aws-credential (--profile <name> | --uid <uid>)
@@ -112,14 +112,6 @@ enum VersionLine {
             }
         }
         return object.isEmpty ? nil : .object(object)
-    }
-
-    /// `gate425 <short> (<build>)` for the catalog tool description suffix.
-    static func catalogBuildLabel(from serverFields: [String: String]) -> String? {
-        guard let version = serverFields["version"], let build = serverFields["build"] else {
-            return nil
-        }
-        return "gate425 \(version) (\(build))"
     }
 
     /// Info.plist of the enclosing Gate425.app, or nil when this process is

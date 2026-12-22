@@ -3,6 +3,31 @@ import Testing
 @testable import Gate425
 
 struct UIFormattingTests {
+    @Test func authorizationSummaryUsesCanonicalSecondsForEveryProvider() {
+        func request(_ subject: GrantSubject) -> AuthorizationRequest {
+            AuthorizationRequest(
+                id: UUID(),
+                clientProduct: "claude",
+                clientName: "Claude Code",
+                processChain: "/x/claude",
+                agentPID: 1,
+                owner: "prod",
+                repositories: ["repo"],
+                permissions: ["contents": "read"],
+                ttlHours: 1,
+                ttlSeconds: 1_007,
+                unverifiedReason: nil,
+                subject: subject
+            )
+        }
+
+        #expect(request(.github(owner: "prod", appID: nil)).summary == "let Claude Code get GitHub tokens for prod for 1007 s (this request: repo; contents: read)")
+        #expect(request(.infisical(identityID: UUID())).summary == "let Claude Code get an Infisical token for Infisical · prod for 1007 s")
+        #expect(request(.kubernetes(clusterID: UUID())).summary == "let Claude Code get a Kubernetes token for Kubernetes · prod for 1007 s")
+        #expect(request(.r2(profileID: UUID())).summary == "let Claude Code get an AWS credential for AWS · prod for 1007 s")
+        #expect(request(.kv(sourceID: UUID())).summary == "let Claude Code read environment secrets from KV · prod for 1007 s")
+    }
+
     @Test func grantsPaginationUsesFilteredPageBounds() {
         let grants = GrantsPage(itemCount: 12, pageSize: 5, requestedIndex: 1)
         #expect(grants.count == 3)
@@ -25,20 +50,20 @@ struct UIFormattingTests {
         #expect(empty.range.isEmpty)
     }
 
-    @Test func remainingTimeTextFormatsHoursMinutesSecondsAndExpired() {
+    @Test func remainingTimeTextFormatsSecondsAndExpired() {
         let now = Date(timeIntervalSince1970: 1_000_000)
-        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(2 * 3600 + 15 * 60), now: now) == "2h 15m")
-        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(2 * 3600), now: now) == "2h")
-        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(45 * 60 + 12), now: now) == "45m 12s")
-        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(45 * 60), now: now) == "45m")
-        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(12), now: now) == "12s")
+        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(2 * 3600 + 15 * 60), now: now) == "8100 s")
+        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(2 * 3600), now: now) == "7200 s")
+        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(45 * 60 + 12), now: now) == "2712 s")
+        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(45 * 60), now: now) == "2700 s")
+        #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(12), now: now) == "12 s")
         #expect(UIFormatting.remainingTimeText(until: now, now: now) == "expired")
         #expect(UIFormatting.remainingTimeText(until: now.addingTimeInterval(-1), now: now) == "expired")
     }
 
     @Test func vaultErrorSentenceMapsKnownVaultErrors() {
         #expect(UIFormatting.vaultErrorSentence(VaultError.noBiometry)
-            == "This Mac has no Touch ID: pair your iPhone first")
+            == "This Mac has no Touch ID.")
         #expect(UIFormatting.vaultErrorSentence(VaultError.cancelled) == "Import cancelled.")
         #expect(UIFormatting.vaultErrorSentence(VaultError.invalidConfig)
             == "App ID is digits only; the alias is at most 100 characters, no control characters.")
@@ -66,8 +91,6 @@ struct UIFormattingTests {
         #expect(UIFormatting.vaultErrorSentence(GitHubAppListError.unknownApp) == "That App is not in the list.")
         #expect(UIFormatting.vaultErrorSentence(GitHubAppListError.duplicateAppID)
             == "This App ID is already in the list: use Replace key on it.")
-        #expect(UIFormatting.vaultErrorSentence(GitHubAppListError.phoneSealedAppExists)
-            == "Only one App can be approved through the iPhone for now.")
         #expect(UIFormatting.vaultErrorSentence(NSError(domain: "test", code: 1)) == "Import failed.")
     }
 
@@ -98,7 +121,7 @@ struct UIFormattingTests {
         #expect(UIFormatting.githubAppsStatusLine(apps: [one]) == "work")
         let two = GitHubAppRecord(
             id: UUID(), appID: "2", alias: nil, atRestMode: .biometric,
-            keychainAccount: GitHubAppRecord.keychainAccount(for: UUID(), mode: .biometric)
+            keychainAccount: GitHubAppRecord.keychainAccount(for: UUID())
         )
         #expect(UIFormatting.githubAppsStatusLine(apps: [one, two]) == "2 GitHub Apps")
     }
@@ -136,12 +159,12 @@ struct UIFormattingTests {
         )
         #expect(UIFormatting.approvalAutoDenyText(secondsRemaining: 12) == "Auto-denies on timeout · Esc to deny")
         #expect(
-            UIFormatting.approvalTouchIDDescription(ttlHours: 4, owner: "acme")
-                == "Unseals key and opens 4 h login for acme."
+            UIFormatting.approvalTouchIDDescription(ttlSeconds: 14_400, owner: "acme")
+                == "Unseals key and opens 14400 s login for acme."
         )
         #expect(
-            UIFormatting.approvalTouchIDDescription(ttlHours: 1, owner: "globex-org")
-                == "Unseals key and opens 1 h login for globex-org."
+            UIFormatting.approvalTouchIDDescription(ttlSeconds: 3_600, owner: "globex-org")
+                == "Unseals key and opens 3600 s login for globex-org."
         )
         #expect(
             UIFormatting.loginRequestedByLine(product: "claude", clientName: "Claude Code")
@@ -165,24 +188,22 @@ struct UIFormattingTests {
 
     @Test func awsApprovalAndTouchIDLabelsUseTheSameEffectiveMinutes() {
         for minutes in [1, 15, 59, 60, 720] {
-            let approving = UIFormatting.loginApprovingTitleR2(ttlMinutes: minutes)
+            let approving = UIFormatting.loginApprovingTitleR2(ttlSeconds: minutes * 60)
             let touchID = UIFormatting.approvalTouchIDDescription(
-                ttlHours: 0,
-                ttlMinutes: minutes,
+                ttlSeconds: minutes * 60,
                 owner: "AWS"
             )
-            #expect(approving.contains("\(minutes) min"))
-            #expect(touchID == "Unseals key and opens \(minutes) min login for AWS.")
+            #expect(approving.contains("\(minutes * 60) s"))
+            #expect(touchID == "Unseals key and opens \(minutes * 60) s login for AWS.")
         }
 
         let fallbackMinutes = R2CredentialMinutes.forApproval(nil)
         #expect(fallbackMinutes == R2CredentialMinutes.defaultMinutes)
-        #expect(UIFormatting.loginApprovingTitleR2(ttlMinutes: fallbackMinutes).contains("15 min"))
+        #expect(UIFormatting.loginApprovingTitleR2(ttlSeconds: fallbackMinutes * 60).contains("900 s"))
         #expect(UIFormatting.approvalTouchIDDescription(
-            ttlHours: 0,
-            ttlMinutes: fallbackMinutes,
+            ttlSeconds: fallbackMinutes * 60,
             owner: "AWS"
-        ) == "Unseals key and opens 15 min login for AWS.")
+        ) == "Unseals key and opens 900 s login for AWS.")
     }
 
     @Test func grantDetailFormatting() {
@@ -191,7 +212,7 @@ struct UIFormattingTests {
         let now = Date(timeIntervalSince1970: 1_000_000)
         #expect(
             UIFormatting.grantDetailStatusLine(id: id, expiresAt: now.addingTimeInterval(2 * 3600 + 15 * 60), now: now)
-                == "Grant ID gr_9f4a2c1e · Active (2h 15m left)"
+                == "Grant ID gr_9f4a2c1e · Active (8100 s left)"
         )
         #expect(
             UIFormatting.grantDetailStatusLine(id: id, expiresAt: now, now: now)
@@ -201,12 +222,8 @@ struct UIFormattingTests {
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let issued = Date(timeIntervalSince1970: 1_700_000_000) // 22:13:20 UTC
         #expect(
-            UIFormatting.grantApprovedViaText(via: .touchID, issuedAt: issued, ttlHours: 4, calendar: calendar)
-                == "Touch ID · 22:13:20 (TTL 4 h)"
-        )
-        #expect(
-            UIFormatting.grantApprovedViaText(via: .iPhone, issuedAt: issued, ttlHours: 2, calendar: calendar)
-                == "iPhone · 22:13:20 (TTL 2 h)"
+            UIFormatting.grantApprovedViaText(via: .touchID, issuedAt: issued, ttlSeconds: 14_400, calendar: calendar)
+                == "Touch ID · 22:13:20 (TTL 14400 s)"
         )
         #expect(
             UIFormatting.repositoriesDisplayText(owner: "globex-org", repositories: ["api-server"])
@@ -219,16 +236,15 @@ struct UIFormattingTests {
     }
 
     @Test func ttlHoursPillAndFooterAndFilterLines() {
-        #expect(UIFormatting.ttlHoursPillText(4) == "TTL 4 h")
-        #expect(UIFormatting.activeGrantsFooterLine(count: 0, policyCeilingHours: nil) == "0 active grants")
+        #expect(UIFormatting.activeGrantsFooterLine(count: 0, policyCeilingSeconds: nil) == "0 active grants")
         #expect(
-            UIFormatting.activeGrantsFooterLine(count: 5, policyCeilingHours: 8)
-                == "5 active grants · Policy ceiling 8 h"
+            UIFormatting.activeGrantsFooterLine(count: 5, policyCeilingSeconds: 28800)
+                == "5 active grants · Policy ceiling 28800 s"
         )
         #expect(
             UIFormatting.activeGrantsFooterLine(
                 count: 1,
-                policyCeilingHours: nil,
+                policyCeilingSeconds: nil,
                 githubCount: 0,
                 infisicalCount: 1
             )
@@ -237,16 +253,16 @@ struct UIFormattingTests {
         #expect(
             UIFormatting.activeGrantsFooterLine(
                 count: 2,
-                policyCeilingHours: 8,
+                policyCeilingSeconds: 28800,
                 githubCount: 1,
                 infisicalCount: 1
             )
-                == "2 active grants (1 GitHub, 1 Infisical) · Policy ceiling 8 h"
+                == "2 active grants (1 GitHub, 1 Infisical) · Policy ceiling 28800 s"
         )
         #expect(
             UIFormatting.activeGrantsFooterLine(
                 count: 3,
-                policyCeilingHours: nil,
+                policyCeilingSeconds: nil,
                 githubCount: 1,
                 infisicalCount: 1,
                 kubernetesCount: 1
@@ -277,8 +293,8 @@ struct UIFormattingTests {
                 == "claude · \(UIFormatting.expiresClockText(at: expiresAt, calendar: expiresCalendar))"
         )
         #expect(
-            UIFormatting.infisicalGrantHostLoginLine(host: "https://app.infisical.com", ttlHours: 4)
-                == "https://app.infisical.com · 4 h login"
+            UIFormatting.infisicalGrantHostLoginLine(host: "https://app.infisical.com", ttlSeconds: 14400)
+                == "https://app.infisical.com · 14400 s login"
         )
         #expect(
             UIFormatting.connectedRelaySubtitle(
@@ -286,7 +302,7 @@ struct UIFormattingTests {
                 lastRequestAt: Date(timeIntervalSince1970: 100),
                 now: Date(timeIntervalSince1970: 112)
             )
-                == "1 active grant · Last request 12s ago"
+                == "1 active grant · Last request 12 s ago"
         )
         #expect(
             UIFormatting.connectedRelaySubtitle(activeGrantCount: 0, lastRequestAt: nil, now: Date())
@@ -352,7 +368,6 @@ struct UIFormattingTests {
 
     @Test func atRestModeLabelAndImportSuccessLine() {
         #expect(UIFormatting.atRestModeLabel(.biometric) == "Touch ID")
-        #expect(UIFormatting.atRestModeLabel(.phoneSealed) == "iPhone")
         let record = GitHubAppRecord(
             id: UUID(), appID: "9", alias: "a", atRestMode: .biometric,
             keychainAccount: GitHubAppRecord.legacyBiometricAccount,
@@ -379,12 +394,12 @@ struct UIFormattingTests {
         #expect(UIFormatting.loginHeaderFromRelaySubtitle("gate425 on mini") == "from gate425 on mini")
         #expect(UIFormatting.elevatedHeaderFromPrefix() == "Elevated access requested from")
         #expect(
-            UIFormatting.loginApprovingTitle(ttlHours: 4, owner: "acme")
-                == "Approving opens a 4 h login for acme"
+            UIFormatting.loginApprovingTitle(ttlSeconds: 14400, owner: "acme")
+                == "Approving opens a 14400 s login for acme"
         )
         #expect(
-            UIFormatting.loginApprovingTitleInfisical(ttlHours: 4)
-                == "Approving opens a 4 h login for this identity"
+            UIFormatting.loginApprovingTitleInfisical(ttlSeconds: 14400)
+                == "Approving opens a 14400 s login for this identity"
         )
         #expect(
             UIFormatting.loginAsksForInfisicalToken()
@@ -395,8 +410,8 @@ struct UIFormattingTests {
                 == "Full access of this machine identity (set in Infisical)"
         )
         #expect(
-            UIFormatting.loginApprovingTitleKubernetes(ttlHours: 4)
-                == "Approving opens a 4 h login for this cluster"
+            UIFormatting.loginApprovingTitleKubernetes(ttlSeconds: 14400)
+                == "Approving opens a 14400 s login for this cluster"
         )
         #expect(
             UIFormatting.loginAsksForKubernetesToken()
@@ -446,16 +461,14 @@ struct UIFormattingTests {
             UIFormatting.menuEndGrantTitle(
                 clientName: "Claude Code",
                 owner: "globex-org",
-                remaining: "2h 18m"
-            ) == "End Claude Code · globex-org — 2h 18m"
+                remaining: "8280 s"
+            ) == "End Claude Code · globex-org — 8280 s"
         )
         #expect(
-            UIFormatting.grantTTLPolicyCaption(policyCeilingHours: 8, defaultHours: 4)
-                == "Policy ceiling 8 h; default request TTL 4 h clamped to this range."
+            UIFormatting.grantTTLPolicyCaption(policyCeilingSeconds: 28_800, defaultSeconds: 14_400)
+                == "Policy ceiling 28800 s; default request TTL 14400 s clamped to this range."
         )
-        #expect(UIFormatting.pairedPhonesHeader(count: 2, maximum: 5) == "Paired iPhones (2 of 5)")
         #expect(UIFormatting.mcpToolsCountCaption(2) == "2 tools")
-        #expect(UIFormatting.hoursValueText(6) == "6 h")
     }
 
     @Test func checkedWhenTextTodayAndOtherDayWithFixedCalendar() {
@@ -572,7 +585,7 @@ struct UIFormattingTests {
             UIFormatting.relayReachabilityLabel(.connecting) == "Connecting…"
         )
         let start = Date(timeIntervalSince1970: 1_000_000)
-        #expect(UIFormatting.elapsedTimeText(since: start, now: start.addingTimeInterval(12)) == "12s")
+        #expect(UIFormatting.elapsedTimeText(since: start, now: start.addingTimeInterval(12)) == "12 s")
         #expect(UIFormatting.clockTimeText(
             at: start,
             calendar: {

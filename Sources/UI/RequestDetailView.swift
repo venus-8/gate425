@@ -82,6 +82,9 @@ struct RequestDetailContent: View {
             headerSummary
             servedLine
             scopeCard
+            if !request.infisicalLocations.isEmpty {
+                infisicalLocationsCard
+            }
             if let reason = request.reason, !reason.isEmpty {
                 reasonBlock(reason)
             }
@@ -113,6 +116,25 @@ struct RequestDetailContent: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var infisicalLocationsCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            Text("Requested Infisical secrets")
+                .font(Theme.Typography.labelSM)
+                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            Text(request.infisicalLocations.map { location in
+                "\(location.projectID) · \(location.environment) · \(location.secretPath) · \(location.secretName)"
+            }.joined(separator: "\n"))
+            .font(Theme.Typography.monoSM)
+            .foregroundStyle(Theme.Colors.onSurface)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+        }
+        .padding(Theme.Spacing.gutterLG)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.card)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
     }
 
     private var headerSummary: some View {

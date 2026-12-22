@@ -4,33 +4,10 @@ import Security
 import Testing
 @testable import Gate425
 
-/// Rename of an Infisical identity, Kubernetes cluster or wallet: the alias moves in the sealed
+/// Rename of an Infisical identity or Kubernetes cluster: the alias moves in the sealed
 /// blob and the UserDefaults record together, under one Touch ID, with the secret untouched.
 @MainActor
 struct CredentialRenameTests {
-    @Test func failedWalletRenameLeavesAliasAndMnemonicReadable() async throws {
-        let suite = "wallet-rename-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let rows = WalletStore(defaults: defaults)
-        let store = RenameKeyStore()
-        let source = KeychainWalletSecretSource(store: store)
-        let importer = WalletImporter(
-            secretSource: source, walletStore: rows, biometryAvailable: { true },
-            confirmWithBiometry: { VaultAuthorization(context: LAContext()) }, endWalletGrants: {}
-        )
-        let record = try await importer.importWallet(alias: "original", phrase: WalletTests.abandonPhrase)
-        store.failStores = true
-        await #expect(throws: VaultError.keychain(errSecIO)) {
-            try await importer.renameWallet(id: record.id, alias: "replacement")
-        }
-        #expect(rows.wallets() == [record])
-        let loaded = try source.load(for: record, authorization: VaultAuthorization(context: LAContext()))
-        defer { loaded.wipeSecret() }
-        #expect(loaded.alias == record.alias)
-        #expect(loaded.mnemonic.hasSameBytes(as: InfisicalFixture.secret(WalletTests.abandonPhrase)))
-    }
-
     // MARK: - Infisical
 
     @Test func infisicalRenameUpdatesBlobAndRecord() async throws {

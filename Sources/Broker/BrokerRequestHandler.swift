@@ -103,36 +103,6 @@ struct BrokerRequestHandler: AgentRequestHandling {
             case .failure(let failure):
                 return .failure(id: request.id, code: failure.code, message: failure.message)
             }
-#if !GATE425_STORE
-        case AgentOp.walletAddress:
-            let arguments: ValidatedWalletAddressArguments
-            do {
-                arguments = try ValidatedWalletAddressArguments.parse(request.args)
-            } catch {
-                let code = AgentErrorCode(rawValue: error.code) ?? .badRequest
-                return .failure(id: request.id, code: code, message: error.message)
-            }
-            switch await broker.walletAddress(arguments, reason: request.reason, peer: peer) {
-            case .success(let reply):
-                return .success(id: request.id, result: reply.json)
-            case .failure(let failure):
-                return .failure(id: request.id, code: failure.code, message: failure.message)
-            }
-        case AgentOp.walletSend:
-            let arguments: ValidatedWalletSendArguments
-            do {
-                arguments = try ValidatedWalletSendArguments.parse(request.args)
-            } catch {
-                let code = AgentErrorCode(rawValue: error.code) ?? .badRequest
-                return .failure(id: request.id, code: code, message: error.message)
-            }
-            switch await broker.walletSend(arguments, reason: request.reason, peer: peer) {
-            case .success(let reply):
-                return .success(id: request.id, result: reply.json)
-            case .failure(let failure):
-                return .failure(id: request.id, code: failure.code, message: failure.message)
-            }
-#endif
         case AgentOp.kvEnv:
             let arguments: ValidatedKVEnvArguments
             do {

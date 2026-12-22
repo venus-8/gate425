@@ -5,7 +5,7 @@ import Testing
 @testable import Gate425
 
 /// Several GitHub Apps in the vault — the list, per-App keychain items, one Touch ID context
-/// loading every biometric App, per-App JWTs, key metadata, the one-seal rule, and the migration
+/// loading every biometric App, per-App JWTs, key metadata, the import route, and the migration
 /// of the single App of before without any keychain read. In-memory stores (`VaultRig`).
 @MainActor
 struct GitHubAppsTests {
@@ -53,7 +53,7 @@ struct GitHubAppsTests {
         let rig = VaultRig(biometry: true, clock: { Self.now })
         let first = try await rig.vault.importKey(pem: KeyFixture.pemSecret(), appID: "11", alias: nil, authorization: Self.touchID())
         let second = try await rig.vault.importKey(pem: Self.pem(Self.secondKey), appID: "22", alias: nil, authorization: Self.touchID())
-        #expect(await rig.vault.keyState() == .biometricLocked)
+        #expect(await rig.vault.isKeyLoaded == false)
         let readsBefore = rig.biometricStore.loadCalls
 
         let authorization = Self.touchID()
@@ -62,7 +62,6 @@ struct GitHubAppsTests {
         #expect(authorization.isInvalidated)
         #expect(Array(rig.biometricStore.loadedAccounts.dropFirst(readsBefore)) == [first.keychainAccount, second.keychainAccount])
         #expect(await rig.vault.isKeyLoaded)
-        #expect(await rig.vault.keyState() == .loaded)
         for (app, der) in [(first, KeyFixture.rsa2048), (second, Self.secondKey)] {
             let parts = try await rig.vault.appJWT(for: app.id).split(separator: ".").map(String.init)
             try #require(parts.count == 3)
@@ -133,7 +132,7 @@ struct GitHubAppsTests {
         )
         for (appID, alias) in [("33", "22"), ("33", "11"), ("22", "another")] {
             await #expect(throws: GitHubAppListError.ambiguousSelector) {
-                try await rig.vault.checkImportTarget(appID: appID, alias: alias, replacing: nil, mode: .phoneSealed)
+                try await rig.vault.checkImportTarget(appID: appID, alias: alias, replacing: nil)
             }
             let pem = KeyFixture.pemSecret()
             await #expect(throws: GitHubAppListError.ambiguousSelector) {
@@ -184,45 +183,32 @@ struct GitHubAppsTests {
         await #expect(throws: GitHubAppListError.unknownApp) { try await rig.vault.removeApp(id: first.id) }
     }
 
-    // MARK: - One seal
+    // MARK: - Import route
 
-    @Test func aSecondPhoneSealedAppIsRefusedBeforeThePhoneIsAsked() async throws {
-        let rig = VaultRig(biometry: false)
-        let phone = FakePhone()
-        let first = try await rig.importer(phone: phone).importKey(pem: KeyFixture.pemSecret(), appID: "7", alias: nil)
-        #expect(phone.grantContexts.count == 1)
-
-        let pem = KeyFixture.pemSecret()
-        await #expect(throws: GitHubAppListError.phoneSealedAppExists) {
-            try await rig.importer(phone: phone).importKey(pem: pem, appID: "8", alias: nil)
-        }
-        #expect(pem.isZeroed)
-        #expect(phone.grantContexts.count == 1, "the phone is not asked for an import that would be refused")
-        #expect(phone.enrolled.count == 1)
-        #expect(await rig.vault.apps() == [first])
-
-        // The phone-sealed App itself can still be re-imported (a rotation).
-        let rotated = try await rig.importer(phone: phone).importKey(pem: Self.pem(Self.secondKey), appID: "7", alias: nil)
-        #expect(rotated.id == first.id)
-        #expect(rig.sealed.accounts == [first.keychainAccount])
+    @Test func touchIDMacImportsABiometricApp() async throws {
+        let rig = VaultRig(biometry: true)
+        try await rig.importer().importKey(pem: KeyFixture.pemSecret(), appID: "7", alias: "app")
+        #expect(rig.biometricConfirmations.value == 1)
+        #expect(rig.biometricStore.stored == KeyFixture.rsa2048)
+        #expect(rig.configStore.apps().map(\.atRestMode) == [.biometric])
+        #expect(rig.endAllCount.value == 1)
     }
 
-    @Test func aBiometricImportKeepsTheSealOfAnotherApp() async throws {
-        let rig = VaultRig(biometry: true, prepare: { defaults, _, sealed in
-            Self.seedLegacy(defaults, appID: "7", slug: "sealed-app", mode: "phone-sealed")
-            sealed.seed(Data([1, 2, 3]), account: GitHubAppRecord.legacyPhoneSealedAccount)
-        })
-        let phone = FakePhone()
-        _ = try await rig.importer(phone: phone).importKey(pem: KeyFixture.pemSecret(), appID: "9", alias: nil)
-        #expect(phone.removed.isEmpty, "the phone-sealed App still needs its K")
-        #expect(await rig.vault.apps().map(\.atRestMode) == [.phoneSealed, .biometric])
-        #expect(rig.sealed.accounts == [GitHubAppRecord.legacyPhoneSealedAccount])
+    @Test func macWithoutTouchIDRefusesTheImportWithNoBiometry() async {
+        let rig = VaultRig(biometry: false)
+        let pem = KeyFixture.pemSecret()
+        await #expect(throws: VaultError.noBiometry) {
+            try await rig.importer().importKey(pem: pem, appID: "7", alias: "app")
+        }
+        #expect(pem.isZeroed)
+        #expect(rig.biometricStore.stored == nil)
+        #expect(rig.biometricConfirmations.value == 0)
     }
 
     // MARK: - Migration
 
     @Test func theLegacyBiometricAppBecomesAppOneWithoutAKeychainRead() async throws {
-        let rig = VaultRig(biometry: true, prepare: { defaults, store, _ in
+        let rig = VaultRig(biometry: true, prepare: { defaults, store in
             Self.seedLegacy(defaults, appID: "1234567", slug: "app-one", mode: nil)
             store.seed(KeyFixture.rsa2048, account: GitHubAppRecord.legacyBiometricAccount)
         })
@@ -238,13 +224,12 @@ struct GitHubAppsTests {
         #expect(app.keyBits == nil)
         #expect(app.keyImportedAt == nil)
         #expect(rig.biometricStore.loadCalls == 0, "no key read at migration")
-        #expect(rig.sealed.loadCalls == 0)
         #expect(rig.defaults.object(forKey: VaultConfigStore.legacyAppIDKey) == nil)
         #expect(rig.defaults.object(forKey: VaultConfigStore.legacySlugKey) == nil)
         #expect(rig.defaults.object(forKey: VaultConfigStore.legacyAtRestModeKey) == nil)
         #expect(await rig.vault.isConfigured())
-        #expect(await rig.vault.keyState() == .biometricLocked)
-        #expect(rig.biometricStore.loadCalls == 0, "configured/keyState read no key")
+        #expect(await rig.vault.isKeyLoaded == false)
+        #expect(rig.biometricStore.loadCalls == 0, "configured read no key")
 
         // The first unlock reads the legacy item and fills the metadata.
         try await rig.vault.load(authorization: Self.touchID())
@@ -256,17 +241,12 @@ struct GitHubAppsTests {
         #expect(filled.id == app.id)
     }
 
-    @Test func theLegacyPhoneSealedAppMigratesToItsSealedItem() async throws {
-        let rig = VaultRig(biometry: false, prepare: { defaults, _, sealed in
+    @Test func aLegacyAppOfAnUnknownAtRestModeIsNotMigrated() async throws {
+        let rig = VaultRig(biometry: true, prepare: { defaults, _ in
             Self.seedLegacy(defaults, appID: "42", slug: "app", mode: "phone-sealed")
-            sealed.seed(Data([9, 9, 9]), account: GitHubAppRecord.legacyPhoneSealedAccount)
         })
-        let app = try #require(await rig.vault.apps().first)
-        #expect(app.atRestMode == .phoneSealed)
-        #expect(app.keychainAccount == "github-app-private-key.phone-sealed")
-        #expect(rig.sealed.loadCalls == 0)
+        #expect(await rig.vault.apps().isEmpty)
         #expect(rig.biometricStore.loadCalls == 0)
-        #expect(await rig.vault.keyState() == .phoneSealedLocked)
     }
 
     @Test func migrationHappensOnceAndOnlyWhenAnAppWasConfigured() async throws {
@@ -274,7 +254,7 @@ struct GitHubAppsTests {
         #expect(await fresh.vault.apps().isEmpty)
         #expect(fresh.defaults.object(forKey: VaultConfigStore.appsKey) == nil, "nothing written without a legacy App")
 
-        let rig = VaultRig(biometry: true, prepare: { defaults, _, _ in
+        let rig = VaultRig(biometry: true, prepare: { defaults, _ in
             Self.seedLegacy(defaults, appID: "5", slug: nil, mode: nil)
         })
         let app = try #require(await rig.vault.apps().first)
@@ -293,10 +273,32 @@ struct GitHubAppsTests {
         let good = GitHubAppRecord(id: UUID(), appID: "1", alias: "ok", atRestMode: .biometric, keychainAccount: "github-app-private-key.a")
         let badID = GitHubAppRecord(id: UUID(), appID: "1x", alias: nil, atRestMode: .biometric, keychainAccount: "github-app-private-key.b")
         let foreignAccount = GitHubAppRecord(id: UUID(), appID: "2", alias: nil, atRestMode: .biometric, keychainAccount: "some-other-item")
-        let sameAccount = GitHubAppRecord(id: UUID(), appID: "3", alias: nil, atRestMode: .phoneSealed, keychainAccount: "github-app-private-key.a")
+        let sameAccount = GitHubAppRecord(id: UUID(), appID: "3", alias: nil, atRestMode: .biometric, keychainAccount: "github-app-private-key.a")
         let sameAppID = GitHubAppRecord(id: UUID(), appID: "1", alias: nil, atRestMode: .biometric, keychainAccount: "github-app-private-key.c")
         store.saveApps([good, badID, foreignAccount, sameAccount, sameAppID])
         #expect(store.apps() == [good])
+    }
+
+    @Test func aStoredRecordOfARetiredAtRestModeIsLeftOutAndRewrittenAwayByTheNextSave() throws {
+        let suite = "gate425-apps-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = VaultConfigStore(defaults: defaults)
+        let good = GitHubAppRecord(id: UUID(), appID: "1", alias: nil, atRestMode: .biometric, keychainAccount: "github-app-private-key.a")
+        let old = GitHubAppRecord(id: UUID(), appID: "2", alias: nil, atRestMode: .biometric, keychainAccount: "github-app-private-key.b")
+        let encoded = try JSONEncoder().encode([good, old])
+        let retired = String(decoding: encoded, as: UTF8.self)
+            .replacingOccurrences(of: "\"biometric\"", with: "\"phone-sealed\"")
+        let parts = retired.components(separatedBy: "\"phone-sealed\"")
+        // Only the second record carries the retired mode.
+        let stored = parts[0] + "\"biometric\"" + parts[1] + "\"phone-sealed\"" + parts[2]
+        defaults.set(Data(stored.utf8), forKey: VaultConfigStore.appsKey)
+
+        #expect(store.apps() == [good])
+        #expect(String(decoding: defaults.data(forKey: VaultConfigStore.appsKey) ?? Data(), as: UTF8.self).contains("phone-sealed"),
+                "reading rewrites nothing")
+        store.saveApps(store.apps())
+        #expect(String(decoding: defaults.data(forKey: VaultConfigStore.appsKey) ?? Data(), as: UTF8.self).contains("phone-sealed") == false)
     }
 
     // MARK: - Fixtures

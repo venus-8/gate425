@@ -6,7 +6,7 @@ import Foundation
 // version `v`, in both directions, so a future `v: 2` can be told apart from a malformed `v: 1`
 // instead of being half-understood.
 //
-//   request  {"v":1,"id":"…","op":"ping","args":{…},"reason":"…","client":"…"}
+//   request  {"v":1,"id":"…","op":"ping","args":{…},"reason":"…","client":"…","delivery":"file"}
 //   success  {"v":1,"id":"…","ok":true,"result":…}
 //   failure  {"v":1,"id":"…","ok":false,"error":{"code":"…","message":"…"}}
 //
@@ -24,7 +24,7 @@ enum AgentProtocol {
 /// own. Stable strings: an agent keys on them, so a code is never renamed — only added.
 ///
 /// Exit numbers that stay unused, for codes that were not ported: 3 `db_not_open`, 10 `locked`,
-/// 17 `phone_not_delivered`, 18 `write_not_granted`, 19 `read_only`, 20 `ssh_agent_disabled`,
+/// 17 (retired), 18 `write_not_granted`, 19 `read_only`, 20 `ssh_agent_disabled`,
 /// 22 `ssh_socket_unavailable`, 23 `ssh_no_marked_keys`. 21 was already unused.
 enum AgentErrorCode: String, Codable, Sendable, CaseIterable {
     case appNotRunning = "app_not_running"
@@ -99,13 +99,17 @@ struct AgentRequest: Codable, Sendable, Equatable {
     /// What the caller called itself. UNTRUSTED and display only: the grant is keyed by the
     /// client identity the app derives from the process chain, never by this.
     let client: String?
+    /// `"file"` asks the app to write the minted token to files and answer with paths; absent
+    /// means inline. Read by the app on the agent's Mac and never forwarded to a paired gate.
+    let delivery: String?
 
     init(
         id: String = UUID().uuidString,
         op: String,
         args: [String: AgentJSON]? = nil,
         reason: String? = nil,
-        client: String? = nil
+        client: String? = nil,
+        delivery: String? = nil
     ) {
         self.v = AgentProtocol.version
         self.id = id
@@ -113,11 +117,17 @@ struct AgentRequest: Codable, Sendable, Equatable {
         self.args = args
         self.reason = reason
         self.client = client
+        self.delivery = delivery
     }
 
     /// The same request carrying the caller's self-description.
     func withClient(_ client: String?) -> AgentRequest {
-        AgentRequest(id: id, op: op, args: args, reason: reason, client: client)
+        AgentRequest(id: id, op: op, args: args, reason: reason, client: client, delivery: delivery)
+    }
+
+    /// The same request with another `delivery`.
+    func withDelivery(_ delivery: String?) -> AgentRequest {
+        AgentRequest(id: id, op: op, args: args, reason: reason, client: client, delivery: delivery)
     }
 }
 
@@ -150,12 +160,12 @@ struct AgentResponse: Codable, Sendable, Equatable {
 ///   status         no args                     → the caller's grants, no tokens
 ///   catalog        no args                     → client kind, TTL bounds, normal tier, elevated_when, apps (no keys),
 /// kv[{name,uid,keys}] (key names, never values)
-///   github_token   owner, repo? XOR repos?, permissions?, ttl_hours?, app?
+///   github_token   owner, repo? XOR repos?, permissions?, ttl_seconds?, app?
 ///                  `reason` is the request's top-level field, not an arg
 ///                  → {token, expires_at, repositories, permissions, grant_expires_at}
 ///                  MCP requires non-empty `permissions` or a known `preset` (expanded before
 ///                  the channel); CLI may omit `--permission`.
-///   infisical_token identity?, ttl_hours?, reason
+///   infisical_token identity?, ttl_seconds?, reason
 ///                  → {token, expires_at, grant_expires_at, identity, host}
 ///   infisical_secrets identity, items[{name,secret_name,project_id,environment,secret_path}]
 ///                  → {secrets:{name:value}} or {missing:[…]}; not an MCP tool
@@ -180,8 +190,6 @@ enum AgentOp {
         case infisicalSecrets = "infisical_secrets"
         case kubernetesToken = "kubernetes_token"
         case awsCredential = "aws_credential"
-        case walletAddress = "wallet_address"
-        case walletSend = "wallet_send"
         case kvEnv = "kv_env"
         case repositories
     }
@@ -194,15 +202,13 @@ enum AgentOp {
     static let infisicalSecrets = Case.infisicalSecrets.rawValue
     static let kubernetesToken = Case.kubernetesToken.rawValue
     static let awsCredential = Case.awsCredential.rawValue
-    static let walletAddress = Case.walletAddress.rawValue
-    static let walletSend = Case.walletSend.rawValue
     static let kvEnv = Case.kvEnv.rawValue
     static let repositories = Case.repositories.rawValue
 
     static let known: Set<String> = Set([
         ping, status, catalog, githubToken, infisicalToken, infisicalSecrets, kubernetesToken,
         awsCredential, kvEnv, repositories,
-    ]).union(WalletBuild.enabled ? [walletAddress, walletSend] : [])
+    ])
 
     /// Success `result` for `ping`: `{"version": <AgentProtocol.version>}`.
     static let pingResult: AgentJSON = .object([

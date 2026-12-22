@@ -8,15 +8,6 @@ struct MCPTokenFileDeliveryTests {
     private static let fakeToken = "ghs_FIXEDFAKETOKEN115ABCDEFGH"
     private static let expiresAt = Date(timeIntervalSince1970: 4_102_444_800) // 2100-01-01T00:00:00Z
 
-    @Test func defaultRootIsUnderRealHomeCaches() throws {
-        let entry = try #require(getpwuid(getuid()))
-        let home = String(cString: try #require(entry.pointee.pw_dir))
-        let root = MCPTokenFileDelivery().root
-        #expect(root.path == home + "/Library/Caches/gate425-tokens")
-        #expect(!root.path.contains("/Containers/"))
-        #expect(!root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-    }
-
     @Test func directoryIs0700AndFilesAre0600() throws {
         let root = Self.tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -88,7 +79,7 @@ struct MCPTokenFileDeliveryTests {
         #expect(reads.incomplete == 0)
         #expect(firstErrors + secondErrors == 0)
         #expect(try Self.posixMode(at: path) == 0o600)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [path.lastPathComponent])
+        #expect(try Self.tokenNames(in: root) == [path.lastPathComponent])
     }
 
     @Test func failedPublicationLeavesDestinationAndRemovesStagingFile() throws {
@@ -113,12 +104,13 @@ struct MCPTokenFileDeliveryTests {
             )
         }
         #expect(try Data(contentsOf: marker) == markerBytes)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [name])
+        #expect(try Self.tokenNames(in: root) == [name])
     }
 
     @Test func replacementDoesNotFollowDestinationSymlink() throws {
         let parent = Self.tempRoot()
         defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         let root = parent.appendingPathComponent("delivery", isDirectory: true)
         let delivery = MCPTokenFileDelivery(root: root)
         try delivery.ensureDirectory()
@@ -165,7 +157,7 @@ struct MCPTokenFileDeliveryTests {
             #expect(usage["curl"] != nil)
             if case .string(let gh) = usage["gh"] {
                 #expect(gh.hasPrefix("GH_TOKEN=\"$(cat "))
-                #expect(gh.contains(".token)"))
+                #expect(gh.contains(".token')"))
                 #expect(gh.hasSuffix("\" gh <args>"))
             } else {
                 Issue.record("usage.gh missing")
@@ -193,7 +185,7 @@ struct MCPTokenFileDeliveryTests {
         )
         #expect(paths.gitConfigFile == nil)
         #expect(paths.curlHeaderFile == nil)
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        let names = try Self.tokenNames(in: root)
         #expect(names == [paths.tokenFile.lastPathComponent])
         #expect(names[0].hasSuffix(".token"))
 
@@ -266,7 +258,7 @@ struct MCPTokenFileDeliveryTests {
         } else {
             Issue.record("usage missing")
         }
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        let names = try Self.tokenNames(in: root)
         #expect(names.count == 1)
         #expect(names[0].hasSuffix(".kubeconfig"))
     }
@@ -351,6 +343,176 @@ struct MCPTokenFileDeliveryTests {
         #expect(FileManager.default.fileExists(atPath: futureStaging.path))
     }
 
+    @Test func purgeLeavesEveryFileGate425DidNotWrite() throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delivery = MCPTokenFileDelivery(root: root)
+        try delivery.ensureDirectory()
+        let foreign = [
+            "1000-notes.txt",
+            "1000-notes.token",
+            "1000-abcdefabcdef.pem",
+            "1000-abcdefabcdef.token.bak",
+            "1000-staging-notes.tmp",
+            "notes.token",
+            ".1000-abcdefabcdef.token",
+        ]
+        for name in foreign {
+            try Data("mine".utf8).write(to: root.appendingPathComponent(name))
+        }
+        // A directory with one of gate425's names is never removed, recursively or not.
+        let folder = root.appendingPathComponent("1000-abcdefabcdef.kubeconfig", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("mine".utf8).write(to: folder.appendingPathComponent("inside"))
+        let ours = root.appendingPathComponent("1000-abcdefabcdef.curl")
+        try Data("past".utf8).write(to: ours)
+
+        delivery.purgeExpired(now: Date(timeIntervalSince1970: 2_000))
+        delivery.removeAll()
+
+        #expect(!FileManager.default.fileExists(atPath: ours.path))
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        #expect(Set(left) == Set(foreign + [folder.lastPathComponent, ".gitignore"]))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("inside").path))
+    }
+
+    @Test func purgeDoesNotFollowASymlinkedRoot() throws {
+        let parent = Self.tempRoot()
+        let target = parent.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let kept = target.appendingPathComponent("1000-abcdefabcdef.token")
+        try Data("past".utf8).write(to: kept)
+        let link = parent.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "target")
+
+        MCPTokenFileDelivery(root: link).removeAll()
+
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    @Test func theDirectoryIsIgnoredByGitAndPurgeKeepsTheIgnoreFile() throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delivery = MCPTokenFileDelivery(root: root)
+        _ = try delivery.write(
+            token: Self.fakeToken,
+            expiresAt: Date(timeIntervalSince1970: 1_000),
+            fingerprint: TokenFingerprint.of(Self.fakeToken)
+        )
+        let ignore = root.appendingPathComponent(".gitignore")
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "*\n")
+
+        delivery.purgeExpired(now: Date(timeIntervalSince1970: 2_000))
+        #expect(try Self.tokenNames(in: root).isEmpty)
+        delivery.removeAll()
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "*\n")
+    }
+
+    @Test func anExistingIgnoreFileIsNotRewrittenAndAMissingOneIsRestored() throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delivery = MCPTokenFileDelivery(root: root)
+        try delivery.prepare()
+        let ignore = root.appendingPathComponent(".gitignore")
+        try Data("mine\n".utf8).write(to: ignore)
+        try delivery.prepare()
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "mine\n")
+
+        // A directory left by an earlier build, or a deleted file, gets one again.
+        try FileManager.default.removeItem(at: ignore)
+        try delivery.prepare()
+        #expect(try String(contentsOf: ignore, encoding: .utf8) == "*\n")
+    }
+
+    @Test func prepareLeavesNoProbeFileBehind() throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delivery = MCPTokenFileDelivery(root: root)
+        try delivery.prepare()
+        try delivery.prepare()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [".gitignore"])
+    }
+
+    /// `KUBECONFIG` splits on `:`, the flag takes one path.
+    @Test func kubectlUsagePassesAPathWithAColonAsOneFile() throws {
+        let parent = Self.tempRoot()
+        let chosen = parent.appendingPathComponent("a:b c", isDirectory: true)
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let delivery = MCPTokenFileDelivery(root: chosen.appendingPathComponent("gate425-tokens"))
+        let rewritten = try delivery.deliverKubernetesKubeconfigReply(
+            from: .object([
+                "token": .string("eyJfake.k8s.sa.FIXEDTOKENCOLON509"),
+                "server": .string("https://k8s.example:6443"),
+                "ca_data": .string("Y2E="),
+                "context": .string("prod"),
+                "expires_at": .string(Self.expiresAt.formatted(.iso8601)),
+            ]),
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        guard case .object(let object) = rewritten,
+              case .string(let file)? = object["kubeconfig_file"],
+              case .object(let usage)? = object["usage"],
+              case .string(let kubectl)? = usage["kubectl"]
+        else {
+            Issue.record("expected kubeconfig_file and usage")
+            return
+        }
+        #expect(file.contains("a:b c"))
+        #expect(kubectl == "kubectl --kubeconfig \(MCPTokenFileDelivery.shellQuoted(file)) …")
+    }
+
+    @Test func theParentFolderIsNeverCreated() throws {
+        let parent = Self.tempRoot()
+        let delivery = MCPTokenFileDelivery(root: parent.appendingPathComponent("gate425-tokens"))
+        #expect(throws: AgentCallError.self) { try delivery.prepare() }
+        #expect(!FileManager.default.fileExists(atPath: parent.path))
+    }
+
+    @Test func usagePathsAreOneShellWordEach() throws {
+        let parent = Self.tempRoot()
+        let chosen = parent.appendingPathComponent("Vadim's token folder $HOME", isDirectory: true)
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let delivery = MCPTokenFileDelivery(root: chosen.appendingPathComponent("gate425-tokens"))
+        let rewritten = try delivery.deliverFileReply(
+            from: Self.inlineResult(token: Self.fakeToken, expiresAt: Self.expiresAt),
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        guard case .object(let object) = rewritten,
+              case .object(let usage)? = object["usage"],
+              case .string(let tokenFile)? = object["token_file"],
+              case .string(let gitFile)? = object["git_config_file"],
+              case .string(let curlFile)? = object["curl_header_file"],
+              case .string(let git)? = usage["git"],
+              case .string(let gh)? = usage["gh"],
+              case .string(let curl)? = usage["curl"]
+        else {
+            Issue.record("expected paths and usage")
+            return
+        }
+        let quoted = MCPTokenFileDelivery.shellQuoted
+        #expect(git == "git -c include.path=\(quoted(gitFile)) <git args>")
+        #expect(gh == "GH_TOKEN=\"$(cat \(quoted(tokenFile)))\" gh <args>")
+        #expect(curl == "curl -H @\(quoted(curlFile)) <url>")
+        #expect(try Self.shell("cat \(quoted(tokenFile))") == Self.fakeToken)
+        #expect(try Self.shell("printf %s \"$(cat \(quoted(tokenFile)))\"") == Self.fakeToken)
+        #expect(try Self.shell("printf %s @\(quoted(curlFile))") == "@" + curlFile)
+    }
+
+    private static func shell(_ command: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
     @Test func unwritableDirectoryYieldsDeliveryFailedWithoutTokenInMessage() throws {
         let parent = Self.tempRoot()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -417,39 +579,47 @@ struct MCPTokenFileDeliveryTests {
         #expect(names.isEmpty)
     }
 
-    @Test func mcpFileDeliveryOmitsTokenFromToolText() throws {
-        let root = Self.tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let expires = "2100-01-01T00:00:00Z"
-        let server = Gate425MCPServer(
-            versionLine: "gate425 test",
-            tokenFiles: MCPTokenFileDelivery(root: root),
-            now: { Date(timeIntervalSince1970: 1_000) }
-        ) { _, _ in
-            .object([
-                "token": .string(Self.fakeToken),
-                "expires_at": .string(expires),
-                "repositories": .array([.string("gate425")]),
-                "permissions": .object(["contents": .string("read")]),
-                "grant_expires_at": .string("2100-01-01T04:00:00Z"),
-            ])
+    @Test func mcpFileDeliveryIsAskedOfTheAppAndItsPathsPassThrough() throws {
+        let reply: AgentJSON = .object([
+            "token_file": .string("/Users/someone/tokens/gate425-tokens/4102444800-abcdefabcdef.token"),
+            "expires_at": .string("2100-01-01T00:00:00Z"),
+        ])
+        var seen: AgentRequest?
+        let server = Gate425MCPServer(versionLine: "gate425 test") { request, _ in
+            seen = request
+            return reply
         }
-        let response = try Self.json(server.handle(
+        let line = server.handle(
             #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_token","arguments":{"owner":"o","permissions":{"contents":"read"},"reason":"r","delivery":"file"}}}"#
-        ))
-        let result = try #require(response["result"] as? [String: Any])
-        #expect(result["isError"] as? Bool == false)
-        let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(!MCPTokenFileDelivery.replyContainsTokenMaterial(text, token: Self.fakeToken))
-        #expect(text.contains("token_file"))
-        #expect(text.contains("git_config_file"))
-        #expect(text.contains("curl_header_file"))
-        #expect(text.contains("usage"))
-        #expect(text.contains("include.path="))
-        #expect(text.contains("curl -H @"))
-        #expect(text.contains("GH_TOKEN="))
-        #expect(text.contains("$(cat "))
-        #expect(text.contains(" gh <args>"))
+        )
+        #expect(seen?.delivery == "file")
+        #expect(seen?.args?["delivery"] == nil)
+        #expect(try Self.toolText(line) == Gate425MCPCodec.text(of: reply))
+    }
+
+    /// An app older than the tool ignores `delivery` and answers with the token.
+    @Test func mcpFileDeliveryRefusesAReplyThatStillHoldsAToken() throws {
+        for name in ["github_token", "infisical_token", "kubernetes_token"] {
+            let server = Gate425MCPServer(versionLine: "t") { _, _ in
+                Self.inlineResult(token: Self.fakeToken, expiresAt: Self.expiresAt)
+            }
+            let owner = name == "github_token" ? #""owner":"o","permissions":{"contents":"read"},"# : ""
+            let response = try Self.json(server.handle(
+                #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(name)","arguments":{\#(owner)"reason":"r","delivery":"file"}}}"#
+            ))
+            let result = try #require(response["result"] as? [String: Any])
+            #expect(result["isError"] as? Bool == true, "\(name)")
+            let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+            #expect(text.contains("delivery_failed"))
+            #expect(!MCPTokenFileDelivery.replyContainsTokenMaterial(text, token: Self.fakeToken))
+        }
+    }
+
+    @Test func aReplyWithPathsAndATokenIsStillRefused() {
+        let both: AgentJSON = .object(["token": .string(Self.fakeToken), "token_file": .string("/x")])
+        #expect(throws: AgentCallError.self) {
+            try TokenFileReply.verified(both, op: AgentOp.githubToken)
+        }
     }
 
     @Test func mcpInlineAndAbsentDeliveryMatchTodaysReply() throws {
@@ -476,51 +646,21 @@ struct MCPTokenFileDeliveryTests {
         #expect(absentText.contains(Self.fakeToken))
     }
 
-    @Test func mcpDocumentsDeliveryOnToolsListAndInitialize() throws {
+    @Test func mcpToolsListKeepsTheFileDeliveryCommands() throws {
         let server = Gate425MCPServer(versionLine: "t") { _, _ in .null }
         let list = try Self.json(server.handle(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         let token = try #require(tools.first { ($0["name"] as? String) == "github_token" })
         let props = try #require((token["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        #expect(props["delivery"] != nil)
-        let deliveryDescription = try #require((props["delivery"] as? [String: Any])?["description"] as? String)
+        let delivery = try #require((props["delivery"] as? [String: Any])?["description"] as? String)
         let tokenDescription = try #require(token["description"] as? String)
-        #expect(tokenDescription.contains("delivery"))
-        #expect(tokenDescription.contains("file"))
-        #expect(tokenDescription.contains("gh"))
-        #expect(tokenDescription.contains("GH_TOKEN="))
-        // First sentence must require delivery=file and must not train inline by leading with a token return.
-        let githubFirstSentence = String(tokenDescription.prefix(while: { $0 != "." }))
-        #expect(githubFirstSentence.contains("delivery=file"))
-        #expect(!githubFirstSentence.localizedCaseInsensitiveContains("returns"))
-        #expect(!githubFirstSentence.localizedCaseInsensitiveContains("token"))
-        let catalog = try #require(tools.first { ($0["name"] as? String) == "catalog" })
-        let catalogDescription = try #require(catalog["description"] as? String)
-        #expect(catalogDescription.contains("delivery=file"))
-        #expect(catalogDescription.contains("GH_TOKEN="))
-
-        let initResponse = try Self.json(server.handle(
-            #"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"t","version":"1"}}}"#
-        ))
-        let instructions = try #require((initResponse["result"] as? [String: Any])?["instructions"] as? String)
-        #expect(instructions.contains("delivery"))
-        #expect(instructions.contains("file"))
-        #expect(instructions.contains("GH_TOKEN"))
-
-        let agentFacing = [instructions, catalogDescription, tokenDescription, deliveryDescription]
-            + tools.compactMap { $0["description"] as? String }
-            + tools.flatMap { tool -> [String] in
-                guard let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any] else {
-                    return []
-                }
-                return properties.values.compactMap { ($0 as? [String: Any])?["description"] as? String }
-            }
-        for text in agentFacing {
-            #expect(!text.localizedCaseInsensitiveContains("gh has no file-based auth"))
-            #expect(!text.localizedCaseInsensitiveContains("gh still needs"))
-            #expect(!text.localizedCaseInsensitiveContains("gh needs delivery=inline"))
-            #expect(!text.localizedCaseInsensitiveContains("gh needs inline"))
-        }
+        #expect(tokenDescription.contains("GH_TOKEN=\"$(cat <token_file>)\" gh"))
+        #expect(delivery.hasPrefix("inline|file."))
+        #expect(delivery.contains("git -c include.path=<git_config_file>"))
+        #expect(delivery.contains("curl -H @<curl_header_file>"))
+        let kubernetes = try #require(tools.first { ($0["name"] as? String) == "kubernetes_token" })
+        let kubernetesDescription = try #require(kubernetes["description"] as? String)
+        #expect(kubernetesDescription.contains("kubectl --kubeconfig <kubeconfig_file>"))
     }
 
     @Test func mcpUnknownDeliveryIsBadRequestToolError() throws {
@@ -538,30 +678,6 @@ struct MCPTokenFileDeliveryTests {
         let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
         #expect(text.contains("bad_request"))
         #expect(text.contains("delivery"))
-    }
-
-    @Test func mcpUnwritableRootIsDeliveryFailedToolError() throws {
-        let parent = Self.tempRoot()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: parent) }
-        let blocked = parent.appendingPathComponent("blocked")
-        try Data("x".utf8).write(to: blocked)
-        let server = Gate425MCPServer(
-            versionLine: "t",
-            tokenFiles: MCPTokenFileDelivery(root: blocked),
-            now: { Date(timeIntervalSince1970: 1_000) }
-        ) { _, _ in
-            Self.inlineResult(token: Self.fakeToken, expiresAt: Self.expiresAt)
-        }
-        let response = try Self.json(server.handle(
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_token","arguments":{"owner":"o","permissions":{"contents":"read"},"reason":"r","delivery":"file"}}}"#
-        ))
-        let result = try #require(response["result"] as? [String: Any])
-        #expect(result["isError"] as? Bool == true)
-        let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(text.contains("delivery_failed"))
-        #expect(text.contains("minted"))
-        #expect(!text.contains(Self.fakeToken))
     }
 
     // MARK: - Helpers
@@ -604,6 +720,11 @@ struct MCPTokenFileDeliveryTests {
     private static func tempRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("gate425-token-tests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Directory entries other than the `.gitignore` every token directory carries.
+    private static func tokenNames(in root: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0 != ".gitignore" }
     }
 
     private static func posixMode(at url: URL) throws -> Int {

@@ -48,7 +48,7 @@ struct LocalBiometryAuthorizer: Authorizer {
             authorization.invalidate()
             return Self.unavailableCodes.contains(errorCode ?? 0) ? .unavailable : .denied
         }
-        return .verified(.biometric(authorization))
+        return .verified(authorization)
     }
 
     /// Biometry became unusable between `canEvaluatePolicy` and the evaluation.

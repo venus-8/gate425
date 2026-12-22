@@ -46,9 +46,15 @@ struct PolicyTests {
         #expect(doc == PolicyDocument.denyAll)
     }
 
+    @Test func overflowingLegacyDurationFailsClosed() {
+        let data = Data(#"{"version":2,"grant":{"default_ttl_hours":9223372036854775807,"max_ttl_hours":24,"elevation_ttl_hours":1,"max_r2_ttl_minutes":720},"normal":{"contents":"write"}}"#.utf8)
+        #expect(PolicyLoader.load(data: data) == .denyAll)
+    }
+
     // MARK: - Effective scope and tier
 
     @Test func namedRepoWithNormalPermissionsIsNormal() {
+        #expect(Self.fixture.grant.defaultTTLSeconds == 14_400, "legacy hour policy decodes to seconds")
         let decision = PolicyEvaluator.evaluate(
             policy: Self.fixture,
             owner: "acme",
@@ -64,6 +70,34 @@ struct PolicyTests {
         #expect(allowance.permissions["contents"] == .write)
         #expect(allowance.ttlHours == 4)
         #expect(allowance.tier == .normal)
+    }
+
+    @Test func secondsPolicyPreservesArbitraryNormalAndElevationDurations() throws {
+        let document = try JSONDecoder().decode(PolicyDocument.self, from: Data(#"{"version":2,"grant":{"default_ttl_seconds":1003,"max_ttl_seconds":8123,"elevation_ttl_seconds":997,"max_r2_ttl_seconds":1007},"normal":{"contents":"read"}}"#.utf8))
+        #expect(document.grant.defaultTTLSeconds == 1_003)
+        #expect(document.grant.maxTTLSeconds == 8_123)
+        #expect(document.grant.elevationTTLSeconds == 997)
+        #expect(document.grant.maxR2TTLSeconds == 1_007)
+
+        let normal = PolicyEvaluator.evaluate(
+            policy: document, owner: "acme", repo: "gate425",
+            requestedPermissions: ["contents": .read], requestedTTLSeconds: 1_001
+        )
+        guard case .allow(let normalAllowance) = normal else {
+            Issue.record("expected normal allow, got \(normal)")
+            return
+        }
+        #expect(normalAllowance.ttlSeconds == 1_001)
+
+        let elevated = PolicyEvaluator.evaluate(
+            policy: document, owner: "acme", repo: nil,
+            requestedPermissions: ["contents": .admin], requestedTTLSeconds: 8_000
+        )
+        guard case .allow(let elevatedAllowance) = elevated else {
+            Issue.record("expected elevated allow, got \(elevated)")
+            return
+        }
+        #expect(elevatedAllowance.ttlSeconds == 997)
     }
 
     @Test func anyOwnerIsAllowed() {

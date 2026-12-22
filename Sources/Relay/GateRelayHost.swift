@@ -3,8 +3,7 @@ import Observation
 
 /// Public Mac-side surface for remote-gate relay pairing and listening.
 ///
-/// Wraps ``GateRelayCoordinator``. Shares the same `approval.macID` UserDefaults key as the phone
-/// path so both listeners advertise one Mac identity.
+/// Wraps ``GateRelayCoordinator``. Keeps the Mac identity in the `approval.macID` UserDefaults key.
 @MainActor
 @Observable
 final class GateRelayHost {
@@ -24,7 +23,7 @@ final class GateRelayHost {
         }()
         let host = Host.current().localizedName ?? "Mac"
         let macName = "gate425 on \(host)"
-        let transport = NWApprovalHost(macID: macID, macName: macName, services: .relay)
+        let transport = NWApprovalHost(macID: macID, macName: macName)
         let coordinator = GateRelayCoordinator(
             transport: transport,
             store: KeychainPairedRelayStore(),

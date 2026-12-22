@@ -139,6 +139,24 @@ struct InfisicalIdentityImporterTests {
         #expect(record.displayHost == "https://app.infisical.com")
     }
 
+    @Test func revealReadsPersistedClientSecretUnderFreshTouchID() async throws {
+        let rig = InfisicalImportRig()
+        let record = try await rig.importer().importIdentity(
+            host: InfisicalIdentityImporter.defaultHost,
+            clientId: "client",
+            clientSecret: InfisicalFixture.secret("saved-secret"),
+            organizationSlug: nil,
+            alias: "prod"
+        )
+        let value = try await rig.importer().revealClientSecret(id: record.id)
+        #expect(value == "saved-secret")
+        #expect(rig.biometricConfirmations == 2)
+        let reread = try KeychainInfisicalSecretSource(store: rig.keyStore)
+            .load(for: record, authorization: VaultAuthorization(context: LAContext()))
+        #expect(!reread.clientSecret.isZeroed)
+        reread.wipeSecret()
+    }
+
     @Test func replaceKeepsIdOverwritesKeychainAndEndsGrants() async throws {
         let rig = InfisicalImportRig()
         let first = try await rig.importer().importIdentity(
@@ -192,6 +210,54 @@ struct InfisicalIdentityImporterTests {
         #expect(rig.biometricConfirmations == 0)
         #expect(rig.keyStore.accounts.isEmpty)
         #expect(rig.endGrantsCount == 0)
+    }
+
+    @Test func replacementKeepsRulesWhenBlankAndAcceptsAnExplicitEmptyList() async throws {
+        let rig = InfisicalImportRig()
+        let rules = #"[{"project_id":"proj","environment":"prod","secret_path":"/app","secret_name":"TOKEN"}]"#
+        let first = try await rig.importer().importIdentity(
+            host: "", clientId: "old", clientSecret: InfisicalFixture.secret("old-secret"),
+            organizationSlug: nil, alias: "source", allowedSecretsJSON: rules
+        )
+        let replaced = try await rig.importer().importIdentity(
+            host: "", clientId: "new", clientSecret: InfisicalFixture.secret("new-secret"),
+            organizationSlug: nil, alias: "source", replacing: first.id
+        )
+        let source = KeychainInfisicalSecretSource(store: rig.keyStore)
+        let loaded = try source.load(for: replaced, authorization: VaultAuthorization(context: LAContext()))
+        defer { loaded.wipeSecret() }
+        #expect(loaded.allowedSecrets == [
+            InfisicalSecretLocation(projectID: "proj", environment: "prod", secretPath: "/app", secretName: "TOKEN"),
+        ])
+        let blob = try loaded.serialize()
+        defer { blob.wipe() }
+        let stored = try blob.withUnsafeBytes { bytes in
+            try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any]
+        }
+        #expect(stored?["restrictedClientSecret"] != nil)
+        #expect(stored?["clientSecret"] == nil)
+        let locked = try await rig.importer().importIdentity(
+            host: "", clientId: "new", clientSecret: InfisicalFixture.secret("new-secret"),
+            organizationSlug: nil, alias: "source", allowedSecretsJSON: "[]", replacing: first.id
+        )
+        let reloaded = try source.load(for: locked, authorization: VaultAuthorization(context: LAContext()))
+        defer { reloaded.wipeSecret() }
+        #expect(reloaded.allowedSecrets == [])
+        #expect(rig.endGrantsCount == 2)
+    }
+
+    @Test func malformedRuleIsRefusedBeforeTouchID() async {
+        let rig = InfisicalImportRig()
+        let secret = InfisicalFixture.secret("sec")
+        await #expect(throws: InfisicalCredential.ValidationError.invalidAllowedSecrets) {
+            try await rig.importer().importIdentity(
+                host: "", clientId: "cid", clientSecret: secret, organizationSlug: nil, alias: nil,
+                allowedSecretsJSON: #"[{"project_id":"proj","environment":"prod","secret_path":"/app/..","secret_name":"TOKEN"}]"#
+            )
+        }
+        #expect(secret.isZeroed)
+        #expect(rig.biometricConfirmations == 0)
+        #expect(rig.keyStore.accounts.isEmpty)
     }
 }
 

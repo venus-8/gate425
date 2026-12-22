@@ -99,7 +99,7 @@ struct SettingsOutlineButton: View {
     }
 }
 
-/// Primary filled action (Pair iPhone…, Seal & Import).
+/// Primary filled action (Seal & Import).
 struct SettingsPrimaryButton: View {
     let title: String
     var systemImage: String? = nil

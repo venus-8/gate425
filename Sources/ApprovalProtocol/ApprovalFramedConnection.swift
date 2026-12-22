@@ -2,12 +2,12 @@ import Foundation
 import Network
 import os
 
-/// An `NWConnection` speaking ``ApprovalFraming``. Shared by the Mac listener side and the phone.
+/// An `NWConnection` speaking ``ApprovalFraming``. Shared by the gate's listener side and the connecting Mac.
 ///
 /// A session connection is TLS-PSK under the per-pair trust key and a pairing
 /// connection is plain TCP on its own listener (``ApprovalTLS``); this class is the framing on top
 /// of either. An accepted connection reports `onReady` only once its handshake completed, so the
-/// Mac sends nothing to, and reads nothing from, a peer that did not prove a paired phone's key.
+/// Mac sends nothing to, and reads nothing from, a peer that did not prove a paired peer's key.
 @MainActor
 final class ApprovalFramedConnection {
     private static let logger = Logger(subsystem: "app.passsumo", category: "approval-wire")
@@ -44,12 +44,11 @@ final class ApprovalFramedConnection {
     /// how a client learns it was removed there. A dropped network fails with a POSIX error instead.
     private(set) var handshakeRefusal: OSStatus?
     /// True when the connection was abandoned because it never became ready within the deadline
-    /// On a real iPhone a PSK refusal ends this way, silently; the approver's
-    /// `HandshakeTimeoutTracker` turns repeated ones into a refusal.
+    /// A PSK refusal can end this way, silently.
     private(set) var handshakeTimedOut = false
     /// How long the connection may take to become ready (`.waiting` is failure at once, below).
     /// Outbound: a Bonjour endpoint whose Mac process restarted (new port) keeps an `NWConnection`
-    /// waiting indefinitely; seen on 2026-10-11 as the phone never reconnecting. Inbound (issue
+    /// waiting indefinitely; seen on 2026-10-11 as a peer never reconnecting. Inbound (issue
     /// ): a peer without the PSK, or one that never finishes the handshake, must not hold a
     /// connection slot.
     private let readyDeadline: TimeInterval
@@ -61,7 +60,7 @@ final class ApprovalFramedConnection {
         self.readyDeadline = handshakeDeadline
     }
 
-    /// An outbound connection: ``ApprovalTLS/phoneParameters(approverID:trustKey:)`` for the
+    /// An outbound connection: ``ApprovalTLS/sessionClientParameters(approverID:trustKey:)`` for the
     /// session, ``ApprovalTLS/pairingParameters()`` for pairing.
     convenience init(
         endpoint: NWEndpoint, parameters: NWParameters,
@@ -70,7 +69,7 @@ final class ApprovalFramedConnection {
         self.init(connection: NWConnection(to: endpoint, using: parameters), handshakeDeadline: readyDeadline)
     }
 
-    /// The TLS server name the peer sent (the phone's approver ID on a session connection), or
+    /// The TLS server name the peer sent (the peer's ID on a session connection), or
     /// `nil`. Meaningful only after `onReady`.
     func peerServerName() -> String? {
         guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else {
@@ -97,7 +96,7 @@ final class ApprovalFramedConnection {
                 case .waiting(let error):
                     // Terminal (`.waiting`):
                     // waiting never helps (a TLS-PSK handshake refused for a wrong key lands here
-                    // too); retry policy lives above the transport (`ApproverModel`).
+                    // too); retry policy lives above the transport.
                     Self.logger.notice("connection waiting: \(String(describing: error), privacy: .public); treating as failed")
                     self.noteHandshakeRefusal(error)
                     self.close()
@@ -125,16 +124,6 @@ final class ApprovalFramedConnection {
             return
         }
         connection.send(content: frame, completion: .contentProcessed { _ in })
-    }
-
-    /// Wi-Fi sync: as `send`, then `completion` once the network stack has
-    /// processed the frame (sent, or failed, in which case the connection closes as usual). Not
-    /// called when the connection is already closed.
-    func send(_ envelope: ApprovalEnvelope, completion: @escaping @MainActor () -> Void) {
-        guard !isClosed, let frame = try? ApprovalFraming.encode(envelope) else { return }
-        connection.send(content: frame, completion: .contentProcessed { _ in
-            Task { @MainActor in completion() }
-        })
     }
 
     /// Sends a last frame and closes once it has left, so a final answer (the pairing grant or a

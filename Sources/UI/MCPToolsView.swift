@@ -121,7 +121,7 @@ enum MCPToolsDisplayAdapter {
 /// Settings › MCP (Stitch screen 6): per-client register snippets + read-only tool catalog.
 /// Dry-run playground (forms, payload preview, Test Call) is left out: sample tool names and
 /// approval simulation are illustration; the app has no dry-run caller.
-/// Tool names come from `Gate425MCPTools.definitions()` (`catalog`, `github_token`, `infisical_token`, `kubernetes_token`, `kv_env`, `repositories`, `status`, wallet tools).
+/// Tool names come from `Gate425MCPTools.definitions()` (`catalog`, `github_token`, `infisical_token`, `kubernetes_token`, `kv_env`, `repositories`, `status`).
 struct MCPToolsView: View {
     private let tools: [MCPToolDisplayRow]
     /// `false` for ImageRenderer snapshots (ScrollView lays out empty there).
@@ -132,15 +132,21 @@ struct MCPToolsView: View {
     @State private var selectedClient: MCPClientPreset = .claudeCode
     @State private var didCopy = false
     @State private var isBinaryReady: Bool
+    private let tokenFolder: TokenFolderStore
+    @State private var folderState: TokenFolderState
+    @State private var didFailToChoose = false
 
     init(
         tools: [MCPToolDisplayRow] = MCPToolsDisplayAdapter.rows(from: Gate425MCPTools.definitions()),
         scrolls: Bool = true,
-        isInstalledBinaryReady: Bool? = nil
+        isInstalledBinaryReady: Bool? = nil,
+        tokenFolder: TokenFolderStore = TokenFolderStore()
     ) {
         self.tools = tools
         self.scrolls = scrolls
         self.binaryReadyOverride = isInstalledBinaryReady
+        self.tokenFolder = tokenFolder
+        _folderState = State(initialValue: tokenFolder.state())
         _isBinaryReady = State(
             initialValue: isInstalledBinaryReady ?? MCPClientPreset.isInstalledBinaryReady()
         )
@@ -155,7 +161,10 @@ struct MCPToolsView: View {
             }
         }
         .background(Theme.Colors.surface)
-        .onAppear { refreshBinaryReady() }
+        .onAppear {
+            refreshBinaryReady()
+            folderState = tokenFolder.state()
+        }
     }
 
     private func refreshBinaryReady() {
@@ -169,6 +178,7 @@ struct MCPToolsView: View {
     private var column: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.section) {
             connectSection
+            tokenFilesSection
             toolsSection
             docsFooter
         }
@@ -281,6 +291,73 @@ struct MCPToolsView: View {
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                 .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
         )
+    }
+
+    // MARK: - Token files
+
+    private var tokenFilesSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+            SettingsChrome.sectionHeader(String(localized: "Token files"))
+
+            SettingsGroupedCard {
+                HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                        tokenFolderValue
+                        Text("delivery=file writes short-lived tokens into gate425-tokens inside this folder. Expired files are deleted.")
+                            .font(Theme.Typography.bodySM)
+                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if didFailToChoose {
+                            Text("Could not keep access to that folder.")
+                                .font(Theme.Typography.bodySM)
+                                .foregroundStyle(Theme.Colors.onWarningContainer)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsOutlineButton(
+                        title: folderState == .notChosen
+                            ? String(localized: "Choose Folder…")
+                            : String(localized: "Change Folder…"),
+                        systemImage: "folder"
+                    ) {
+                        chooseTokenFolder()
+                    }
+                    .accessibilityIdentifier("mcp.tokenFolder.choose")
+                }
+                .padding(Theme.Spacing.gutterLG)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tokenFolderValue: some View {
+        switch folderState {
+        case .notChosen:
+            Text("No folder chosen")
+                .font(Theme.Typography.labelLG)
+                .foregroundStyle(Theme.Colors.onSurface)
+        case .unavailable:
+            Text("The chosen folder is unavailable")
+                .font(Theme.Typography.labelLG)
+                .foregroundStyle(Theme.Colors.onWarningContainer)
+        case .chosen(let path):
+            Text(verbatim: path)
+                .font(Theme.Typography.monoSM)
+                .foregroundStyle(Theme.Colors.onSurface)
+                .textSelection(.enabled)
+                .lineLimit(2)
+                .truncationMode(.middle)
+        }
+    }
+
+    @MainActor
+    private func chooseTokenFolder() {
+        switch TokenFolderPicker.run(tokenFolder) {
+        case .cancelled: return
+        case .chosen: didFailToChoose = false
+        case .failed: didFailToChoose = true
+        }
+        folderState = tokenFolder.state()
     }
 
     // MARK: - Tools catalog (kept; playground left out)

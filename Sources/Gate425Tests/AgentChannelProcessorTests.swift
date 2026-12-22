@@ -124,10 +124,8 @@ struct AgentChannelProcessorTests {
         do {
             try AgentChannelClient(transport: transport).ping()
             Issue.record("expected throw")
-        } catch let error as AgentCallError {
-            #expect(error == AgentCallError(AgentWireError(code: .unverifiedPeer, message: "nope")))
         } catch {
-            Issue.record("unexpected \(error)")
+            #expect(error == AgentCallError(AgentWireError(code: .unverifiedPeer, message: "nope")))
         }
     }
 
@@ -136,10 +134,8 @@ struct AgentChannelProcessorTests {
         do {
             try AgentChannelClient(transport: transport).ping()
             Issue.record("expected throw")
-        } catch let error as AgentCallError {
-            #expect(error.code == "app_not_running")
         } catch {
-            Issue.record("unexpected \(error)")
+            #expect(error.code == "app_not_running")
         }
     }
 

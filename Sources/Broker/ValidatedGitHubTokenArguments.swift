@@ -37,6 +37,9 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
     /// with `repo`. `nil` when `repo` is set or the request is owner-wide.
     let repos: [String]?
     let permissions: [String: PolicyPermissionLevel]?
+    /// Canonical request lifetime.
+    let ttlSeconds: Int?
+    /// Legacy input retained with its original unit.
     let ttlHours: Int?
     /// Optional App selector: GitHub App id (digits) or the alias `catalog` shows as
     /// `display_name`. The broker resolves it against the live App list; unknown → `bad_request`.
@@ -48,6 +51,7 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         repos: [String]?,
         permissions: [String: PolicyPermissionLevel]?,
         ttlHours: Int?,
+        ttlSeconds: Int? = nil,
         app: String? = nil
     ) {
         self.owner = owner
@@ -55,10 +59,11 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         self.repos = repos
         self.permissions = permissions
         self.ttlHours = ttlHours
+        self.ttlSeconds = ttlSeconds ?? ttlHours.map { $0 * 3_600 }
         self.app = app
     }
 
-    static let knownKeys: Set<String> = ["owner", "repo", "repos", "permissions", "ttl_hours", "app"]
+    static let knownKeys: Set<String> = ["owner", "repo", "repos", "permissions", "ttl_seconds", "ttl_hours", "app"]
     static let maxTTLHours = 24 * 365
     static let maxPermissionEntries = 64
     static let maxRepos = GitHubTokenArguments.maxRepos
@@ -79,7 +84,7 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         if args.keys.contains(where: { !knownKeys.contains($0) }) {
             throw BrokerFailure(
                 .badRequest,
-                "Unknown argument; github_token takes owner, repo, repos, permissions, ttl_hours, app."
+                "Unknown argument; github_token takes owner, repo, repos, permissions, ttl_seconds, app (legacy ttl_hours is accepted)."
             )
         }
         guard case .string(let owner)? = args["owner"], isValidOwner(owner) else {
@@ -90,12 +95,14 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         if repo != nil && repos != nil {
             throw BrokerFailure(.badRequest, "github_token takes repo or repos, not both.")
         }
+        let duration = try parseDuration(seconds: args["ttl_seconds"], hours: args["ttl_hours"])
         return ValidatedGitHubTokenArguments(
             owner: owner,
             repo: repo,
             repos: repos,
             permissions: try parsePermissions(args["permissions"]),
-            ttlHours: try parseTTL(args["ttl_hours"]),
+            ttlHours: duration.legacyHours,
+            ttlSeconds: duration.seconds,
             app: try parseApp(args["app"])
         )
     }
@@ -190,15 +197,32 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         }
     }
 
+    private static func parseDuration(seconds: AgentJSON?, hours: AgentJSON?) throws(BrokerFailure) -> (seconds: Int?, legacyHours: Int?) {
+        if seconds != nil && hours != nil {
+            throw BrokerFailure(.badRequest, "Pass ttl_seconds or legacy ttl_hours, not both.")
+        }
+        if let hours {
+            let parsed = try parseTTL(hours)
+            return (parsed.map { $0 * 3_600 }, parsed)
+        }
+        guard let seconds else { return (nil, nil) }
+        switch seconds {
+        case .null:
+            return (nil, nil)
+        case .number(let value) where value.isFinite && value.rounded() == value
+            && value >= 1 && value <= Double(maxTTLHours * 3_600):
+            return (Int(value), nil)
+        default:
+            throw BrokerFailure(.badRequest, "ttl_seconds must be a whole number of seconds, at least 1.")
+        }
+    }
+
     private static func parseTTL(_ value: AgentJSON?) throws(BrokerFailure) -> Int? {
         switch value {
-        case nil, .null?:
-            return nil
+        case nil, .null?: return nil
         case .number(let hours)? where hours.isFinite && hours.rounded() == hours
-            && hours >= 1 && hours <= Double(maxTTLHours):
-            return Int(hours)
-        default:
-            throw BrokerFailure(.badRequest, "ttl_hours must be a whole number of hours, at least 1.")
+            && hours >= 1 && hours <= Double(maxTTLHours): return Int(hours)
+        default: throw BrokerFailure(.badRequest, "ttl_hours must be a whole number of hours, at least 1.")
         }
     }
 

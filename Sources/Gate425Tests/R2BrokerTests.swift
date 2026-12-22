@@ -14,7 +14,7 @@ struct R2BrokerTests {
         #expect(h.authorizer.callCount == 1)
         #expect(h.authorizer.requests[0].requiresLocalBiometry == true)
         #expect(h.authorizer.requests[0].loginTitleOwner == "AWS · tg_pets_v2")
-        #expect(h.authorizer.requests[0].ttlMinutes == 15)
+        #expect(h.authorizer.requests[0].ttlSeconds == 15 * 60)
         #expect(h.authorizer.requests[0].r2Alias == "tg_pets_v2")
         #expect(first.alias == "tg_pets_v2")
         #expect(first.profileID == pets.id)
@@ -53,7 +53,7 @@ struct R2BrokerTests {
             r2Minutes: { @Sendable in minutesBox.value }
         )
         let first = try await h.awsCredential().get()
-        #expect(h.authorizer.requests[0].ttlMinutes == 15)
+        #expect(h.authorizer.requests[0].ttlSeconds == 15 * 60)
         let grantExpiry = h.clock.start.addingTimeInterval(15 * 60)
         #expect(first.grantExpiresAt == grantExpiry)
         #expect(first.credential.expiration == grantExpiry)
@@ -67,7 +67,18 @@ struct R2BrokerTests {
         h.clock.advance(seconds: 15 * 60 + 1)
         _ = try await h.awsCredential().get()
         #expect(h.authorizer.callCount == 2, "after expiresAt a new sheet is required")
-        #expect(h.authorizer.requests[1].ttlMinutes == 1)
+        #expect(h.authorizer.requests[1].ttlSeconds == 60)
+    }
+
+    @Test func r2UsesExactNonMinuteSettingsSecondsForGrantExpiry() async throws {
+        let pets = Self.profileRecord(Self.profileA, alias: "tg_pets_v2")
+        let seconds = 1_007
+        let h = BrokerHarness(profiles: { @Sendable in [pets] }, r2Seconds: { @Sendable in seconds })
+        let reply = try await h.awsCredential().get()
+        let expiry = h.clock.start.addingTimeInterval(TimeInterval(seconds))
+        #expect(reply.grantExpiresAt == expiry)
+        #expect(reply.credential.expiration == expiry)
+        #expect(await h.broker.snapshot().grants.first?.ttlSeconds == seconds)
     }
 
     @Test func r2ResolveRefusals() async {
@@ -90,19 +101,6 @@ struct R2BrokerTests {
         #expect(unknown.failure?.code == .badRequest)
         #expect(unknown.failure?.message.contains("no-such") == true)
         #expect(one.authorizer.callCount == 0)
-    }
-
-    @Test func r2NonBiometricUnlockIsNoBiometryAndNoGrant() async throws {
-        let profiles = { @Sendable in [Self.profileRecord(Self.profileA)] }
-        for script in [FakeAuthorizer.Script.steps([.phoneUnlock]), .steps([.approvalOnly])] {
-            let h = BrokerHarness(script: script, profiles: profiles)
-            let result = await h.awsCredential()
-            #expect(result.failure?.code == .noBiometry)
-            #expect(result.failure?.message.contains("Touch ID") == true)
-            #expect(await h.broker.snapshot().grants.isEmpty)
-            #expect(h.r2Secrets.loads == 0)
-            #expect(h.r2Minters.all.isEmpty)
-        }
     }
 
     @Test func r2CatalogStatusAndAuditVerb() async throws {

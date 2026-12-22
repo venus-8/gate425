@@ -4,7 +4,7 @@ import Network
 import Security
 
 /// The paired trust keys, readable synchronously from the TLS-PSK selection block, which is a C
-/// block called on a dispatch queue mid-handshake and cannot `await`. A cache: the paired-approver
+/// block called on a dispatch queue mid-handshake and cannot `await`. A cache: the paired-relay
 /// store owns the records and the Mac refreshes this after every change.
 final class ApprovalPairedKeyIndex: @unchecked Sendable {
     private let lock = NSLock()
@@ -12,7 +12,7 @@ final class ApprovalPairedKeyIndex: @unchecked Sendable {
 
     init() {}
 
-    /// `identity` is the approver ID's `uuidString`, the PSK identity and TLS server name.
+    /// `identity` is the peer ID's `uuidString`, the PSK identity and TLS server name.
     func replace(with entries: [(identity: String, key: Data)]) {
         let mapped = Dictionary(entries.map { ($0.identity, $0.key) }, uniquingKeysWith: { _, newest in newest })
         lock.withLock { keys = mapped }
@@ -28,27 +28,26 @@ final class ApprovalPairedKeyIndex: @unchecked Sendable {
     }
 }
 
-/// The TLS-PSK parameters of the Mac <-> iPhone session, in one place so the two
+/// The TLS-PSK parameters of the Mac <-> Mac session, in one place so the two
 /// ends cannot drift apart on a ciphersuite or a protocol floor. Each point was verified on real hardware:
 ///
 /// - `sec_protocol_options_add_pre_shared_key` alone negotiates nothing; the PSK ciphersuite
 ///   `TLS_PSK_WITH_AES_128_GCM_SHA256` (0x00A8) has to be appended, from `CipherSuite.h`.
 /// - TLS 1.3 PSK (`psk_dhe_ke`) is not exposed by Network.framework, so this is TLS 1.2 PSK with
 ///   **no forward secrecy**: whoever later obtains a trust key can read a recorded session. What
-///   a session carries is database names, request text and public unlock inputs; authorisation
-/// still comes only from the Secure Enclave signature.
+///   a session carries is relayed agent calls and their results; the peer is bound by its
+///   trust key and the `attach` proof.
 /// - On a listener, the PSK selection block is called with the identity the client offered, and
-///   returning nil refuses the handshake: a live authorisation hook, so a removed phone stops
+///   returning nil refuses the handshake: a live authorisation hook, so a removed peer stops
 ///   connecting at once, before the listener is rebuilt.
-/// - The SDK cannot report which PSK identity a handshake used, so the phone also sends its
-///   approver ID as the TLS server name (covered by the handshake transcript). That is not a
+/// - The SDK cannot report which PSK identity a handshake used, so the peer also sends its
+///   ID as the TLS server name (covered by the handshake transcript). That is not a
 ///   second authentication; the Mac's `attach` challenge (``ApprovalSessionProof``) is what binds
-///   the connection to one phone's trust key, because our phones
-///   do not have identical rights.
+///   the connection to one peer's trust key.
 enum ApprovalTLS {
     static let ciphersuite = tls_ciphersuite_t(rawValue: numericCast(TLS_PSK_WITH_AES_128_GCM_SHA256))!
 
-    /// The Mac's session listener: one PSK per paired phone that holds a trust key. Accepts peers
+    /// The Mac's session listener: one PSK per paired peer that holds a trust key. Accepts peers
     /// attached to the local link only (``localLinkOnly(_:)``).
     static func listenerParameters(index: ApprovalPairedKeyIndex, queue: DispatchQueue) -> NWParameters {
         let tls = NWProtocolTLS.Options()
@@ -71,8 +70,8 @@ enum ApprovalTLS {
         return localLinkOnly(parameters(tls: tls))
     }
 
-    /// The phone's session parameters: its own trust key under its approver ID.
-    static func phoneParameters(approverID: UUID, trustKey: Data) -> NWParameters {
+    /// The connecting side's session parameters: its own trust key under its peer ID.
+    static func sessionClientParameters(approverID: UUID, trustKey: Data) -> NWParameters {
         let identity = approverID.uuidString
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
@@ -90,8 +89,8 @@ enum ApprovalTLS {
     }
 
     /// The Mac's pairing listener: ``pairingParameters()`` for an inbound side, which accepts peers
-    /// attached to the local link only (``localLinkOnly(_:)``). Outgoing pairing connections (the
-    /// phone, a Mac client) keep ``pairingParameters()`` unchanged.
+    /// attached to the local link only (``localLinkOnly(_:)``). Outgoing pairing connections (a
+    /// Mac client) keep ``pairingParameters()`` unchanged.
     static func pairingListenerParameters() -> NWParameters {
         localLinkOnly(pairingParameters())
     }
@@ -99,8 +98,8 @@ enum ApprovalTLS {
     /// A listener on the wildcard also answers on the host's global IPv6 address, so a
     /// peer on the Internet could reach the port through the router. `acceptLocalOnly` is
     /// `nw_parameters_set_local_only`: "limit inbound connections to peers attached to the local
-    /// link only" (Network.framework `parameters.h`, default false). Both LAN features (the phone
-    /// link, Wi-Fi sync) connect from the same link, so they are unaffected. Listener side only.
+    /// link only" (Network.framework `parameters.h`, default false). The relay
+    /// link connects from the same link, so it is unaffected. Listener side only.
     private static func localLinkOnly(_ parameters: NWParameters) -> NWParameters {
         parameters.acceptLocalOnly = true
         return parameters
@@ -115,7 +114,7 @@ enum ApprovalTLS {
     }
 
     /// TCP keepalive idle 10 s, interval 5 s, 3 probes, both ends, so a
-    /// half-dead socket (VPN or Wi-Fi gone) fails by itself.
+    /// half-dead socket (VPN or network gone) fails by itself.
     private static func parameters(tls: NWProtocolTLS.Options?) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.enableKeepalive = true
@@ -134,11 +133,11 @@ enum ApprovalTLS {
     }
 }
 
-/// The `attach` proof: which paired phone this session is, bound to its
-/// trust key. The Mac sends a fresh 32-byte challenge in `hello`; the phone answers with
+/// The `attach` proof: which paired peer this session is, bound to its
+/// trust key. The gate sends a fresh 32-byte challenge in `hello`; the peer answers with
 /// `HMAC-SHA256(trustKey, field("passsumo-attach-v1") || field(challenge) || field(approverID 16 B)
-/// || field(macID))`. The TLS-PSK handshake already proved the peer holds one paired phone's key;
-/// this proves WHICH one, so a phone cannot claim another phone's identity. Needed because paired phones do not all have identical rights.
+/// || field(macID))`. The TLS-PSK handshake already proved the peer holds one paired peer's key;
+/// this proves WHICH one, so a peer cannot claim another peer's identity.
 enum ApprovalSessionProof {
     static let domain = "passsumo-attach-v1"
     static let challengeLength = 32
@@ -157,9 +156,8 @@ enum ApprovalSessionProof {
         )
     }
 
-    /// The phone's check of a session `hello`: it must name the paired Mac and carry a challenge of
-    /// the right length. Returns that challenge, or `nil` (the phone then drops the connection).
-    /// One place for every phone session that attaches (the approver, and Wi-Fi sync).
+    /// The peer's check of a session `hello`: it must name the paired Mac and carry a challenge of
+    /// the right length. Returns that challenge, or `nil` (the peer then drops the connection).
     static func helloChallenge(_ hello: ApprovalEnvelope, pairedMacID: String) -> Data? {
         guard hello.type == .hello, hello.macID == pairedMacID,
               let challenge = hello.attachChallenge, challenge.count == challengeLength
@@ -167,13 +165,13 @@ enum ApprovalSessionProof {
         return challenge
     }
 
-    /// The phone's answer to a `hello`, built in one place for the phone and for tests.
+    /// The peer's answer to a `hello`, built in one place for the client and for tests.
     static func attachEnvelope(
         approverID: UUID, trustKey: Data, challenge: Data, macID: String, deviceName: String?
     ) -> ApprovalEnvelope {
         var attach = ApprovalEnvelope(type: .attach)
         attach.approverID = approverID
-        attach.deviceName = deviceName.map { ApprovalCanonical.truncated($0, maximumBytes: ApprovalRequest.maximumStringBytes) }
+        attach.deviceName = deviceName.map { ApprovalCanonical.truncated($0, maximumBytes: ApprovalCanonical.maximumStringBytes) }
         attach.attachProof = attachProof(trustKey: trustKey, challenge: challenge, approverID: approverID, macID: macID)
         return attach
     }
@@ -182,7 +180,7 @@ enum ApprovalSessionProof {
         var writer = ApprovalCanonical.Writer()
         writer.field(domain)
         writer.field(challenge)
-        writer.field(ApprovalRequest.uuidBytes(approverID))
+        writer.field(ApprovalCanonical.uuidBytes(approverID))
         writer.field(macID)
         return writer.bytes
     }

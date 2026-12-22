@@ -191,7 +191,7 @@ struct VaultTests {
         #expect(harness.configStore.apps() == [record])
         #expect(record.appID == "123456")
         #expect(record.alias == "app-one")
-        #expect(record.keychainAccount == GitHubAppRecord.keychainAccount(for: record.id, mode: .biometric))
+        #expect(record.keychainAccount == GitHubAppRecord.keychainAccount(for: record.id))
         #expect(await harness.vault.isConfigured())
         #expect(await harness.vault.isKeyLoaded == false)
     }
@@ -382,7 +382,7 @@ struct VaultTests {
         #expect(try VaultConfig(appID: " 123 \n", alias: " My App 2 ") == VaultConfig(appID: "123", alias: "My App 2"))
         #expect(try VaultConfig(appID: "123", alias: nil).alias == nil)
         #expect(try VaultConfig(appID: "123", alias: "   ").alias == nil)
-        #expect(try VaultConfig(appID: "123", alias: "Kanade AI · личный").alias == "Kanade AI · личный")
+        #expect(try VaultConfig(appID: "123", alias: "Example AI · личный").alias == "Example AI · личный")
         for appID in ["", "12a", "1\"", String(repeating: "1", count: 21)] {
             #expect(throws: VaultError.invalidConfig, "\(appID)") { try VaultConfig(appID: appID, alias: "a") }
         }

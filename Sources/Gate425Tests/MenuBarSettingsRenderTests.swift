@@ -20,9 +20,7 @@ struct MenuBarSettingsRenderTests {
             alias: "acme-ci-broker",
             atRestMode: .biometric,
             keychainAccount: GitHubAppRecord.keychainAccount(
-                for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!,
-                mode: .biometric
-            ),
+                for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!),
             keyFingerprintSHA256: "9f4a…c21e",
             keyBits: 2048,
             keyImportedAt: now.addingTimeInterval(-86400 * 4)
@@ -40,22 +38,6 @@ struct MenuBarSettingsRenderTests {
             appName: "acme-ci-broker",
             owners: ["acme-org"]
         )
-
-        let phoneRows = [
-            PhoneSettingsRowModel(
-                approverID: UUID(uuidString: "DDDDDDDD-EEEE-FFFF-0000-111111111111")!,
-                deviceName: "iPhone 16 Pro (Approver)",
-                needsRepairing: false
-            ),
-            PhoneSettingsRowModel(
-                approverID: UUID(uuidString: "EEEEEEEE-FFFF-0000-1111-222222222222")!,
-                deviceName: "iPhone 15 mini (Backup)",
-                needsRepairing: true
-            ),
-        ]
-
-        var minHours = 1
-        var maxHours = 6
 
         let cases: [(name: String, scheme: ColorScheme, view: AnyView)] = [
             (
@@ -87,35 +69,14 @@ struct MenuBarSettingsRenderTests {
                 .light,
                 AnyView(
                     GrantsTTLSettingsContent(
-                        minHours: Binding(get: { minHours }, set: { minHours = $0 }),
-                        maxHours: Binding(get: { maxHours }, set: { maxHours = $0 }),
-                        r2Minutes: .constant(R2CredentialMinutes.defaultMinutes),
-                        policyCeiling: 8,
-                        defaultHours: GrantTTLRange.defaultHours,
-                        r2PolicyCeiling: 720,
-                        r2DefaultMinutes: R2CredentialMinutes.defaultMinutes,
-                        scrolls: false
-                    )
-                    .frame(width: Theme.Layout.settingsWindowMinWidth)
-                )
-            ),
-            (
-                "settings-iphone-dark",
-                .dark,
-                AnyView(
-                    PhoneSettingsContent(
-                        phones: phoneRows,
-                        maximumPaired: 5,
-                        hasReachablePhone: true,
-                        pairing: .idle,
-                        pairingNotice: nil,
-                        displayedCode: nil,
-                        now: now,
-                        onPair: {},
-                        onRemove: { _ in },
-                        onMatch: {},
-                        onMismatch: {},
-                        onCancelPairing: {},
+                        minSeconds: .constant(3_600),
+                        maxSeconds: .constant(14_400),
+                        highRiskSeconds: .constant(HighRiskGrantDuration.defaultSeconds),
+                        r2Seconds: .constant(R2CredentialMinutes.defaultSeconds),
+                        policyCeilingSeconds: 28_800,
+                        defaultSeconds: GrantTTLRange.defaultSeconds,
+                        r2PolicyCeilingSeconds: 43_200,
+                        r2DefaultSeconds: R2CredentialMinutes.defaultSeconds,
                         scrolls: false
                     )
                     .frame(width: Theme.Layout.settingsWindowMinWidth)

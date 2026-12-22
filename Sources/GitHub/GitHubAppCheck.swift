@@ -73,7 +73,7 @@ struct GitHubAppCheckReport: Sendable, Equatable {
     private static func whatToDo(for failed: GitHubAppCheckStepResult) -> String {
         switch failed.step {
         case .unlock:
-            return String(localized: "Approve with Touch ID, or wait for phone checks.")
+            return String(localized: "Approve with Touch ID.")
         case .jwt:
             return String(localized: "Import the App's private key again in Settings → GitHub Apps.")
         case .getApp:
@@ -92,9 +92,6 @@ struct GitHubAppCheckReport: Sendable, Equatable {
 /// `metadata: read` installation token → revoke it at once. The token is never cached, returned
 /// or logged. After the check, keys leave memory when no live grant holds them.
 enum GitHubAppCheck {
-    static var phoneSealedMessage: String {
-        String(localized: "Check needs Touch ID; phone checks come later")
-    }
     static var checkTouchIDReason: String {
         String(localized: "Check GitHub App in gate425")
     }
@@ -110,16 +107,9 @@ enum GitHubAppCheck {
         hasLiveGrant: @Sendable () async -> Bool
     ) async -> GitHubAppCheckReport? {
         let apps = await vault.apps()
-        guard let record = apps.first(where: { $0.id == id }) else {
+        guard apps.contains(where: { $0.id == id }) else {
             return GitHubAppCheckReport(
                 steps: [.failed(.unlock, message: String(localized: "No App with that id."))],
-                appName: nil,
-                owners: nil
-            )
-        }
-        if record.atRestMode == .phoneSealed {
-            return GitHubAppCheckReport(
-                steps: [.failed(.unlock, message: phoneSealedMessage)],
                 appName: nil,
                 owners: nil
             )
@@ -276,7 +266,6 @@ enum GitHubAppCheck {
         case .authorizationRequired: return String(localized: "Touch ID authorization failed.")
         case .notConfigured: return String(localized: "No key imported.")
         case .keyNotLoaded: return String(localized: "The key is not loaded.")
-        case .unlockMismatch: return String(localized: "This approval cannot open the key as it is stored on this Mac.")
         case .noBiometry: return String(localized: "This Mac has no Touch ID.")
         case .keychain: return String(localized: "Keychain could not store or read the key.")
         case .signingFailed: return String(localized: "The key could not sign.")

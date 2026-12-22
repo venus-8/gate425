@@ -93,8 +93,8 @@ struct RelayClientCoordinatorTests {
         return (coordinator, browser, links, clock)
     }
 
-    final class ManualClock: PhoneApprovalClock {
-        final class Item: PhoneApprovalScheduledAction {
+    final class ManualClock: LinkClock {
+        final class Item: LinkScheduledAction {
             let date: Date
             var action: (@MainActor () -> Void)?
             init(date: Date, action: @escaping @MainActor () -> Void) {
@@ -108,7 +108,7 @@ struct RelayClientCoordinatorTests {
         private var monotonicElapsed: TimeInterval = 0
         var monotonicNow: ContinuousClock.Instant { monotonicBase.advanced(by: .seconds(monotonicElapsed)) }
         private(set) var items: [Item] = []
-        func schedule(at date: Date, _ action: @escaping @MainActor () -> Void) -> any PhoneApprovalScheduledAction {
+        func schedule(at date: Date, _ action: @escaping @MainActor () -> Void) -> any LinkScheduledAction {
             let item = Item(date: date, action: action)
             items.append(item)
             return item
@@ -281,7 +281,7 @@ struct RelayClientCoordinatorTests {
     @Test func concurrentCallsCompleteWithRepliesInReverseOrder() throws {
         let server = makeServer()
         let link = FakeLink()
-        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let session = RelayClientSession(
             link: link, server: server, deviceName: "mini", now: { now }
         )
@@ -783,7 +783,7 @@ struct RelayClientCoordinatorTests {
     @Test func settingsTabsHideRemoteMacsInRelayMode() {
         let gateTabs = SettingsTab.visibleTabs(mode: .gate)
         let relayTabs = SettingsTab.visibleTabs(mode: .relay)
-        #expect(gateTabs == [.sources, .grants, .iPhone, .gate, .mcp])
+        #expect(gateTabs == [.sources, .grants, .gate, .mcp, .about])
         #expect(relayTabs == gateTabs)
         #expect(SettingsTab.resolvedRawValue("remoteMacs") == SettingsTab.gate.rawValue)
         #expect(SettingsTab.resolvedRawValue("r2") == SettingsTab.sources.rawValue)
@@ -875,53 +875,6 @@ struct RelayClientCoordinatorTests {
         #expect(coordinator.waitingCalls.isEmpty)
         #expect(coordinator.recentCalls.count == 1)
         #expect(coordinator.recentCalls[0].outcome == .served)
-    }
-
-    @Test(arguments: [
-        [AgentOp.walletAddress, "wallet-address", "sandbox"],
-        [AgentOp.walletSend, "wallet-send", "sandbox"],
-        [AgentOp.walletAddress, "wallet-address", "default"],
-    ])
-    func forwardedWalletCallKeepsOperationLabel(example: [String]) async throws {
-        let server = makeServer()
-        let link = FakeLink()
-        let session = attachedOverrideSession(server: server, link: link)
-        let coordinator = RelayClientCoordinator(
-            store: InMemoryPairedGateServerStore(server: server),
-            browser: FakeRelayMacBrowser(),
-            links: FakeLinks(),
-            ownMacID: "mini",
-            deviceName: "mini",
-            linkClock: ManualClock()
-        )
-        coordinator.sessionOverride = session
-        let identity = RelayWireIdentity(
-            key: "k", kind: "agentCLI", displayName: "Claude Code", detail: nil, pid: nil
-        )
-        let op = example[0]
-        let summary = example[2]
-        let args = summary == "default" ? nil : try AgentJSONCoding.encode(AgentJSON.object([
-            "wallet": .string(summary),
-            "rpc_url": .string("https://rpc.example"),
-        ]))
-        let task = Task {
-            await coordinator.call(op: op, args: args, identity: identity, reason: nil)
-        }
-        for _ in 0..<40 where coordinator.waitingCalls.isEmpty { await Task.yield() }
-        let call = try #require(link.sent.last { $0.type == .relayCall })
-        let callID = try #require(call.callID)
-        let reply = try #require(ApprovalRelayWire.relayReply(
-            callID: callID, result: try AgentJSONCoding.encode(AgentJSON.object([:]))
-        ))
-        link.deliver(reply)
-        _ = try await task.value.get()
-
-        let recent = try #require(coordinator.recentCalls.first)
-        #expect(recent.op == op)
-        #expect(recent.summary == summary)
-        #expect(recent.outcome == .served)
-        #expect(UIFormatting.relayRecentDetailLine(op: recent.op, summary: recent.summary)
-            == "\(example[1]) · \(summary)")
     }
 
     @Test func forwardedTokenCallRecordsDeniedAndUnreachable() async throws {

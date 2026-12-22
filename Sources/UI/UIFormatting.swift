@@ -4,47 +4,22 @@ import Foundation
 /// Counts go through `String(n)`: extractor types bare `Int` as `%@`,
 /// the compiler as `%lld`; one catalog key can carry only one form.
 enum UIFormatting {
-    /// Time left until `deadline`, updating each second: "2h 15m", "45m 12s", "12s", or "expired".
+    /// Time left until `deadline`, updating each second.
     static func remainingTimeText(until deadline: Date, now: Date) -> String {
         let seconds = Int(deadline.timeIntervalSince(now).rounded(.down))
         guard seconds > 0 else { return String(localized: "expired") }
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let secs = seconds % 60
-        if hours > 0 {
-            return minutes > 0
-                ? String(localized: "\(String(hours))h \(String(minutes))m")
-                : String(localized: "\(String(hours))h")
-        }
-        if minutes > 0 {
-            return secs > 0
-                ? String(localized: "\(String(minutes))m \(String(secs))s")
-                : String(localized: "\(String(minutes))m")
-        }
-        return String(localized: "\(String(secs))s")
+        return String(localized: "\(String(seconds)) s")
     }
 
     /// Owner-facing sentence for a vault / import failure. Never includes key bytes.
     static func vaultErrorSentence(_ error: Error) -> String {
         switch error {
-        case GitHubKeyImportError.phoneNotReachable:
-            return String(localized: "Your iPhone is not connected: open PassSumo on it and try again.")
-        case GitHubKeyImportError.phoneTimedOut:
-            return String(localized: "Your iPhone did not answer in time.")
-        case PhoneApprovalHost.EnrollError.noCapablePhone:
-            return String(localized: "No paired iPhone can hold the key: pair your iPhone again.")
-        case PhoneApprovalHost.EnrollError.limitReached:
-            return String(localized: "Your iPhone holds too many sealed secrets for this Mac.")
-        case PhoneApprovalHost.EnrollError.failed:
-            return String(localized: "The key could not be sealed for your iPhone.")
         case GitHubAppListError.unknownApp:
             return String(localized: "That App is not in the list.")
         case GitHubAppListError.duplicateAppID:
             return String(localized: "This App ID is already in the list: use Replace key on it.")
         case GitHubAppListError.ambiguousSelector:
             return String(localized: "App ID or alias already in use. Choose a unique alias or rename the conflicting App.")
-        case GitHubAppListError.phoneSealedAppExists:
-            return String(localized: "Only one App can be approved through the iPhone for now.")
         default:
             break
         }
@@ -53,7 +28,7 @@ enum UIFormatting {
         }
         switch vaultError {
         case .noBiometry:
-            return String(localized: "This Mac has no Touch ID: pair your iPhone first")
+            return String(localized: "This Mac has no Touch ID.")
         case .cancelled:
             return String(localized: "Import cancelled.")
         case .invalidConfig:
@@ -82,8 +57,6 @@ enum UIFormatting {
             return String(localized: "The key could not sign.")
         case .keyNotLoaded:
             return String(localized: "The key is not loaded.")
-        case .unlockMismatch:
-            return String(localized: "This approval cannot open the key as it is stored on this Mac: import the key again.")
         }
     }
 
@@ -130,19 +103,14 @@ enum UIFormatting {
         return String(localized: "Expires \(hh):\(mm)")
     }
 
-    /// Pending card TTL pill: "TTL 4 h".
-    static func ttlHoursPillText(_ hours: Int) -> String {
-        String(localized: "TTL \(String(hours)) h")
-    }
-
     /// Login sheet: title of the calmer "what approving does" block (GitHub).
-    static func loginApprovingTitle(ttlHours: Int, owner: String) -> String {
-        String(localized: "Approving opens a \(String(ttlHours)) h login for \(owner)")
+    static func loginApprovingTitle(ttlSeconds: Int, owner: String) -> String {
+        String(localized: "Approving opens a \(String(ttlSeconds)) s login for \(owner)")
     }
 
     /// Login sheet: Infisical approving-block title.
-    static func loginApprovingTitleInfisical(ttlHours: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlHours)) h login for this identity")
+    static func loginApprovingTitleInfisical(ttlSeconds: Int) -> String {
+        String(localized: "Approving opens a \(String(ttlSeconds)) s login for this identity")
     }
 
     /// Login sheet: Infisical "Asks for" chip text.
@@ -156,8 +124,8 @@ enum UIFormatting {
     }
 
     /// Login sheet: Kubernetes approving-block title.
-    static func loginApprovingTitleKubernetes(ttlHours: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlHours)) h login for this cluster")
+    static func loginApprovingTitleKubernetes(ttlSeconds: Int) -> String {
+        String(localized: "Approving opens a \(String(ttlSeconds)) s login for this cluster")
     }
 
     /// Login sheet: Kubernetes "Asks for" chip text.
@@ -171,8 +139,8 @@ enum UIFormatting {
     }
 
     /// Login sheet: AWS approving-block title.
-    static func loginApprovingTitleR2(ttlMinutes: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlMinutes)) min login for this profile")
+    static func loginApprovingTitleR2(ttlSeconds: Int) -> String {
+        String(localized: "Approving opens a \(String(ttlSeconds)) s login for this profile")
     }
 
     /// Login sheet: AWS "Asks for" chip text.
@@ -180,17 +148,9 @@ enum UIFormatting {
         String(localized: "a temporary AWS credential")
     }
 
-    static func loginApprovingTitleWallet(ttlHours: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlHours)) h login for this wallet")
-    }
-
-    static func loginAsksForWallet() -> String {
-        String(localized: "test-wallet send and address")
-    }
-
     /// KV login sheet: what the grant covers once approved.
-    static func loginApprovingTitleKV(ttlHours: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlHours)) h login for this KV source")
+    static func loginApprovingTitleKV(ttlSeconds: Int) -> String {
+        String(localized: "Approving opens a \(String(ttlSeconds)) s login for this KV source")
     }
 
     /// KV sheet "Keys" row: the requested env var names, comma separated. Names are data.
@@ -199,30 +159,21 @@ enum UIFormatting {
     }
 
     /// Grant row / detail: KV login window line.
-    static func kvGrantScopeLine(ttlHours: Int) -> String {
-        String(localized: "Environment secrets of this KV source, \(String(ttlHours)) h login")
+    static func kvGrantScopeLine(ttlSeconds: Int) -> String {
+        String(localized: "Environment secrets of this KV source, \(String(ttlSeconds)) s login")
     }
 
     /// Grant row / detail: R2 login window line.
-    static func r2GrantScopeLine(ttlMinutes: Int?) -> String {
-        let minutes = ttlMinutes ?? R2CredentialMinutes.defaultMinutes
-        return String(localized: "\(String(minutes)) min")
-    }
-
-    static func walletGrantScopeLine(ttlHours: Int) -> String {
-        String(localized: "\(String(ttlHours)) h")
+    static func r2GrantScopeLine(ttlSeconds: Int) -> String {
+        String(localized: "\(String(ttlSeconds)) s")
     }
 
     /// Touch ID row description (screen 7): same copy in paused and listening.
     static func approvalTouchIDDescription(
-        ttlHours: Int,
-        ttlMinutes: Int? = nil,
+        ttlSeconds: Int,
         owner: String
     ) -> String {
-        if let ttlMinutes {
-            return String(localized: "Unseals key and opens \(String(ttlMinutes)) min login for \(owner).")
-        }
-        return String(localized: "Unseals key and opens \(String(ttlHours)) h login for \(owner).")
+        String(localized: "Unseals key and opens \(String(ttlSeconds)) s login for \(owner).")
     }
 
     /// Login request block: "Requested by <agent> (<client>)" (/ Stitch 7).
@@ -294,7 +245,7 @@ enum UIFormatting {
         return "gr_\(hex.prefix(8))"
     }
 
-    /// Detail status line: "Grant ID gr_… · Active (2h 15m left)" or "… · expired".
+    /// Detail status line: "Grant ID gr_… · Active (8100 s left)" or "… · expired".
     static func grantDetailStatusLine(id: UUID, expiresAt: Date, now: Date) -> String {
         let remaining = remainingTimeText(until: expiresAt, now: now)
         let shortID = grantIDShortText(id)
@@ -304,28 +255,22 @@ enum UIFormatting {
         return String(localized: "Grant ID \(shortID) · Active (\(remaining) left)")
     }
 
-    /// "Approved Via" line: "Touch ID · 14:40:12 (TTL 4 h)" / "iPhone · …".
-    /// Pass `ttlMinutes` for an R2 grant; hours stay the default for other providers.
+    /// "Approved Via" line: "Touch ID · 14:40:12 (TTL 14400 s)".
     static func grantApprovedViaText(
         via: GrantApprovedVia,
         issuedAt: Date,
-        ttlHours: Int,
-        ttlMinutes: Int? = nil,
+        ttlSeconds: Int,
         calendar: Calendar = .current
     ) -> String {
         let leg: String
         switch via {
         case .touchID: leg = String(localized: "Touch ID")
-        case .iPhone: leg = String(localized: "iPhone")
         }
         let hour = calendar.component(.hour, from: issuedAt)
         let minute = calendar.component(.minute, from: issuedAt)
         let second = calendar.component(.second, from: issuedAt)
         let clock = String(format: "%02d:%02d:%02d", hour, minute, second)
-        if let ttlMinutes {
-            return String(localized: "\(leg) · \(clock) (TTL \(String(ttlMinutes)) min)")
-        }
-        return String(localized: "\(leg) · \(clock) (TTL \(String(ttlHours)) h)")
+        return String(localized: "\(leg) · \(clock) (TTL \(String(ttlSeconds)) s)")
     }
 
     /// Repository list for detail / approval scope rows.
@@ -361,11 +306,11 @@ enum UIFormatting {
     }
 
     /// Footer left line (/ Stitch 2e): "N active grant(s)" with optional
-    /// "(G GitHub, I Infisical, K Kubernetes, R R2)" and optional " · Policy ceiling H h".
+    /// "(G GitHub, I Infisical, K Kubernetes, R R2)" and optional " · Policy ceiling N s".
     /// Provider counts omit a zero side. Singular when count == 1.
     static func activeGrantsFooterLine(
         count: Int,
-        policyCeilingHours: Int?,
+        policyCeilingSeconds: Int?,
         githubCount: Int = 0,
         infisicalCount: Int = 0,
         kubernetesCount: Int = 0,
@@ -397,8 +342,8 @@ enum UIFormatting {
         } else {
             base = countPart
         }
-        guard let hours = policyCeilingHours else { return base }
-        return String(localized: "\(base) · Policy ceiling \(String(hours)) h")
+        guard let seconds = policyCeilingSeconds else { return base }
+        return String(localized: "\(base) · Policy ceiling \(String(seconds)) s")
     }
 
     /// Provider chip / badge label for a live grant.
@@ -408,7 +353,6 @@ enum UIFormatting {
         case .infisical: return String(localized: "Infisical")
         case .kubernetes: return String(localized: "Kubernetes")
         case .r2: return String(localized: "AWS")
-        case .wallet: return String(localized: "Wallet")
         case .kv: return String(localized: "KV")
         }
     }
@@ -468,12 +412,12 @@ enum UIFormatting {
         "\(clientProduct) · \(expiresClockText(at: expiresAt, calendar: calendar))"
     }
 
-    /// Infisical grant second line: "<host> · N h login". Host is data.
-    static func infisicalGrantHostLoginLine(host: String, ttlHours: Int) -> String {
-        String(localized: "\(host) · \(String(ttlHours)) h login")
+    /// Infisical grant second line: "<host> · N s login". Host is data.
+    static func infisicalGrantHostLoginLine(host: String, ttlSeconds: Int) -> String {
+        String(localized: "\(host) · \(String(ttlSeconds)) s login")
     }
 
-    /// Connected Relay Macs subtitle: "N active grant(s) · Last request Xs ago" or "· Paired".
+    /// Connected Relay Macs subtitle: "N active grant(s) · Last request X s ago" or "· Paired".
     static func connectedRelaySubtitle(
         activeGrantCount: Int,
         lastRequestAt: Date?,
@@ -505,8 +449,6 @@ enum UIFormatting {
         case AgentOp.infisicalToken, AgentOp.infisicalSecrets: short = "infisical"
         case AgentOp.githubToken: short = "github"
         case AgentOp.awsCredential: short = "aws-credential"
-        case AgentOp.walletAddress: short = "wallet-address"
-        case AgentOp.walletSend: short = "wallet-send"
         case AgentOp.kvEnv: short = "kv-env"
         default:
             if op.hasSuffix("_token") {
@@ -524,11 +466,10 @@ enum UIFormatting {
         "\(name): \(level)"
     }
 
-    /// Mode label for Settings: Touch ID or iPhone.
+    /// Mode label for Settings.
     static func atRestModeLabel(_ mode: VaultAtRestMode) -> String {
         switch mode {
         case .biometric: return String(localized: "Touch ID")
-        case .phoneSealed: return String(localized: "iPhone")
         }
     }
 
@@ -555,10 +496,6 @@ enum UIFormatting {
     /// Grant detail / sheet title for an AWS profile: "AWS · <alias>".
     static func r2ProfileLabel(_ alias: String) -> String {
         "AWS · \(alias)"
-    }
-
-    static func walletLabel(_ alias: String) -> String {
-        "Wallet · \(alias)"
     }
 
     /// Grant detail headline for a KV grant; `name` is the source name.
@@ -625,6 +562,8 @@ enum UIFormatting {
                 return String(localized: "Enter the Infisical client ID.")
             case .emptyClientSecret:
                 return String(localized: "Enter the Infisical client secret.")
+            case .invalidAllowedSecrets:
+                return String(localized: "Enter a JSON array with project_id, environment, secret_path, and secret_name.")
             }
         }
         if case VaultError.invalidConfig = error {
@@ -676,19 +615,14 @@ enum UIFormatting {
         String(localized: "App ID \(appID)")
     }
 
-    /// Menu End item title: "End Claude Code · acme-org — 2h 18m" (NSMenu cannot right-align time).
+    /// Menu End item title: "End Claude Code · acme-org — 8280 s" (NSMenu cannot right-align time).
     static func menuEndGrantTitle(clientName: String, owner: String, remaining: String) -> String {
         String(localized: "End \(clientName) · \(owner) — \(remaining)")
     }
 
-    /// Grants Settings policy caption: "Policy ceiling 8 h; default request TTL 4 h clamped to this range."
-    static func grantTTLPolicyCaption(policyCeilingHours: Int, defaultHours: Int) -> String {
-        String(localized: "Policy ceiling \(String(policyCeilingHours)) h; default request TTL \(String(defaultHours)) h clamped to this range.")
-    }
-
-    /// iPhone Settings section title: "Paired iPhones (2 of 5)".
-    static func pairedPhonesHeader(count: Int, maximum: Int) -> String {
-        String(localized: "Paired iPhones (\(String(count)) of \(String(maximum)))")
+    /// Grants Settings policy caption, with all displayed lifetime values in seconds.
+    static func grantTTLPolicyCaption(policyCeilingSeconds: Int, defaultSeconds: Int) -> String {
+        String(localized: "Policy ceiling \(String(policyCeilingSeconds)) s; default request TTL \(String(defaultSeconds)) s clamped to this range.")
     }
 
     /// Remote Macs row caption: "Paired Dec 3, 2026".
@@ -721,12 +655,6 @@ enum UIFormatting {
     static func mcpToolsCountCaption(_ count: Int) -> String {
         String(localized: "\(String(count)) tools")
     }
-
-    /// Hours value next to a Settings stepper: "6 h".
-    static func hoursValueText(_ hours: Int) -> String {
-        String(localized: "\(String(hours)) h")
-    }
-
 
     /// Sealed Keys / idle row mono label: "App 948210".
     static func sealedAppIDText(_ appID: String) -> String {
@@ -798,7 +726,6 @@ enum UIFormatting {
         case AgentOp.infisicalToken, AgentOp.infisicalSecrets: return String(localized: "Infisical")
         case AgentOp.kubernetesToken: return String(localized: "Kubernetes")
         case AgentOp.awsCredential: return String(localized: "AWS")
-        case AgentOp.walletAddress, AgentOp.walletSend: return String(localized: "Wallet")
         case AgentOp.kvEnv: return String(localized: "KV")
         default: return String(localized: "GitHub")
         }
@@ -837,12 +764,6 @@ enum UIFormatting {
             return relayInfisicalRequestSummary(object)
         case AgentOp.kubernetesToken:
             return relayKubernetesRequestSummary(object)
-        case AgentOp.walletAddress, AgentOp.walletSend:
-            if case .string(let value)? = object["wallet"] {
-                let selector = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !selector.isEmpty { return selector }
-            }
-            return String(localized: "default")
         case AgentOp.kvEnv:
             // Source name or uid only; the args carry key names, never a value.
             for field in ["source", "uid"] {
@@ -918,7 +839,7 @@ enum UIFormatting {
         return String(localized: "default")
     }
 
-    /// Recent-row detail: lowercase provider or wallet operation · summary.
+    /// Recent-row detail: lowercase provider · summary.
     static func relayRecentDetailLine(op: String, summary: String) -> String {
         let provider: String
         switch op {
@@ -926,14 +847,12 @@ enum UIFormatting {
         case AgentOp.kubernetesToken: provider = "kubernetes"
         case AgentOp.kvEnv: provider = "kv"
         case AgentOp.awsCredential: provider = "aws"
-        case AgentOp.walletAddress, AgentOp.walletSend:
-            return gateRecentDetailLine(op: op, target: summary)
         default: provider = "github"
         }
         return "\(provider) · \(summary)"
     }
 
-    /// Elapsed since `start`. Same unit strings as ``remainingTimeText`` (`12s`, `2h 15m`).
+    /// Elapsed since `start`. Same second-based unit as ``remainingTimeText``.
     static func elapsedTimeText(since start: Date, now: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(start).rounded(.down)))
         if seconds == 0 {

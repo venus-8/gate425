@@ -61,8 +61,6 @@ enum GrantSubject: Hashable, Sendable {
     case kubernetes(clusterID: UUID)
     /// Imported R2 profile. Tier in the key is always `login` (no elevation).
     case r2(profileID: UUID)
-    /// Imported EVM test wallet. Tier in the key is always `login` (no elevation).
-    case wallet(walletID: UUID)
     /// Imported KV source. One grant per source; tier in the key is always `login`.
     case kv(sourceID: UUID)
 }
@@ -72,28 +70,28 @@ enum GrantSubject: Hashable, Sendable {
 ///
 /// Granularity (2026-12-07): one login per subject — `github:<owner>[|app:<id>]`,
 /// `infisical:<uuid lowercase>`, `kubernetes:<uuid lowercase>`, `r2:<uuid lowercase>`,
-/// `wallet:<uuid lowercase>`, or `kv:<uuid lowercase>`, then `tier:`. Caller class and relay id are not in the key; they stay on the audit record,
+/// or `kv:<uuid lowercase>`, then `tier:`. Caller class and relay id are not in the key; they stay on the audit record,
 /// recent-request row, and GrantSummary (issuing client / issuing host). Elevation still asks.
 /// A different owner still asks. `host` remains a parameter so call sites compile and is ignored
 /// for the string.
 struct GrantKey: Hashable, Sendable {
     private let value: String
-    let important: Bool
+    let highRisk: Bool
 
-    private init(value: String, important: Bool) {
+    private init(value: String, highRisk: Bool) {
         self.value = value
-        self.important = important
+        self.highRisk = highRisk
     }
 
     /// Stable encoding. Production callers use equality; tests pin the subject strings.
-    var rendered: String { important ? "\(value)|important" : value }
+    var rendered: String { highRisk ? "\(value)|high-risk" : value }
 
     static func make(
         for identity: AgentClientIdentity,
         subject: GrantSubject,
         tier: GrantTier,
         host: String? = nil,
-        important: Bool = false
+        highRisk: Bool = false
     ) -> GrantKey {
         // identity / host kept for call-site compatibility; neither enters the key (2026-12-07).
         _ = identity
@@ -114,14 +112,24 @@ struct GrantKey: Hashable, Sendable {
         case .r2(let profileID):
             subjectToken = "r2:\(profileID.uuidString.lowercased())"
             tierToken = GrantTier.login.rawValue
-        case .wallet(let walletID):
-            subjectToken = "wallet:\(walletID.uuidString.lowercased())"
-            tierToken = GrantTier.login.rawValue
         case .kv(let sourceID):
             subjectToken = "kv:\(sourceID.uuidString.lowercased())"
             tierToken = GrantTier.login.rawValue
         }
-        return GrantKey(value: "\(subjectToken)|tier:\(tierToken)", important: important)
+        return GrantKey(value: "\(subjectToken)|tier:\(tierToken)", highRisk: highRisk)
+    }
+
+    static func makeBatchKey(for subject: GrantSubject, highRisk: Bool) -> GrantKey {
+        let value: String
+        switch subject {
+        case .infisical(let id): value = "infisical:\(id.uuidString.lowercased())|tier:login"
+        case .kubernetes(let id): value = "kubernetes:\(id.uuidString.lowercased())|tier:login"
+        case .r2(let id): value = "r2:\(id.uuidString.lowercased())|tier:login"
+        case .kv(let id): value = "kv:\(id.uuidString.lowercased())|tier:login"
+        case .github(let owner, let appID):
+            value = "github:\(owner.lowercased())\(appID.map { "|app:\($0)" } ?? "")|tier:login"
+        }
+        return GrantKey(value: value, highRisk: highRisk)
     }
 
     /// GitHub call shape. Delegates to `make(for:subject:tier:host:)`.
@@ -131,14 +139,14 @@ struct GrantKey: Hashable, Sendable {
         appID: String? = nil,
         tier: GrantTier,
         host: String? = nil,
-        important: Bool = false
+        highRisk: Bool = false
     ) -> GrantKey {
         make(
             for: identity,
             subject: .github(owner: githubOwner, appID: appID),
             tier: tier,
             host: host,
-            important: important
+            highRisk: highRisk
         )
     }
 

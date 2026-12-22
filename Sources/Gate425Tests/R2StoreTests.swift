@@ -123,10 +123,17 @@ struct R2StoreTests {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         #expect(R2CredentialMinutes.load(from: defaults, policyCeiling: 720) == 15)
-        R2CredentialMinutes.save(30, to: defaults, policyCeiling: 720)
+        defaults.set(30, forKey: R2CredentialMinutes.minutesKey)
+        #expect(R2CredentialMinutes.loadSeconds(from: defaults, policyCeilingSeconds: 43_200) == 1_800)
         #expect(defaults.integer(forKey: R2CredentialMinutes.minutesKey) == 30)
+        R2CredentialMinutes.save(30, to: defaults, policyCeiling: 720)
+        #expect(defaults.integer(forKey: R2CredentialMinutes.secondsKey) == 1_800)
+        #expect(R2CredentialMinutes.loadSeconds(from: defaults, policyCeilingSeconds: 43_200) == 1_800)
+        R2CredentialMinutes.saveSeconds(1_007, to: defaults, policyCeilingSeconds: 43_200)
+        #expect(defaults.integer(forKey: R2CredentialMinutes.minutesKey) == 30)
+        #expect(R2CredentialMinutes.loadSeconds(from: defaults, policyCeilingSeconds: 43_200) == 1_007)
         R2CredentialMinutes.save(999, to: defaults, policyCeiling: 720)
-        #expect(defaults.integer(forKey: R2CredentialMinutes.minutesKey) == 720)
+        #expect(defaults.integer(forKey: R2CredentialMinutes.secondsKey) == 43_200)
     }
 
     @Test func secretSourceRoundTrip() throws {

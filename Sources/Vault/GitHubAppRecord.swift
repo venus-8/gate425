@@ -6,8 +6,7 @@ import Foundation
 ///
 /// Not secret: the list lives in UserDefaults (`VaultConfigStore`), which any process running as
 /// the owner can rewrite. A rewritten record opens nothing: every account it can name is an item
-/// of this app's service and access group, a biometric item still needs the owner's Touch ID, a
-/// sealed box still needs the phone's K, and a key signing for the wrong App ID is rejected by
+/// of this app's service and access group, the item still needs the owner's Touch ID, and a key signing for the wrong App ID is rejected by
 /// GitHub. Rewriting is denial of service only, as it was for the single-App defaults.
 struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
     /// Stable local identity for the UI and token cache across key rotations.
@@ -19,7 +18,7 @@ struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
     var atRestMode: VaultAtRestMode
     /// The account of the generic-password item that holds this App's key (service
     /// `app.gate425.vault`). Older keys keep their legacy account; imports use
-    /// `keychainAccount(for:mode:)`.
+    /// `keychainAccount(for:)`.
     var keychainAccount: String
     /// base64(SHA-256(DER SubjectPublicKeyInfo of the public key)), the value
     /// `openssl rsa -in key.pem -pubout -outform DER | openssl sha256 -binary | openssl base64`
@@ -32,16 +31,11 @@ struct GitHubAppRecord: Codable, Equatable, Sendable, Identifiable {
     var keyImportedAt: Date?
 
     static let legacyBiometricAccount = "github-app-private-key"
-    static let legacyPhoneSealedAccount = "github-app-private-key.phone-sealed"
 
-    /// `github-app-private-key.<uuid>` (new UUID on biometric rotation) or `…<record id>.phone-sealed`. Never equal
-    /// to a legacy account, so a migrated App's re-import never lands on the item it replaces.
-    static func keychainAccount(for id: UUID, mode: VaultAtRestMode) -> String {
-        let base = "github-app-private-key.\(id.uuidString.lowercased())"
-        switch mode {
-        case .biometric: return base
-        case .phoneSealed: return base + ".phone-sealed"
-        }
+    /// `github-app-private-key.<uuid>` (new UUID on rotation). Never equal to a legacy account, so
+    /// a migrated App's re-import never lands on the item it replaces.
+    static func keychainAccount(for id: UUID) -> String {
+        "github-app-private-key.\(id.uuidString.lowercased())"
     }
 
     /// `github-app-private-key` followed by `[a-z0-9.-]`, at most 128 bytes: an account of this
@@ -131,8 +125,4 @@ enum GitHubAppListError: Error, Equatable, Sendable {
     case duplicateAppID
     /// An App ID or alias would begin matching more than one App.
     case ambiguousSelector
-    /// Another App is already phone-sealed. The phone holds one seal K for this Mac
-    /// (`PhoneSealedSecret.id`) until per-App seals land, and a second seal would replace
-    /// the first App's K.
-    case phoneSealedAppExists
 }

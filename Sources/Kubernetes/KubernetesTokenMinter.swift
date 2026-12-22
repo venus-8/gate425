@@ -6,8 +6,8 @@ import OSLog
 /// The grant end is the one given at construction, moved later to the broker's current end on each
 /// broker call (`token(expirationSeconds:grantEndsAt:)`), never earlier.
 ///
-/// Lifetime clamped to the grant is `min(requested expiration_seconds or 3600, whole seconds
-/// left in the grant)`. The value sent is that clamp minus 60 s (clock skew). The 600 s floor
+/// Lifetime clamped to the grant is `min(requested expiration_seconds or 3600, seconds left in
+/// the grant, rounded up)`: a 720 s grant still mints a minute after it starts. The value sent is that clamp minus 60 s (clock skew). The 600 s floor
 /// applies after the margin. A request under 600 is `bad_request` and does not call the API.
 /// A post-margin lifetime under 600 does not call the API either: a still-unexpired cached
 /// token whose expiry is at or before the grant end is served, otherwise `bad_request` names
@@ -127,11 +127,11 @@ actor KubernetesTokenMinter {
         client.endAccess()
     }
 
-    /// `min(requested, whole seconds left) - 60`. The floor is applied by the caller to this
+    /// `min(requested, seconds left rounded up) - 60`. The floor is applied by the caller to this
     /// result, not to the pre-margin clamp: a 650 s request becomes 590 and is not sent.
     private func expirationToRequest(requested: Int) -> Int {
         let remaining = grantEndsAt.timeIntervalSince(clock.now())
-        let whole = remaining > 0 ? Int(remaining) : 0
+        let whole = remaining > 0 ? Int(remaining.rounded(.up)) : 0
         return min(requested, whole) - Self.clockSkewSeconds
     }
 

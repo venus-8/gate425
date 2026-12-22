@@ -2,8 +2,8 @@ import Foundation
 
 /// Why an authorization request is treated as elevated. Empty → normal login.
 enum BroadReason: Sendable, Equatable, Hashable {
-    /// The owner marked the selected App, or an automatic selection candidate, important.
-    case importantSource
+    /// The owner marked the selected App, or an automatic selection candidate, high-risk.
+    case highRiskSource
     /// Repositories are owner-wide (`["*"]`).
     case allRepositories
     /// A permission is at `admin`.
@@ -70,7 +70,7 @@ enum BroadGrant {
                 keys.insert(name.lowercased())
             case .elevatedPermission(let name, _):
                 keys.insert(name.lowercased())
-            case .allRepositories, .importantSource:
+            case .allRepositories, .highRiskSource:
                 break
             }
         }
@@ -87,7 +87,7 @@ enum BroadGrant {
                 if name.lowercased() == "administration", level != PolicyPermissionLevel.read.rawValue {
                     return .severe
                 }
-            case .importantSource:
+            case .highRiskSource:
                 break
             }
         }
@@ -97,8 +97,8 @@ enum BroadGrant {
     /// One line for the "why flagged" list.
     static func reasonLine(_ reason: BroadReason, owner: String) -> String {
         switch reason {
-        case .importantSource:
-            return String(localized: "Important source")
+        case .highRiskSource:
+            return String(localized: "High-risk source")
         case .allRepositories:
             return String(localized: "All repositories of \(owner)")
         case .adminPermission(let name):

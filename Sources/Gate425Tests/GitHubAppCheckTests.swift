@@ -4,8 +4,8 @@ import Synchronization
 import Testing
 @testable import Gate425
 
-/// JWT → GET /app → installations → mint metadata:read → revoke; phone-sealed
-/// short-circuit; keys dropped when no live grant. Network is a `URLProtocol` stub.
+/// JWT → GET /app → installations → mint metadata:read → revoke;
+/// keys dropped when no live grant. Network is a `URLProtocol` stub.
 @Suite(.serialized)
 @MainActor
 struct GitHubAppCheckTests {
@@ -107,7 +107,7 @@ struct GitHubAppCheckTests {
     }
 
     @Test func legacyAppCanBeCheckedOnItsFirstUnlock() async throws {
-        let rig = VaultRig(biometry: true, prepare: { defaults, store, _ in
+        let rig = VaultRig(biometry: true, prepare: { defaults, store in
             defaults.set("42", forKey: VaultConfigStore.legacyAppIDKey)
             store.seed(KeyFixture.rsa2048, account: GitHubAppRecord.legacyBiometricAccount)
         })
@@ -234,34 +234,6 @@ struct GitHubAppCheckTests {
         #expect(report.owners == ["acme"])
         #expect(!String(describing: report).contains("ghs_should_not_leak"))
         #expect(!report.summaryLine.contains("ghs_"))
-    }
-
-    // MARK: - Unlock policy
-
-    @Test func phoneSealedAppShortCircuitsWithoutTouchIDOrGitHub() async throws {
-        let rig = VaultRig(biometry: false)
-        let app = try await rig.importer(phone: FakePhone()).importKey(
-            pem: KeyFixture.pemSecret(), appID: "42", alias: "phone"
-        )
-        let confirmCalls = PhoneTestCounter()
-        let client = Self.makeClient()
-        CheckStubURLProtocol.setHandler { _ in .json(500, #"{"message":"no network"}"#) }
-
-        let report = try #require(await GitHubAppCheck.run(
-            id: app.id,
-            vault: rig.vault,
-            client: client,
-            confirm: {
-                confirmCalls.increment()
-                return Self.touchID()
-            },
-            hasLiveGrant: { false }
-        ))
-
-        #expect(!report.succeeded)
-        #expect(report.steps == [.failed(.unlock, message: GitHubAppCheck.phoneSealedMessage)])
-        #expect(confirmCalls.value == 0)
-        #expect(CheckStubURLProtocol.seenPaths().isEmpty)
     }
 
     @Test func keysAreDroppedWhenNoLiveGrantAndKeptWhenOneLives() async throws {

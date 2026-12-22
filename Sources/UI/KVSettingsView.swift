@@ -12,6 +12,7 @@ struct ImportKVSourceSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = KVFormModel()
+    @State private var highRisk = false
     @State private var isImporting = false
     @State private var errorMessage: String?
 
@@ -26,6 +27,7 @@ struct ImportKVSourceSheet: View {
                     uidText: String(localized: "Assigned on import"),
                     showsFields: true
                 )
+                HighRiskSourceField(isOn: $highRisk)
                 KVSealNote()
                 if let errorMessage {
                     Text(errorMessage)
@@ -68,6 +70,7 @@ struct ImportKVSourceSheet: View {
         defer { isImporting = false }
         do {
             let record = try await appDelegate.importKVSource(name: model.name, fields: model.pairs)
+            await appDelegate.setHighRisk(record.id, highRisk)
             clearValues()
             onImported(record)
             dismiss()
@@ -102,6 +105,7 @@ struct EditKVSourceSheet: View {
     @State private var model: KVFormModel
     @State private var session: KVEditSession?
     @State private var phase: Phase = .loading
+    @State private var highRisk = false
     @State private var isSaving = false
     @State private var errorMessage: String?
 
@@ -128,6 +132,7 @@ struct EditKVSourceSheet: View {
                     showsFields: phase == .loaded,
                     belowName: { statusBlock }
                 )
+                HighRiskSourceField(isOn: $highRisk)
                 KVSealNote()
                 if let errorMessage {
                     Text(errorMessage)
@@ -159,6 +164,7 @@ struct EditKVSourceSheet: View {
         }
         .frame(minWidth: KVSheetLayout.minWidth)
         .background(Theme.Colors.card)
+        .task { highRisk = await appDelegate.isHighRisk(record.id) }
         .task { await load() }
         .onDisappear { end() }
     }
@@ -227,6 +233,7 @@ struct EditKVSourceSheet: View {
                 fields: phase == .loaded ? model.pairs : nil,
                 session: session
             )
+            await appDelegate.setHighRisk(saved.id, highRisk)
             end()
             onSaved(saved)
             dismiss()
@@ -333,6 +340,7 @@ private struct KVFormFields<Below: View>: View {
                 TextField("e.g. app-secrets", text: $model.name)
                     .textFieldStyle(.plain)
                     .font(Theme.Typography.bodyMD)
+                    .accessibilityIdentifier("kv-name-field")
             }
 
             belowName()
@@ -374,12 +382,30 @@ private struct KVFormFields<Below: View>: View {
                             .textFieldStyle(.plain)
                             .font(Theme.Typography.monoSM)
                             .accessibilityLabel("Secret key")
+                            .accessibilityIdentifier("kv-key-field")
                     }
                     box {
-                        SecureField("Value", text: $row.value)
+                        HStack(spacing: Theme.Spacing.gutterXS) {
+                            Group {
+                                if row.isValueRevealed {
+                                    TextField("Value", text: $row.value)
+                                } else {
+                                    SecureField("Value", text: $row.value)
+                                }
+                            }
                             .textFieldStyle(.plain)
                             .font(Theme.Typography.monoSM)
                             .accessibilityLabel("Secret value")
+                            .accessibilityIdentifier("kv-value-field")
+                            Button {
+                                row.isValueRevealed.toggle()
+                            } label: {
+                                Image(systemName: row.isValueRevealed ? "eye.slash" : "eye")
+                                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(row.isValueRevealed ? "Hide value" : "Show value")
+                        }
                     }
                     Button {
                         model.removeRow(id: row.id)

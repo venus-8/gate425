@@ -5,8 +5,7 @@ import os
 ///
 /// Newline-delimited JSON-RPC framing: `initialize`, `tools/list`, `tools/call`,
 /// `ping`; notifications (no `id`) ignored; same error codes. Tools are `catalog`, `github_token`,
-/// `infisical_token`, `kubernetes_token`, `kv_env`, `repositories` and `status` (and the wallet
-/// tools). A tool failure returns
+/// `infisical_token`, `kubernetes_token`, `kv_env`, `repositories` and `status`. A tool failure returns
 /// `isError: true` with the wire error, never a JSON-RPC transport error.
 enum Gate425MCP {
     static let supportedProtocolVersions = ["2024-11-05", "2025-03-26", "2025-06-18"]
@@ -32,33 +31,14 @@ struct Gate425MCPServer {
     var versionLine: String
     /// Running MCP binary parts: always attached as `mcp`; fill `server` only when the broker omitted it. Empty keys omitted.
     var serverInfo: [String: String]
-    /// File delivery root for `delivery=file`. Tests inject a temp directory.
-    var tokenFiles: MCPTokenFileDelivery
-    /// Wall clock for purge and file name epochs. Tests pin edges.
-    var now: @Sendable () -> Date
-
     init(
         versionLine: String,
         serverInfo: [String: String] = [:],
-        tokenFiles: MCPTokenFileDelivery = MCPTokenFileDelivery(),
-        now: @escaping @Sendable () -> Date = { Date() },
         call: @escaping (AgentRequest, Duration) throws -> AgentJSON
     ) {
         self.versionLine = versionLine
         self.serverInfo = serverInfo
-        self.tokenFiles = tokenFiles
-        self.now = now
         self.call = call
-    }
-
-    /// `gate425 <short> (<build>)` appended to the catalog tool description when both parts exist.
-    var catalogBuildLabel: String? {
-        VersionLine.catalogBuildLabel(from: serverInfo)
-    }
-
-    /// Drop expired token files. Call on MCP process start and before each token tool.
-    func purgeExpiredTokenFiles() {
-        tokenFiles.purgeExpired(now: now())
     }
 
     /// One JSON-RPC message. `nil` means write nothing (notification, or a blank line).
@@ -89,10 +69,7 @@ struct Gate425MCPServer {
         case "ping":
             return Gate425MCPCodec.result(id: id, value: [String: Any]())
         case "tools/list":
-            return Gate425MCPCodec.result(
-                id: id,
-                value: ["tools": Gate425MCPTools.definitions(catalogBuildLabel: catalogBuildLabel)]
-            )
+            return Gate425MCPCodec.result(id: id, value: ["tools": Gate425MCPTools.definitions()])
         case "tools/call":
             return callTool(id: id, params: message["params"])
         default:
@@ -121,56 +98,6 @@ struct Gate425MCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": ["listChanged": true]],
             "serverInfo": ["name": "gate425", "version": versionLine],
-            "instructions": """
-            Pass delivery=file when you can read the returned paths; use inline only when the host cannot. \
-            Call catalog first: it returns this client's kind, the current ttl_hours bounds \
-            (Settings range capped by the policy ceiling), elevation_ttl_hours, the normal \
-            permission tier, elevated_when (when a request needs a separate elevation approval), \
-            and the configured GitHub Apps (no key material). gate425 hands out short-lived \
-            GitHub App installation tokens under a time-boxed grant. infisical_token mints for \
-            an Infisical machine identity imported in Gate425, the full scope of that identity; \
-            call catalog first and pass identity when more than one is listed. Approval is Touch \
-            ID on this Mac, once per identity. delivery=file for infisical_token writes only a \
-            .token file. kubernetes_token mints a short-lived ServiceAccount credential for a \
-            cluster imported in Gate425; call catalog first and pass cluster when more than one \
-            is listed. kv_env returns static environment secrets of one KV source imported in \
-            Gate425 (source or uid from catalog, plus keys); values come back inline in the reply, \
-            all or nothing, and are never written to a file; Touch ID on this Mac once per source \
-            per grant. aws_credential returns the access key id, secret and optional session token \
-            of one AWS/R2 profile imported in Gate425 (profile or uid from catalog); values come \
-            back inline in the reply and are never written to a file; Touch ID on this Mac once \
-            per profile per grant. github_token needs owner, reason, and \
-            either a non-empty permissions object (example {\"contents\":\"read\"}) or a preset: \
-            read_repo → {contents:read}; open_pr → {contents:write, pull_requests:write}; \
-            manage_issues → {issues:write}. Explicit non-empty permissions replace the preset. \
-            Optionally repo or repos (1…10 bare names), ttl_hours (login only; elevation uses \
-            elevation_ttl_hours), app (App id or catalog alias), and delivery (inline default, \
-            or file). Prefer delivery=file when you can run git -c include.path=…, \
-            GH_TOKEN=\"$(cat <token_file>)\" <cmd> (gh, or git when -c is refused and \
-            credential.helper is gh), or curl -H @file so the raw token stays out of this \
-            context; use inline when the host cannot read the files. Neither permissions nor preset → permissions_required; \
-            unknown preset → bad_request. A first normal request for an owner is a login; further \
-            normal requests for that owner reuse it. While that login is still live, pass \
-            ttl_hours (see catalog max) when the work should run longer than grant_expires_at: \
-            if now plus ttl_hours is later, the grant end moves there with no new approval and \
-            one audit line. A shorter ttl_hours does not shrink it. Omitting ttl_hours does not \
-            move it. \
-            After the grant has ended, the next login asks again. A GitHub installation token \
-            still expires in about one hour; mint again under the grant. The same live-login \
-            extension applies to infisical_token and kubernetes_token. Owner-wide repos, admin, \
-            or any permission \
-            outside/above the normal tier need a separate elevation approval. Other refusals \
-            (app_not_installed, not_configured) point at catalog or Settings. The person approves \
-            in the Gate425 app. repositories lists the repository names a live grant for an owner \
-            covers (GET /installation/repositories); args owner, optional app, reason; no live \
-            grant → not_found (call github_token first); never returns a token and never shows an \
-            approval sheet. status returns the caller's live grants (grant id, App, grant and \
-            token expiries, served_without_prompt) with no tokens. Every tool requires reason, \
-            which is shown to that person. Do not add a timeout of your own for github_token: \
-            the app ends an unanswered approval itself. If the build named in the catalog tool \
-            description differs from mcp in a catalog reply, this host's tool list is stale; \
-            ask the user to reconnect the gate425 MCP server.
-            """,
         ]
     }
 
@@ -207,31 +134,18 @@ struct Gate425MCPServer {
             return Gate425MCPCodec.error(id: id, code: Gate425MCP.invalidParams, message: error.message)
         }
         let tagged = request.withClient(session.clientName)
-
-        if name == "github_token" || name == "infisical_token" || name == "kubernetes_token" {
-            tokenFiles.purgeExpired(now: now())
-        }
+            .withDelivery(delivery == .file ? delivery.rawValue : nil)
 
         do {
             let result = try call(tagged, timeout)
             let text: String
-            if name == "kubernetes_token", delivery == .file {
-                let rewritten = try tokenFiles.deliverKubernetesKubeconfigReply(
-                    from: result,
-                    now: now()
-                )
-                text = try Gate425MCPCodec.text(of: rewritten)
-            } else if (name == "github_token" || name == "infisical_token"), delivery == .file {
-                let rewritten = try tokenFiles.deliverFileReply(
-                    from: result,
-                    now: now(),
-                    includeHelpers: name == "github_token"
-                )
-                text = try Gate425MCPCodec.text(of: rewritten)
+            if delivery == .file {
+                // The app wrote the files; this process only refuses a reply that still holds a token.
+                text = try Gate425MCPCodec.text(of: TokenFileReply.verified(result, op: request.op))
             } else if name == "catalog" || name == "status" {
                 text = try Gate425MCPCodec.text(of: Self.mergingServerInfo(serverInfo, into: result))
             } else if name == "aws_credential" {
-                // Inline only, never through `tokenFiles`. The wire object is cut into the
+                // Inline only, never a file. The wire object is cut into the
                 // tool's reply shape; a shape the mapper does not know is a protocol error.
                 guard let reply = AwsCredentialWire.mcpReply(from: result) else {
                     throw AgentCallError(AgentWireError(
@@ -241,8 +155,8 @@ struct Gate425MCPServer {
                 }
                 text = try Gate425MCPCodec.text(of: reply)
             } else {
-                // `kv_env` lands here on purpose: its values go back inline and never through
-                // `tokenFiles`, so nothing secret is written to disk (owner, 2026-12-09).
+                // `kv_env` lands here on purpose: its values go back inline and are never written
+                // to disk (owner, 2026-12-09).
                 text = try Gate425MCPCodec.text(of: result)
             }
             return Gate425MCPCodec.result(id: id, value: Gate425MCPTools.content(text, isError: false))
@@ -291,203 +205,103 @@ final class Gate425MCPSession: @unchecked Sendable {
 }
 
 enum Gate425MCPTools {
-    static func definitions(catalogBuildLabel: String? = nil) -> [[String: Any]] {
-        var catalogDescription =
-            "Pass delivery=file when you can read the returned paths; use inline only when the host cannot. Return this client's live grant contract: client kind, ttl_hours bounds (min, default, max, policy_max), elevation_ttl_hours, normal (permission ceiling for a login), elevated_when (short strings: owner-wide repositories; admin; any permission outside normal or above its level), configured GitHub Apps (app id, display name if set, key fingerprint, key protection), imported Infisical identities (id, display_name, host; no secrets), imported Kubernetes clusters (id, alias, server_host, namespace, service_account; no secrets), imported AWS/R2 profiles under r2 (id, alias = the profile name, uid, accessKeyId; never the secret or session token), and imported KV sources (name, uid, keys = the env var names the source holds; never values). No approval. Never returns a token, key material, AWS secret or KV value. Call this before github_token, infisical_token, kubernetes_token, aws_credential, and kv_env. When minting GitHub tokens, prefer github_token delivery=file if you can run git -c include.path=…, GH_TOKEN=\"$(cat <token_file>)\" <cmd> (gh; also git when -c is refused and credential.helper is gh), or curl -H @file; use inline when the host cannot read the files."
-        if let catalogBuildLabel {
-            catalogDescription += " Server build: \(catalogBuildLabel)."
-        }
-        var tools: [[String: Any]] = [
-        tool(
-            "catalog",
-            catalogDescription,
-            properties: [:],
-            required: ["reason"]
-        ),
-        tool(
-            "github_token",
-            "Pass delivery=file when you can read the returned paths; use inline only when the host cannot. Request a GitHub App installation access token for an owner, narrowed by permissions or a preset and optionally by repo or repos. Optional preset expands before the channel: read_repo → {contents:read}; open_pr → {contents:write, pull_requests:write}; manage_issues → {issues:write}. Explicit non-empty permissions replace the preset. Unknown preset → bad_request listing those three names. Neither permissions nor preset → permissions_required. Optional app selects which configured GitHub App to use (App id digits, or the alias catalog shows as display_name); unknown app is bad_request naming catalog; that App not installed at the owner is app_not_installed naming owner and App, no fallback. A request that names an App gets its own login/elevation; a different App is a new authorization. A first normal request for an owner is a login (all repositories at the normal tier); further normal requests reuse it. Owner-wide repos, admin, or any permission outside/above normal need a separate elevation approval (elevation_ttl_hours; covered when the approved elevation scope covers the request). Waits for the person to approve in Gate425 when none covers the request. Optional delivery: inline (default) returns {token, expires_at, repositories, permissions, grant_expires_at}; file writes the token under ~/Library/Caches/gate425-tokens/ (readable by the same macOS user, removed after expiry) and returns the same fields without token, plus token_file, git_config_file, curl_header_file, and usage (git -c include.path=… / GH_TOKEN=\"$(cat <token_file>)\" <cmd> for gh, or for git when -c is refused and credential.helper is gh / curl -H @file). Prefer file when you can run those commands so the raw token stays out of the model context; use inline when the host cannot read the files. Write failure after a mint → delivery_failed (token was minted; message has a non-secret hint). Call catalog for the normal tier and elevated_when. Absent both repo and repos means owner-wide (elevated). repo and repos are mutually exclusive. ttl_hours applies to login only (clamped into the Settings range capped by the policy ceiling); elevation ignores it and uses elevation_ttl_hours. While a login is still live, a ttl_hours that ends later than grant_expires_at moves that end to now plus ttl_hours with no new approval (one audit line); a shorter ttl_hours does not shrink it, and omitting ttl_hours leaves the end. After the grant has ended, the next login asks again. The GitHub token expires_at stays about one hour either way; mint again under the grant. Other refusals: app_not_installed, not_configured (import a key in Settings).",
-            properties: [
-                "owner": stringProperty("GitHub user or org login."),
-                "repo": stringProperty(
-                    "Optional bare repository name under owner. Mutually exclusive with repos. Absent with repos also absent: owner-wide (elevated)."
-                ),
-                "repos": [
-                    "type": "array",
-                    "items": ["type": "string"],
-                    "minItems": 1,
-                    "maxItems": 10,
-                    "description":
-                        "Optional list of 1…10 unique bare repository names under owner. Mutually exclusive with repo.",
+    static func definitions() -> [[String: Any]] {
+        [
+            tool(
+                "catalog",
+                "Returns grant limits, GitHub Apps, Infisical identities, clusters, AWS/R2 profiles and KV sources.",
+                properties: [:],
+                required: ["reason"]
+            ),
+            tool(
+                "github_token",
+                "Returns a GitHub App installation token. File delivery: GH_TOKEN=\"$(cat <token_file>)\" gh …",
+                properties: [
+                    "owner": stringProperty("GitHub user or org."),
+                    "repo": stringProperty("Bare name; not with repos. Neither: all repos (elevated)."),
+                    "repos": [
+                        "type": "array",
+                        "items": ["type": "string"],
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "description": "1-10 bare names; not with repo.",
+                    ],
+                    "permissions": [
+                        "type": "object",
+                        "additionalProperties": ["type": "string"],
+                        "description": "{\"contents\":\"read\"}; levels read|write|admin. This or preset; replaces preset.",
+                    ],
+                    "preset": stringProperty("read_repo|open_pr|manage_issues. This or permissions."),
+                    "ttl_seconds": integerProperty("Grant lifetime."),
+                    "app": stringProperty("App id or catalog alias."),
+                    "delivery": stringProperty(
+                        "inline|file. file: git -c include.path=<git_config_file> … or curl -H @<curl_header_file> …"
+                    ),
                 ],
-                "permissions": [
-                    "type": "object",
-                    "additionalProperties": ["type": "string"],
-                    "description":
-                        "Non-empty map of GitHub App permission names (lowercase snake_case: contents, pull_requests, issues, …) to level read, write or admin. Call catalog for the normal tier. Example: {\"contents\":\"read\"}. When non-empty, replaces preset entirely. Permissions outside or above normal elevate.",
+                required: ["reason", "owner"]
+            ),
+            tool(
+                "infisical_token",
+                "Returns an Infisical identity token. Allowed-secrets identities: CLI gate425 infisical-secrets.",
+                properties: [
+                    "identity": stringProperty("Catalog id or display_name; required if more than one."),
+                    "ttl_seconds": integerProperty("Grant lifetime."),
+                    "delivery": stringProperty("inline|file."),
                 ],
-                "preset": stringProperty(
-                    "Optional task preset: read_repo ({contents:read}), open_pr ({contents:write, pull_requests:write}), manage_issues ({issues:write}). Satisfies the permissions requirement when permissions is absent or {}. Unknown name → bad_request."
-                ),
-                "ttl_hours": [
-                    "type": "integer",
-                    "description":
-                        "Optional grant lifetime in hours. Clamped into the Settings range capped by the policy ceiling; call catalog for the current min, default and max. While this login is still live, a value that ends later than the current grant end moves the grant to now plus that many hours with no new approval (logged). A shorter value leaves the end. Omitting this does not move it. A grant that has already ended needs a new approval. This is the grant window: a GitHub installation token still expires in about one hour, so mint again before that.",
+                required: ["reason"]
+            ),
+            tool(
+                "kubernetes_token",
+                "Returns a ServiceAccount token. File delivery: kubectl --kubeconfig <kubeconfig_file> …",
+                properties: [
+                    "cluster": stringProperty("Catalog id or alias; required if more than one."),
+                    "ttl_seconds": integerProperty("Grant lifetime."),
+                    "expiration_seconds": integerProperty("Token lifetime, at least 600."),
+                    "delivery": stringProperty("inline|file."),
                 ],
-                "app": stringProperty(
-                    "Optional GitHub App selector: App id (digits) or the alias catalog shows as display_name. Call catalog for configured Apps. Unknown → bad_request. When set, only that App is used for the owner."
-                ),
-                "delivery": stringProperty(
-                    "Optional token delivery: inline (default, reply includes token) or file (token and git/curl helper fragments written under ~/Library/Caches/gate425-tokens/, readable by the same macOS user, removed after expiry; reply carries paths and usage only). Prefer file when you can run git -c include.path=…, GH_TOKEN=\"$(cat <token_file>)\" <cmd> (gh; also git when -c is refused and credential.helper is gh), or curl -H @file. Use inline when the host cannot read the files."
-                ),
-            ],
-            required: ["reason", "owner"]
-        ),
-        tool(
-            "infisical_token",
-            "Pass delivery=file when you can read the returned paths; use inline only when the host cannot. Call catalog first. Optional identity is a catalog id or display_name (required when more than one identity is imported). Optional ttl_hours is a login lifetime, clamped like a GitHub login (Settings range, then the policy ceiling); there is no elevation. The person approves with Touch ID on this Mac, once per identity; a later request for that identity reuses the grant. A ttl_hours that ends later than the live grant moves the grant to now plus ttl_hours with no new approval (logged); a shorter ttl_hours does not shrink it, and omitting ttl_hours leaves the end. After the grant has ended, the next request asks again. Optional delivery: inline (default) returns {token, expires_at, grant_expires_at, identity, host}; file writes only a .token file under ~/Library/Caches/gate425-tokens/ (no gitconfig, no curl helper) and returns token_file instead of token. Refusals: not_configured (import one in Gate425 Settings › Infisical), bad_request naming catalog, no_biometry.",
-            properties: [
-                "identity": stringProperty(
-                    "Optional catalog id or display_name. Omit only when catalog lists exactly one Infisical identity. Unknown or ambiguous → bad_request naming catalog."
-                ),
-                "ttl_hours": [
-                    "type": "integer",
-                    "description":
-                        "Optional grant lifetime in hours. Clamped into the Settings range capped by the policy ceiling; call catalog for the current min, default and max. While this login is still live, a value that ends later than the current grant end moves the grant to now plus that many hours with no new approval (logged). A shorter value leaves the end. Omitting this does not move it. A grant that has already ended needs a new approval.",
+                required: ["reason"]
+            ),
+            tool(
+                "kv_env",
+                "Returns env secrets of one KV source inline: {secrets, missing}; no secrets if any key is missing.",
+                properties: [
+                    "source": stringProperty("Exactly one of source or uid."),
+                    "uid": stringProperty("Exactly one of source or uid."),
+                    "keys": [
+                        "type": "array",
+                        "items": ["type": "string"],
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "description": "1-100 distinct env var names.",
+                    ],
                 ],
-                "delivery": stringProperty(
-                    "Optional token delivery: inline (default, reply includes token) or file (only a .token file under ~/Library/Caches/gate425-tokens/, readable by the same macOS user, removed after expiry; reply carries token_file and no token, no gitconfig, no curl helper)."
-                ),
-            ],
-            required: ["reason"]
-        ),
-        tool(
-            "kubernetes_token",
-            "Pass delivery=file when you can read the returned paths; use inline only when the host cannot. Call catalog first. Optional cluster is a catalog id or alias (required when more than one cluster is imported). Optional ttl_hours is a login lifetime, clamped like a GitHub login; there is no elevation. Optional expiration_seconds is the TokenRequest lifetime (default 3600, floor 600), clamped to the grant. The person approves with Touch ID on this Mac, once per cluster; a later request for that cluster reuses the grant. A ttl_hours that ends later than the live grant moves the grant to now plus ttl_hours with no new approval (logged); a shorter ttl_hours does not shrink it, and omitting ttl_hours leaves the end. After the grant has ended, the next request asks again. expiration_seconds stays clamped to the time left in the grant. Optional delivery: inline (default) returns {token, server, ca_data, context, expires_at, grant_expires_at, cluster}; file writes one .kubeconfig under ~/Library/Caches/gate425-tokens/ and returns kubeconfig_file and usage (KUBECONFIG=<file> kubectl …) with no token. Refusals: not_configured (import one in Gate425 Settings › Kubernetes), bad_request naming catalog, no_biometry.",
-            properties: [
-                "cluster": stringProperty(
-                    "Optional catalog id or alias. Omit only when catalog lists exactly one Kubernetes cluster. Unknown or ambiguous → bad_request naming catalog."
-                ),
-                "ttl_hours": [
-                    "type": "integer",
-                    "description":
-                        "Optional grant lifetime in hours. Clamped into the Settings range capped by the policy ceiling; call catalog for the current min, default and max. While this login is still live, a value that ends later than the current grant end moves the grant to now plus that many hours with no new approval (logged). A shorter value leaves the end. Omitting this does not move it. A grant that has already ended needs a new approval. expiration_seconds is still clamped to the time left after that move.",
+                required: ["reason", "keys"]
+            ),
+            tool(
+                "aws_credential",
+                "Returns one AWS/R2 profile inline: access key id, secret access key, session token if any.",
+                properties: [
+                    "profile": stringProperty("Exactly one of profile or uid."),
+                    "uid": stringProperty("Exactly one of profile or uid."),
                 ],
-                "expiration_seconds": [
-                    "type": "integer",
-                    "description":
-                        "Optional TokenRequest lifetime in seconds (default 3600). Must be at least 600. Clamped to the time left in the grant.",
+                required: ["reason"]
+            ),
+            tool(
+                "repositories",
+                "Returns repository names your live GitHub grant covers for an owner; call github_token first.",
+                properties: [
+                    "owner": stringProperty("GitHub user or org."),
+                    "app": stringProperty("App id or catalog alias."),
                 ],
-                "delivery": stringProperty(
-                    "Optional token delivery: inline (default, reply includes token, server, ca_data, context) or file (one .kubeconfig under ~/Library/Caches/gate425-tokens/, readable by the same macOS user, removed after expiry; reply carries kubeconfig_file and usage, no token)."
-                ),
-            ],
-            required: ["reason"]
-        ),
-        tool(
-            "kv_env",
-            "Return static environment secrets (API keys and similar) of one KV source imported in Gate425 Settings › Sources. Call catalog first: its kv list gives each source's name, uid and the key names it holds (never values). Pass exactly one of source (the name) or uid, plus keys: 1…100 distinct environment variable names ([A-Za-z_][A-Za-z0-9_]*, at most 128 characters). Values come back INLINE in the reply and are never written to a file (there is no delivery argument), so they enter this conversation's context: ask only for the keys you need. Reply: {source, uid, secrets: {KEY: value}, missing: [KEY]}. All or nothing: when the source lacks any requested key, secrets is empty and missing names every absent key. The person approves with Touch ID on this Mac, once per source; a later request for that source reuses the grant until it ends (the login TTL from Settings; there is no ttl_hours), and a source replaced or removed in Settings ends its grant. Works from a paired Mac too: the gate Mac approves. Refusals: not_found (no such source; import one in Settings › Sources), bad_request (selector or key names invalid, or the name is ambiguous), no_biometry.",
-            properties: [
-                "source": stringProperty(
-                    "KV source name as catalog shows it (owner-chosen, e.g. cf-example). Exactly one of source or uid."
-                ),
-                "uid": stringProperty(
-                    "KV source uid as catalog shows it (kv_ plus six hex digits). Exactly one of source or uid."
-                ),
-                "keys": [
-                    "type": "array",
-                    "items": ["type": "string"],
-                    "minItems": 1,
-                    "maxItems": 100,
-                    "description":
-                        "1…100 distinct environment variable names to read from the source, e.g. [\"CLOUDFLARE_API_TOKEN\"]. Call catalog for the names a source holds.",
-                ],
-            ],
-            required: ["reason", "keys"]
-        ),
-        tool(
-            "aws_credential",
-            "Return the static AWS/R2 credential of one profile imported in Gate425 Settings › Sources: access key id, secret access key and, when the profile has one, a session token. Call catalog first: its r2 list gives each profile's name (alias), uid and access key id (never the secret). Pass exactly one of profile (the name) or uid. The values come back INLINE in the reply and are never written to a file (there is no delivery argument), so they enter this conversation's context. Reply: {access_key_id, secret_access_key, session_token?, expiration, profile, uid}; expiration is the end of the grant (RFC 3339), not a property of the key. The person approves with Touch ID on this Mac, once per profile; a later request for that profile reuses the grant until it ends (the AWS minutes window from Settings; there is no ttl argument), and a profile replaced or removed in Settings ends its grant. Works from a paired Mac too: the gate Mac approves. Refusals: not_found (no profile with that uid), bad_request (selector invalid, or the name is ambiguous), not_configured (nothing imported), no_biometry.",
-            properties: [
-                "profile": stringProperty(
-                    "AWS profile name as catalog shows it (alias, e.g. r2-example). Exactly one of profile or uid."
-                ),
-                "uid": stringProperty(
-                    "AWS profile uid as catalog shows it (aws_ plus six hex digits). Exactly one of profile or uid."
-                ),
-            ],
-            required: ["reason"]
-        ),
-        tool(
-            "repositories",
-            "List repository names covered by the caller's live GitHub grant for an owner (GitHub GET /installation/repositories with a token minted inside that grant's approved scope). Args: owner (required), optional app (App id or catalog alias; same rules as github_token), reason (required). No live grant → not_found with a hint to call github_token first. Never returns a token and never shows an approval sheet. Reply: {owner, app_id, app_alias?, repositories: [name], truncated} (truncated true past 1000 names).",
-            properties: [
-                "owner": stringProperty("GitHub user or org login."),
-                "app": stringProperty(
-                    "Optional GitHub App selector: App id (digits) or the alias catalog shows as display_name. Call catalog for configured Apps. Unknown → bad_request. When set, only a live grant for that App is used."
-                ),
-            ],
-            required: ["reason", "owner"]
-        ),
+                required: ["reason", "owner"]
+            ),
+            tool(
+                "status",
+                "Returns your live grants, without tokens.",
+                properties: [:],
+                required: ["reason"]
+            ),
         ]
-#if !GATE425_STORE
-        tools.append(contentsOf: [
-        tool(
-            "wallet_address",
-            "Return an EIP-55 address for a throwaway EVM test wallet imported in Gate425 Settings › Sources. The BIP-39 phrase (12 or 24 English words) and private key never leave the vault: this tool never returns them. Call catalog first; optional wallet is a catalog id or alias (required when more than one wallet is listed). Optional account_index is 0…20 (default 0; derivation m/44'/60'/0'/0/{index}). Optional ttl_hours is a login lifetime, clamped like a GitHub login; Touch ID once per wallet, then reuse. Reply: {address, alias, account_index}. Refusals: not_configured (import in Settings › Sources), bad_request naming catalog, no_biometry.",
-            properties: [
-                "wallet": stringProperty(
-                    "Optional catalog id or alias. Omit only when catalog lists exactly one wallet. Unknown or ambiguous → bad_request naming catalog."
-                ),
-                "account_index": [
-                    "type": "integer",
-                    "description": "Optional account index 0…20 (default 0). Path m/44'/60'/0'/0/{index}.",
-                ],
-                "ttl_hours": [
-                    "type": "integer",
-                    "description":
-                        "Optional grant lifetime in hours. Clamped into the Settings range capped by the policy ceiling; call catalog for the current min, default and max.",
-                ],
-            ],
-            required: ["reason"]
-        ),
-        tool(
-            "wallet_send",
-            "Send native EVM coin from a throwaway test wallet imported in Gate425. EIP-1559 only (21_000 gas, empty data). The BIP-39 phrase (12 or 24 English words) and private key never leave the vault and are never returned. Args: to (0x + 40 hex), value_wei (decimal string, not a JSON number), rpc_url (http or https only; may carry an API key — never echoed), optional wallet, optional account_index 0…20 (default 0), optional ttl_hours, required reason. Touch ID once per wallet. Reply: {hash, from, to, value_wei} as strings. The hash indicates RPC node acceptance. Check the transaction receipt for on-chain confirmation. Refusals: not_configured, bad_request naming catalog, no_biometry, rpc is not EIP-1559.",
-            properties: [
-                "wallet": stringProperty(
-                    "Optional catalog id or alias. Omit only when catalog lists exactly one wallet. Unknown or ambiguous → bad_request naming catalog."
-                ),
-                "to": stringProperty("Destination address: 0x and 40 hex characters."),
-                "value_wei": stringProperty(
-                    "Amount in wei as a decimal string (not a JSON number)."
-                ),
-                "rpc_url": stringProperty(
-                    "HTTP or HTTPS JSON-RPC endpoint. May include an API key; never logged or echoed."
-                ),
-                "account_index": [
-                    "type": "integer",
-                    "description": "Optional account index 0…20 (default 0).",
-                ],
-                "ttl_hours": [
-                    "type": "integer",
-                    "description":
-                        "Optional grant lifetime in hours. Clamped into the Settings range capped by the policy ceiling.",
-                ],
-            ],
-            required: ["reason", "to", "value_wei", "rpc_url"]
-        ),
-        ])
-#endif
-        let providers = WalletBuild.enabled ? "github, infisical, kubernetes, r2, wallet, or kv" : "github, infisical, kubernetes, r2, or kv"
-        let walletAlias = WalletBuild.enabled ? ", wallet alias" : ""
-        tools.append(tool(
-            "status",
-            "List the calling client's live grants: provider (\(providers)), grant_id, owner (GitHub owner, Infisical identity label, Kubernetes alias, AWS alias\(walletAlias), or KV source name), app_id and app_alias when known, issued_at, grant_expires_at, expires_at of a cached token when present, granted repos and permissions (empty for non-GitHub providers), served_without_prompt (true while the grant is live: a covered request mints with no sheet). Never returns tokens.",
-            properties: [:],
-            required: ["reason"]
-        ))
-        return tools
     }
 
     static func request(
@@ -572,28 +386,6 @@ enum Gate425MCPTools {
                 AgentClientTimeout.operation,
                 .inline
             )
-#if !GATE425_STORE
-        case "wallet_address":
-            let reason = try requiredReason(arguments)
-            var stripped = arguments
-            stripped.removeValue(forKey: "reason")
-            let parsed = try ValidatedWalletAddressArguments.parse(stripped)
-            return (
-                AgentRequest(op: AgentOp.walletAddress, args: parsed.wireArgs, reason: reason),
-                AgentClientTimeout.operation,
-                .inline
-            )
-        case "wallet_send":
-            let reason = try requiredReason(arguments)
-            var stripped = arguments
-            stripped.removeValue(forKey: "reason")
-            let parsed = try ValidatedWalletSendArguments.parse(stripped)
-            return (
-                AgentRequest(op: AgentOp.walletSend, args: parsed.wireArgs, reason: reason),
-                AgentClientTimeout.operation,
-                .inline
-            )
-#endif
         case "status":
             let reason = try requiredReason(arguments)
             return (AgentRequest(op: AgentOp.status, reason: reason), AgentClientTimeout.connect, .inline)
@@ -649,7 +441,7 @@ enum Gate425MCPTools {
         required: [String]
     ) -> [String: Any] {
         var props = properties
-        props["reason"] = stringProperty("Why this call is being made. Shown to the person approving it.")
+        props["reason"] = stringProperty("Shown to the approver.")
         return [
             "name": name,
             "description": description,
@@ -663,6 +455,10 @@ enum Gate425MCPTools {
 
     private static func stringProperty(_ description: String) -> [String: Any] {
         ["type": "string", "description": description]
+    }
+
+    private static func integerProperty(_ description: String) -> [String: Any] {
+        ["type": "integer", "description": description]
     }
 }
 

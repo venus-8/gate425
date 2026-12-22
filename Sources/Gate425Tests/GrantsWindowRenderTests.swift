@@ -17,9 +17,7 @@ struct GrantsWindowRenderTests {
             alias: "globex-ci-broker",
             atRestMode: .biometric,
             keychainAccount: GitHubAppRecord.keychainAccount(
-                for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!,
-                mode: .biometric
-            ),
+                for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!),
             keyFingerprintSHA256: "9f4a…c21e",
             keyBits: 2048,
             keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -32,9 +30,7 @@ struct GrantsWindowRenderTests {
                 alias: "personal-lab-agent",
                 atRestMode: .biometric,
                 keychainAccount: GitHubAppRecord.keychainAccount(
-                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000002")!,
-                    mode: .biometric
-                ),
+                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000002")!),
                 keyFingerprintSHA256: "3c81…7b09",
                 keyBits: 4096,
                 keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -43,11 +39,9 @@ struct GrantsWindowRenderTests {
                 id: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!,
                 appID: "703915",
                 alias: "mobile-release-bot",
-                atRestMode: .phoneSealed,
+                atRestMode: .biometric,
                 keychainAccount: GitHubAppRecord.keychainAccount(
-                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!,
-                    mode: .phoneSealed
-                ),
+                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!),
                 keyFingerprintSHA256: "aa11…bb22",
                 keyBits: 2048,
                 keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -61,9 +55,7 @@ struct GrantsWindowRenderTests {
                 AnyView(
                     GrantsStatusStripContent(
                         sourceCount: 1,
-                        touchIDAvailable: true,
-                        phonesEmpty: false,
-                        reachable: true
+                        touchIDAvailable: true
                     )
                     .frame(width: Theme.Layout.grantsWindowMinWidth)
                 )
@@ -74,9 +66,7 @@ struct GrantsWindowRenderTests {
                 AnyView(
                     GrantsStatusStripContent(
                         sourceCount: 3,
-                        touchIDAvailable: true,
-                        phonesEmpty: false,
-                        reachable: true
+                        touchIDAvailable: true
                     )
                     .frame(width: Theme.Layout.grantsWindowMinWidth)
                 )
@@ -149,9 +139,7 @@ struct GrantsWindowRenderTests {
                 alias: "globex-ci-broker",
                 atRestMode: .biometric,
                 keychainAccount: GitHubAppRecord.keychainAccount(
-                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!,
-                    mode: .biometric
-                ),
+                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000001")!),
                 keyFingerprintSHA256: "9f4a…c21e",
                 keyBits: 2048,
                 keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -162,9 +150,7 @@ struct GrantsWindowRenderTests {
                 alias: "personal-lab-agent",
                 atRestMode: .biometric,
                 keychainAccount: GitHubAppRecord.keychainAccount(
-                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000002")!,
-                    mode: .biometric
-                ),
+                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000002")!),
                 keyFingerprintSHA256: "3c81…7b09",
                 keyBits: 4096,
                 keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -173,11 +159,9 @@ struct GrantsWindowRenderTests {
                 id: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!,
                 appID: "703915",
                 alias: "mobile-release-bot",
-                atRestMode: .phoneSealed,
+                atRestMode: .biometric,
                 keychainAccount: GitHubAppRecord.keychainAccount(
-                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!,
-                    mode: .phoneSealed
-                ),
+                    for: UUID(uuidString: "CCCCCCCC-DDDD-EEEE-FFFF-000000000003")!),
                 keyFingerprintSHA256: "aa11…bb22",
                 keyBits: 2048,
                 keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -192,7 +176,7 @@ struct GrantsWindowRenderTests {
             ),
             PairedRelay(
                 relayID: relayB,
-                name: "m4-mini2",
+                name: "office-mac",
                 trustKey: Data(repeating: 2, count: 32),
                 pairedAt: now.addingTimeInterval(-43_200)
             ),
@@ -314,13 +298,11 @@ struct GrantsWindowRenderTests {
             avatars: avatars,
             pairedRelayCount: paired.count,
             touchIDAvailable: true,
-            phonesEmpty: false,
-            reachable: true,
             pairedRelays: paired,
             connectedRelayIDs: [relayA],
             grants: fixtureGrants,
             recentRequests: recent,
-            policyCeilingHours: 8,
+            policyCeilingSeconds: 28800,
             now: now
         )
         .frame(width: 640, height: 820)
@@ -330,20 +312,76 @@ struct GrantsWindowRenderTests {
             sourceCount: 4,
             pairedRelayCount: 0,
             touchIDAvailable: true,
-            phonesEmpty: false,
-            reachable: true,
             pairedRelays: [],
             connectedRelayIDs: [],
             grants: [fixtureGrants[1]],
             recentRequests: [recent[2]],
-            policyCeilingHours: 8,
+            policyCeilingSeconds: 28800,
             now: now
         )
         .frame(width: Theme.Layout.grantsWindowMinWidth, height: 480)
 
+        let paginatedGrants = fixtureGrants + (3...6).map { number in
+            GrantSummary(
+                id: UUID(),
+                clientProduct: "codex",
+                clientName: "Codex",
+                owner: "example-team-\(number)",
+                issuedAt: now,
+                expiresAt: now.addingTimeInterval(3600),
+                repositories: ["example-project-\(number)"],
+                permissions: ["contents": "read"],
+                processChain: "codex",
+                unverifiedReason: nil,
+                approvedVia: .touchID,
+                ttlHours: 4,
+                appAlias: "review-bot-\(number)"
+            )
+        }
+        let paginatedRequests = recent + (4...12).map { number in
+            RecentGateRequest(
+                id: UUID(),
+                time: now.addingTimeInterval(-Double(number) * 600),
+                host: nil,
+                clientProduct: "codex",
+                op: AgentOp.githubToken,
+                target: "example-project-\(number)",
+                outcome: .served,
+                owner: "example-team",
+                repositories: ["example-project-\(number)"],
+                permissions: ["contents": "read"],
+                reason: nil,
+                clientExecutablePath: nil,
+                relayName: nil,
+                errorCode: nil,
+                servedHow: .servedUnderExistingGrant,
+                tier: .login,
+                grantID: paginatedGrants.last?.id
+            )
+        }
+        func paginatedWindow(grantPage: Int, requestPage: Int) -> AnyView {
+            AnyView(GrantsGateWindowContent(
+                apps: apps,
+                sourceCount: 8,
+                avatars: avatars,
+                pairedRelayCount: paired.count,
+                touchIDAvailable: true,
+                pairedRelays: paired,
+                connectedRelayIDs: [relayA],
+                grants: paginatedGrants,
+                recentRequests: paginatedRequests,
+                liveGrantsPageIndex: grantPage,
+                recentRequestsPageIndex: requestPage,
+                policyCeilingSeconds: 28800,
+                now: now
+            ).frame(width: 720))
+        }
+
         let cases: [(name: String, view: AnyView)] = [
             ("gate-2c-v2-with-relays-light", AnyView(withRelays)),
             ("gate-2c-v2-no-relays-light", AnyView(withoutRelays)),
+            ("gate-449-first-pages-light", paginatedWindow(grantPage: 0, requestPage: 0)),
+            ("gate-449-last-pages-light", paginatedWindow(grantPage: 1, requestPage: 1)),
         ]
 
         var written: [String] = []

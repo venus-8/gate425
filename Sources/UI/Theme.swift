@@ -143,6 +143,10 @@ enum Theme {
         /// Grants & Approvals window minimum width (design system).
         static let grantsWindowMinWidth: CGFloat = 560
         static let grantsWindowMinHeight: CGFloat = 360
+        static let grantsSearchMinWidth: CGFloat = 240
+        static let grantsSearchIdealWidth: CGFloat = 320
+        static let grantsPageButtonWidth: CGFloat = 32
+        static let grantsPageButtonHeight: CGFloat = 24
         /// Authorization Request window (Stitch screen 7: one column of max-w-6xl ≈ 560 pt).
         static let approvalWindowMinWidth: CGFloat = 520
         static let approvalWindowIdealWidth: CGFloat = 560
@@ -155,13 +159,15 @@ enum Theme {
         static let titleGlyphPointSize: CGFloat = 16
         static let statusGlyphPointSize: CGFloat = 15
         static let emptyGlyphPointSize: CGFloat = 20
-        /// Screen 7 header shield / phone glyph.
+        /// Screen 7 header shield glyph.
         static let approvalHeaderGlyphPointSize: CGFloat = 20
         /// Screen 7 fingerprint glyph inside the biometry circle (24pt).
         static let approvalBiometryGlyphPointSize: CGFloat = 24
         /// Tight stack under the footer grant count (half gutter-xs).
         static let footerStackSpacing: CGFloat = 2
         static let emptyCopyMaxWidth: CGFloat = 360
+        /// First-launch token folder window.
+        static let tokenFolderPromptWidth: CGFloat = 440
 
         /// Chevron before End on a grant row / back on grant detail (18pt).
         static let grantRowChevronPointSize: CGFloat = 18
@@ -175,6 +181,8 @@ enum Theme {
         /// Settings window minimum width (design system 600–640).
         static let settingsWindowMinWidth: CGFloat = 600
         static let settingsWindowMinHeight: CGFloat = 420
+        /// App icon on Settings › About (#531).
+        static let aboutIconSide: CGFloat = 96
         /// Settings section header letter-spacing (`label-sm` 0.2).
         static let settingsSectionTracking: CGFloat = 0.2
         /// Settings tab / row action glyph sizes from Stitch screens 3–6.
@@ -184,7 +192,7 @@ enum Theme {
         /// Avatar preview on the GitHub App import sheet (Stitch screen 3, `w-9`).
         static let githubAppAvatarPreviewSide: CGFloat = 36
         static let settingsNoticeGlyphPointSize: CGFloat = 20
-        /// Reachable / status chip dot in iPhone Settings (screen 5).
+        /// Status chip dot.
         static let settingsBadgeDotSize: CGFloat = 8
         /// Import sheet minimum width (screen 3 companion). Rename and the other import sheets.
         static let settingsImportSheetMinWidth: CGFloat = 360

@@ -94,19 +94,21 @@ struct VaultConfigStore: @unchecked Sendable {
     /// The single App of before becomes App #1, pointing at the keychain item it already has.
     ///
     /// Runs only while the list key is absent, so it happens once (an emptied list stays empty).
-    /// Reads no keychain item and shows no UI: the record names the legacy account of the recorded
-    /// mode (absent mode → biometric, as before), the slug becomes the alias, and the key's
+    /// Reads no keychain item and shows no UI: the record names the legacy account (absent mode → biometric, as before), the slug becomes the alias, and the key's
     /// fingerprint and size stay unknown until its first unlock (`Vault`). Without a valid legacy
     /// App ID nothing was configured, and nothing is written.
     func migrateLegacyIfNeeded() {
         guard defaults.object(forKey: Self.appsKey) == nil,
               let appID = defaults.string(forKey: Self.legacyAppIDKey),
-              VaultConfig.isValidAppID(appID)
+              VaultConfig.isValidAppID(appID),
+              // A legacy App of a mode this build does not have is not read.
+              defaults.string(forKey: Self.legacyAtRestModeKey).map({ VaultAtRestMode(rawValue: $0) != nil }) ?? true
         else { return }
-        let mode = defaults.string(forKey: Self.legacyAtRestModeKey).flatMap(VaultAtRestMode.init(rawValue:)) ?? .biometric
         let alias = try? VaultConfig.normalizedAlias(defaults.string(forKey: Self.legacySlugKey))
-        let account = mode == .biometric ? GitHubAppRecord.legacyBiometricAccount : GitHubAppRecord.legacyPhoneSealedAccount
-        saveApps([GitHubAppRecord(id: UUID(), appID: appID, alias: alias, atRestMode: mode, keychainAccount: account)])
+        saveApps([GitHubAppRecord(
+            id: UUID(), appID: appID, alias: alias, atRestMode: .biometric,
+            keychainAccount: GitHubAppRecord.legacyBiometricAccount
+        )])
         defaults.removeObject(forKey: Self.legacyAppIDKey)
         defaults.removeObject(forKey: Self.legacySlugKey)
         defaults.removeObject(forKey: Self.legacyAtRestModeKey)

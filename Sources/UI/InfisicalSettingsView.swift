@@ -163,7 +163,7 @@ struct InfisicalSettingsContent: View {
                 }
             }
 
-            Text("In Infisical, set this identity's Access Token TTL to 1 hour or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL.")
+            Text("In Infisical, set this identity's Access Token TTL to 3600 seconds or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL.")
                 .font(Theme.Typography.bodySM)
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
                 .padding(.horizontal, Theme.Spacing.gutterXS)
@@ -218,8 +218,10 @@ struct ImportInfisicalIdentitySheet: View {
     @State private var clientId: String = ""
     @State private var clientSecret: String = ""
     @State private var organizationSlug: String = ""
+    @State private var allowedSecretsJSON = ""
     @State private var alias: String
     @State private var isImporting = false
+    @State private var highRisk = false
     @State private var errorMessage: String?
 
     init(
@@ -284,11 +286,26 @@ struct ImportInfisicalIdentitySheet: View {
                         .font(Theme.Typography.bodyMD)
                 }
 
+                fieldBlock(title: String(localized: "Allowed secrets (optional JSON)")) {
+                    TextField(
+                        replacing == nil
+                            ? String(localized: "Blank uses the identity’s Infisical access.")
+                            : String(localized: "Blank keeps the current allowed secrets."),
+                        text: $allowedSecretsJSON,
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.plain)
+                    .font(Theme.Typography.monoSM)
+                    .lineLimit(2...5)
+                }
+
+                HighRiskSourceField(isOn: $highRisk)
+
                 HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
                     Image(systemName: "touchid")
                         .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
                         .foregroundStyle(Theme.Colors.primary)
-                    Text("Touch ID will seal this identity in the keychain. Gate425 never displays or exports the client secret.")
+                    Text("Touch ID seals this identity in the keychain. Reveal the saved client secret later with a separate Touch ID confirmation.")
                         .font(Theme.Typography.bodySM)
                         .foregroundStyle(Theme.Colors.onSurface)
                         .fixedSize(horizontal: false, vertical: true)
@@ -334,6 +351,9 @@ struct ImportInfisicalIdentitySheet: View {
         .frame(minWidth: Theme.Layout.settingsImportSheetMinWidth)
         .background(Theme.Colors.card)
         .onDisappear { clearSecretField() }
+        .task {
+            if let replacing { highRisk = await appDelegate.isHighRisk(replacing.id) }
+        }
     }
 
     private var canSubmit: Bool {
@@ -371,8 +391,10 @@ struct ImportInfisicalIdentitySheet: View {
                 clientSecret: secret,
                 organizationSlug: organizationSlug,
                 alias: alias,
+                allowedSecretsJSON: allowedSecretsJSON,
                 replacing: replacing?.id
             )
+            await appDelegate.setHighRisk(record.id, highRisk)
             onImported(record)
             dismiss()
         } catch {

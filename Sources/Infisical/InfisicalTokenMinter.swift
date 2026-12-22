@@ -25,10 +25,12 @@ actor InfisicalTokenMinter {
 
     /// Host from the keychain credential (login and secret GET). Survives `endGrant` wipe.
     nonisolated let apiHost: InfisicalHost
+    nonisolated let allowedSecrets: Set<InfisicalSecretLocation>?
 
     init(credential: InfisicalCredential, client: InfisicalAPIClient, clock: any GitHubClock) {
         self.credential = credential
         self.apiHost = credential.host
+        self.allowedSecrets = credential.allowedSecrets.map { Set($0) }
         self.client = client
         self.clock = clock
     }

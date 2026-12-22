@@ -36,9 +36,6 @@ enum VaultError: Error, Equatable, Sendable {
     case missingEntitlement
     case signingFailed
     case keychain(OSStatus)
-    /// The unlock is of the other at-rest mode's kind: a Touch ID context for a
-    /// phone-sealed key, or a phone-released K for a biometric one. Refused and discarded.
-    case unlockMismatch
 
     /// The code that crosses the agent channel when this error ends a request.
     var wireCode: AgentErrorCode {
@@ -47,7 +44,7 @@ enum VaultError: Error, Equatable, Sendable {
         case .noBiometry: .noBiometry
         case .invalidKey, .invalidConfig: .badRequest
         case .authorizationRequired, .cancelled: .denied
-        case .keyNotLoaded, .missingEntitlement, .signingFailed, .keychain, .unlockMismatch: .internalError
+        case .keyNotLoaded, .missingEntitlement, .signingFailed, .keychain: .internalError
         }
     }
 }

@@ -1,8 +1,7 @@
 import Foundation
 import Security
 
-/// Where the gate keeps the Macs it trusts as relays. Same keychain attributes as
-/// `PairedApproverStore`.
+/// Where the gate keeps the Macs it trusts as relays.
 @MainActor
 protocol PairedRelayStoring: AnyObject {
     func load() -> [PairedRelay]

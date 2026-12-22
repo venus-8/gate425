@@ -5,7 +5,7 @@ import Foundation
 // replaces the PIN exchange in `ApprovalPairingExchange.swift`: phase 2 moves the callers and
 // deletes the PIN.
 //
-// Roles. The initiator A connects: the phone, or the client Mac of "Pair Mac…". The listener B is
+// Roles. The initiator A connects: the client Mac of "Pair Mac…". The listener B is
 // the Mac whose pairing window is open. Per attempt each side mints a fresh X25519 key pair and 32
 // random bytes (its nonce) when the attempt first needs them: A in `start()`, B on A's `hello`.
 // Neither role holds them before, so a role copied or kept earlier mints its own.
@@ -33,7 +33,7 @@ import Foundation
 // security (B's key and nonce still go out only after the commitment arrived); one round trip
 // fewer; and both version skews are typed: a v2 Mac receives a PIN-pairing `pairHello` (it carries
 // a key and no `pairingVersion`) and answers it with the PIN pairing's own `pairFailure` carrying
-// the Mac's text, which an old phone shows; a PIN-pairing Mac answers this keyless `pairHello`
+// the Mac's text, which an old peer shows; a PIN-pairing Mac answers this keyless `pairHello`
 // with its `pairFailure`, which the v2 initiator reads as `olderPeerRefused` and does not answer.
 
 /// The 8 digits both screens show (owner, 2026-11-17). Not a secret: anyone who saw the four
@@ -295,7 +295,7 @@ enum SASPairingMessage: Equatable, Sendable {
     case keys(publicKey: Data, nonce: Data)
     /// A -> B: A's key and nonce, which must open `C`.
     case reveal(publicKey: Data, nonce: Data)
-    /// A -> B, after A's person tapped Match: proof A and the sealed ``PairingPhoneIdentity``.
+    /// A -> B, after A's person tapped Match: proof A and the sealed ``PairingPeerIdentity``.
     case confirm(proof: Data, sealedIdentity: Data)
     /// B -> A, after a verified confirm and B's person's Match: proof B and the sealed
     /// ``PairingGrantPayload``.
@@ -309,7 +309,7 @@ enum SASPairingMessage: Equatable, Sendable {
     case olderPairing(ApprovalEnvelope.Kind)
 }
 
-// MARK: - The initiator (the phone, or the client Mac of "Pair Mac…")
+// MARK: - The initiator (the client Mac of "Pair Mac…")
 
 /// One numeric-comparison attempt on the side that connects. Owns no transport, no storage and
 /// no UI: `start`, `advance` and `personAnswered` return what to send and what to show.
@@ -333,7 +333,7 @@ struct SASPairingInitiator: Sendable {
         case finished
     }
 
-    let identity: PairingPhoneIdentity
+    let identity: PairingPeerIdentity
     private var values: SASPairingValues = .fresh
     private var phase: Phase = .unstarted
 
@@ -349,7 +349,7 @@ struct SASPairingInitiator: Sendable {
     }
 
     /// Holds no key and no nonce: `start()` mints them.
-    init(identity: PairingPhoneIdentity) {
+    init(identity: PairingPeerIdentity) {
         self.identity = identity
     }
 
@@ -415,19 +415,12 @@ struct SASPairingInitiator: Sendable {
             guard payload.trustKey.count == ApprovalPairingCrypto.trustKeyByteCount else {
                 throw spend(.malformedTrustKey(byteCount: payload.trustKey.count))
             }
-            guard !payload.macID.isEmpty, payload.macID.utf8.count <= ApprovalRequest.maximumStringBytes else {
+            guard !payload.macID.isEmpty, payload.macID.utf8.count <= ApprovalCanonical.maximumStringBytes else {
                 throw spend(.malformedGrant)
             }
-            // Unchanged: the grant must echo the kind this side asked. A Mac
-            // client refuses a grant without `mac-client`; a phone accepts no echo or `approver`.
-            switch PairingPeerKind.parse(identity.peerKind) {
-            case .macClient?:
-                guard payload.peerKind == PairingPeerKind.macClient.rawValue else { throw spend(.malformedGrant) }
-            default:
-                guard payload.peerKind == nil || payload.peerKind == PairingPeerKind.approver.rawValue else {
-                    throw spend(.malformedGrant)
-                }
-            }
+            // The grant must echo the kind this side asked: a Mac client refuses a grant without
+            // `mac-client`.
+            guard payload.peerKind == PairingPeerKind.macClient.rawValue else { throw spend(.malformedGrant) }
             phase = .finished
             return .paired(payload)
         }
@@ -455,7 +448,7 @@ struct SASPairingInitiator: Sendable {
         // below the frame limit whatever the person named this device.
         var sealedContent = identity
         sealedContent.deviceName = ApprovalCanonical.truncated(
-            identity.deviceName.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: ApprovalRequest.maximumStringBytes
+            identity.deviceName.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: ApprovalCanonical.maximumStringBytes
         )
         let sealed: Data
         do {
@@ -482,8 +475,7 @@ struct SASPairingInitiator: Sendable {
     }
 }
 
-/// The comparison cap of the side that connects, one rule for all three initiators (the phone's
-/// approver pairing, the phone's Wi-Fi sync pairing, the client Mac of "Pair Mac…").
+/// The comparison cap of the side that connects (the client Mac of "Pair Mac…").
 ///
 /// The listener arms its own cap when the reveal ARRIVES, so later than this side's code appeared,
 /// and it stores its record before the grant goes out. A cap that ended as the listener's does
@@ -528,22 +520,13 @@ struct SASPairingListener: Sendable {
         /// One of the two (the verified confirm, the person's Match) is still missing. Nothing to send.
         case waiting
         /// Terminal: store `record` first, then send the grant.
-        case paired(SASPairingMessage, PairedApprover)
-        /// Terminal, Wi-Fi sync: store `record` (never as an approver) first, then
-        /// send the grant.
         case pairedClient(SASPairingMessage, PairedNetworkClient)
-    }
-
-    /// What a verified, opened identity became.
-    private enum Admitted: Sendable {
-        case approver(PairedApprover)
-        case client(PairedNetworkClient)
     }
 
     private enum Phase: Sendable {
         case awaitingHello
         case awaitingReveal(commitment: Data, SASPairingValues.Minted)
-        case deciding(SASPairingCrypto.Agreement, confirmed: Admitted?, matched: Bool)
+        case deciding(SASPairingCrypto.Agreement, confirmed: PairedNetworkClient?, matched: Bool)
         case finished
     }
 
@@ -554,10 +537,6 @@ struct SASPairingListener: Sendable {
     private let trustKey: Data
     private let pairedAt: Date
     private var phase: Phase = .awaitingHello
-    /// Wi-Fi sync, unchanged: the one kind this attempt's window accepts. A sealed
-    /// identity of the other kind ends the attempt with `malformedIdentity`.
-    var acceptedPeerKind: PairingPeerKind = .approver
-
     /// Raw `B` of this attempt, minted on the initiator's hello; `nil` before.
     private(set) var publicKey: Data?
 
@@ -571,10 +550,7 @@ struct SASPairingListener: Sendable {
     /// Comes from the sealed identity on the wire — not a new field.
     var pendingPeerName: String? {
         guard case .deciding(_, let confirmed?, _) = phase else { return nil }
-        switch confirmed {
-        case .approver(let record): return record.deviceName
-        case .client(let record): return record.deviceName
-        }
+        return confirmed.deviceName
     }
 
     /// Holds no key and no nonce: the answer to the initiator's hello mints them.
@@ -660,16 +636,15 @@ struct SASPairingListener: Sendable {
                 throw spend(.identityNotOpened)
             }
             // Opened, the content is the peer's doing: not an identity is malformed, not tampering.
-            guard let identity = try? JSONDecoder().decode(PairingPhoneIdentity.self, from: plaintext) else {
+            guard let identity = try? JSONDecoder().decode(PairingPeerIdentity.self, from: plaintext) else {
                 throw spend(.malformedIdentity)
             }
             // Hoisted out of the closure: reading `self` inside it while `spendOnFailure` holds
             // `self` mutably is an exclusivity violation (as in the PIN pairing).
             let ourTrustKey = trustKey
             let ourPairedAt = pairedAt
-            let accepted = acceptedPeerKind
             let admitted = try spendOnFailure {
-                try Self.admit(identity, accepting: accepted, trustKey: ourTrustKey, pairedAt: ourPairedAt)
+                try Self.admit(identity, trustKey: ourTrustKey, pairedAt: ourPairedAt)
             }
             if matched { return try grant(agreement, admitted) }
             phase = .deciding(agreement, confirmed: admitted, matched: false)
@@ -683,7 +658,7 @@ struct SASPairingListener: Sendable {
     /// `mismatch`).
     mutating func personAnswered(matches: Bool) throws -> Step {
         let agreement: SASPairingCrypto.Agreement
-        let confirmed: Admitted?
+        let confirmed: PairedNetworkClient?
         switch phase {
         case .deciding(let deciding, let alreadyConfirmed, let matched):
             guard matches else { throw spend(.codeMismatch) }
@@ -701,28 +676,24 @@ struct SASPairingListener: Sendable {
     }
 
     private static func admit(
-        _ identity: PairingPhoneIdentity, accepting accepted: PairingPeerKind, trustKey: Data, pairedAt: Date
-    ) throws -> Admitted {
+        _ identity: PairingPeerIdentity, trustKey: Data, pairedAt: Date
+    ) throws -> PairedNetworkClient {
         // The kind is read from inside the sealed box, after proof A verified: only the real peer
-        // could have chosen it. Anything but the window's one kind ends the attempt.
-        guard let kind = PairingPeerKind.parse(identity.peerKind), kind == accepted else {
+        // could have chosen it. Anything but `mac-client` ends the attempt.
+        guard PairingPeerKind.parse(identity.peerKind) == .macClient else {
             throw SASPairingError.malformedIdentity
         }
-        if kind == .macClient { return .client(clientRecord(from: identity, trustKey: trustKey, pairedAt: pairedAt)) }
-        return .approver(try record(from: identity, trustKey: trustKey, pairedAt: pairedAt))
+        return clientRecord(from: identity, trustKey: trustKey, pairedAt: pairedAt)
     }
 
-    private mutating func grant(_ agreement: SASPairingCrypto.Agreement, _ admitted: Admitted) throws -> Step {
+    private mutating func grant(_ agreement: SASPairingCrypto.Agreement, _ admitted: PairedNetworkClient) throws -> Step {
         let proof = SASPairingCrypto.listenerProof(keys: agreement.keys, transcript: agreement.transcript)
         // Capped as the initiator's identity is, so the grant frame stays far below the limit.
         var payload = PairingGrantPayload(
             trustKey: trustKey, macID: macID,
-            macName: ApprovalCanonical.truncated(macName, maximumBytes: ApprovalRequest.maximumStringBytes)
+            macName: ApprovalCanonical.truncated(macName, maximumBytes: ApprovalCanonical.maximumStringBytes)
         )
-        switch admitted {
-        case .approver: payload.peerKind = PairingPeerKind.approver.rawValue
-        case .client: payload.peerKind = PairingPeerKind.macClient.rawValue
-        }
+        payload.peerKind = PairingPeerKind.macClient.rawValue
         let sealed: Data
         do {
             sealed = try ChaChaPoly.seal(try JSONEncoder().encode(payload), using: agreement.keys.grant).combined
@@ -731,37 +702,13 @@ struct SASPairingListener: Sendable {
         }
         phase = .finished
         let message = SASPairingMessage.grant(proof: proof, sealedGrant: sealed)
-        switch admitted {
-        case .approver(let record): return .paired(message, record)
-        case .client(let record): return .pairedClient(message, record)
-        }
-    }
-
-    /// The record the Mac stores, from an opened identity: the PIN pairing's rules unchanged. The
-    /// keys must be real P-256 points; the name is display text, trimmed and capped.
-    private static func record(from identity: PairingPhoneIdentity, trustKey: Data, pairedAt: Date) throws -> PairedApprover {
-        guard identity.signingPublicKeyX963.count == UnlockRequest.publicKeyLength,
-              identity.agreementPublicKeyX963.count == UnlockRequest.publicKeyLength,
-              (try? P256.Signing.PublicKey(x963Representation: identity.signingPublicKeyX963)) != nil,
-              (try? P256.KeyAgreement.PublicKey(x963Representation: identity.agreementPublicKeyX963)) != nil
-        else { throw SASPairingError.malformedIdentity }
-        let name = ApprovalCanonical.truncated(
-            identity.deviceName.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: ApprovalRequest.maximumStringBytes
-        )
-        return PairedApprover(
-            approverID: identity.approverID,
-            deviceName: name.isEmpty ? "iPhone" : name,
-            publicKeyX963: identity.signingPublicKeyX963,
-            pairedAt: pairedAt,
-            agreementPublicKeyX963: identity.agreementPublicKeyX963,
-            trustKey: trustKey
-        )
+        return .pairedClient(message, admitted)
     }
 
     /// A Mac client's record, unchanged: an ID and a name, no keys stored.
-    private static func clientRecord(from identity: PairingPhoneIdentity, trustKey: Data, pairedAt: Date) -> PairedNetworkClient {
+    private static func clientRecord(from identity: PairingPeerIdentity, trustKey: Data, pairedAt: Date) -> PairedNetworkClient {
         let name = ApprovalCanonical.truncated(
-            identity.deviceName.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: ApprovalRequest.maximumStringBytes
+            identity.deviceName.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: ApprovalCanonical.maximumStringBytes
         )
         return PairedNetworkClient(clientID: identity.approverID, deviceName: name.isEmpty ? "Mac" : name, pairedAt: pairedAt, trustKey: trustKey)
     }
@@ -797,8 +744,7 @@ extension SASPairingListener {
     /// The frame to send before closing, for the error this attempt ended on; `nil` when nothing
     /// is sent (the peer refused first, or the exchange had already ended). A device on the PIN
     /// pairing cannot read `pairSasFailure`, so it gets that pairing's own `pairFailure` carrying
-    /// `olderPeerText` (the caller's localized "Update PassSumo on this iPhone." or its Mac
-    /// equivalent), which it shows as the Mac's message.
+    /// `olderPeerText` (the caller's localized text), which it shows as the Mac's message.
     static func refusal(for error: SASPairingError, olderPeerText: String) -> ApprovalEnvelope? {
         if error == .peerUsesOlderPairing { return SASPairingMessage.olderPairingRefusal(showing: olderPeerText) }
         return error.failureReason.map { SASPairingMessage.failure($0).envelope }
@@ -836,7 +782,7 @@ extension SASPairingInitiator {
     /// Tests only: an initiator whose attempt uses this key pair and nonce. Debug builds only, so
     /// no shipped caller can fix a role's values ahead of its attempt.
     static func pinned(
-        identity: PairingPhoneIdentity, privateKey: Curve25519.KeyAgreement.PrivateKey, nonce: Data
+        identity: PairingPeerIdentity, privateKey: Curve25519.KeyAgreement.PrivateKey, nonce: Data
     ) throws -> SASPairingInitiator {
         try SASPairingCrypto.checkNonce(nonce)
         var initiator = SASPairingInitiator(identity: identity)
@@ -876,7 +822,7 @@ extension SASPairingMessage {
 
     /// The PIN pairing's `pairFailure`, the one refusal a device on that pairing decodes. Its
     /// reason is that pairing's `malformed`, spelled out here so the frame outlives the PIN
-    /// pairing's types: an old phone shows `macMessage` with it as "From the Mac: …".
+    /// pairing's types: an old peer shows `macMessage` with it as "From the Mac: …".
     fileprivate static func olderPairingRefusal(showing text: String?) -> ApprovalEnvelope {
         var envelope = ApprovalEnvelope(type: .pairFailure)
         envelope.failure = "malformed"

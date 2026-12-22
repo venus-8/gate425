@@ -43,7 +43,7 @@ struct MCPToolsViewTests {
         let repos = try #require(token.parameters.first { $0.name == "repos" })
         #expect(!repos.isRequired)
         #expect(repos.typeText == "array")
-        let ttl = try #require(token.parameters.first { $0.name == "ttl_hours" })
+        let ttl = try #require(token.parameters.first { $0.name == "ttl_seconds" })
         #expect(ttl.typeText == "integer")
         let delivery = try #require(token.parameters.first { $0.name == "delivery" })
         #expect(!delivery.isRequired)
@@ -91,6 +91,7 @@ struct MCPToolsViewTests {
         }
     }
 
+    @MainActor
     @Test func installedBinaryReadyReflectsExecutableAtPath() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(

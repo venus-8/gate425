@@ -110,10 +110,9 @@ struct AgentCallError: Error, Equatable, Sendable {
 /// (10 minutes; the free default is 3) while a person looks at the approval sheet, and only then
 /// writes the answer. The read deadline has to still be open when that write happens.
 ///
-/// The operation deadline is a SAFETY NET, not the way a request normally ends: a request sent to
-/// the person's iPhone ends on the Mac's own clock (5 s for the phone to confirm it showed the
-/// request, then 60 s for Face ID), and the app answers by itself. A caller therefore needs no
-/// timeout of its own. Phone timing numbers are kept verbatim from the reference implementation.
+/// The operation deadline is a SAFETY NET, not the way a request normally ends: an approval ends
+/// on the Mac's own clock (the approval wait), and the app answers by itself. A caller therefore
+/// needs no timeout of its own.
 enum AgentClientTimeout {
     /// Launch-and-retry budget, and the cap on `ping`. Not a blocking connect timer.
     static let connect: Duration = .seconds(10)

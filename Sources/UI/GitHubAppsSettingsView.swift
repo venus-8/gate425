@@ -395,6 +395,10 @@ private struct AppRow: View {
 // MARK: - Add / replace sheet
 
 struct ImportAppSheet: View {
+    private static var sealNotice: String {
+        String(localized: "Touch ID will seal this key in hardware. Gate425 never displays PEM material; it leaves this Mac only in an encrypted backup you make.")
+    }
+
     let appDelegate: Gate425AppDelegate
     let replacing: GitHubAppRecord?
     /// Second value is icon bytes when the owner loaded or chose a picture.
@@ -405,6 +409,7 @@ struct ImportAppSheet: View {
     @StateObject private var model: GitHubAppImportModel
     @State private var showAppIDHelp = false
     @State private var showImporter = false
+    @State private var highRisk = false
 
     private static let pemTypes: [UTType] = {
         var types: [UTType] = [.data, .plainText]
@@ -537,11 +542,13 @@ struct ImportAppSheet: View {
 
                 avatarSection
 
+                HighRiskSourceField(isOn: $highRisk)
+
                 HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
                     Image(systemName: "touchid")
                         .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
                         .foregroundStyle(Theme.Colors.primary)
-                    Text("Touch ID / paired iPhone will seal this key in hardware. Gate425 never displays or exports PEM material.")
+                    Text(Self.sealNotice)
                         .font(Theme.Typography.bodySM)
                         .foregroundStyle(Theme.Colors.onSurface)
                         .fixedSize(horizontal: false, vertical: true)
@@ -585,6 +592,9 @@ struct ImportAppSheet: View {
             model.avatarPick = .skipped
         }
         .onDisappear { model.releaseKeyFile() }
+        .task {
+            if let replacing { highRisk = await appDelegate.isHighRisk(replacing.id) }
+        }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: Self.pemTypes,
@@ -602,6 +612,7 @@ struct ImportAppSheet: View {
 
     private func submit() async {
         guard let done = await model.submit(describe: UIFormatting.vaultErrorSentence) else { return }
+        await appDelegate.setHighRisk(done.record.id, highRisk)
         await onImported(done.record, done.avatar)
         dismiss()
     }

@@ -2,8 +2,7 @@ import Foundation
 
 /// One Mac mini (or other Mac) trusted as a remote-gate relay.
 ///
-/// Only the TLS-PSK trust key and a display name: a relay never signs approvals or holds an unlock
-/// enrollment. Deliberately not a `PairedApprover`.
+/// Only the TLS-PSK trust key and a display name.
 struct PairedRelay: Codable, Equatable, Sendable, Identifiable {
     var relayID: UUID
     var name: String

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Contents/MacOS/gate425-resume: the image a running `gate425 mcp` execs into after the
+	     app was replaced. These two entitlements and nothing else: the process is already
+	     sandboxed, and an image without `inherit` asks for a new sandbox profile over the old
+	     one, which traps before main when the two differ (#556). -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.inherit</key>
+	<true/>
+</dict>
+</plist>

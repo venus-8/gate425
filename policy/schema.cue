@@ -23,13 +23,12 @@ import (
 #Policy: close({
 	version: 2
 	grant: close({
-		default_ttl_hours:    int & >0
-		max_ttl_hours:        int & >0
-		elevation_ttl_hours:  int & >0
-		// R2 aws-credential window ceiling in minutes.
-		max_r2_ttl_minutes:   int & >0
+		default_ttl_seconds:   int & >0
+		max_ttl_seconds:       int & >0
+		elevation_ttl_seconds: int & >0
+		max_r2_ttl_seconds:    int & >0
 		// Ceiling is never below the default.
-		_ttlOrder: true & (max_ttl_hours >= default_ttl_hours)
+		_ttlOrder: true & (max_ttl_seconds >= default_ttl_seconds)
 	})
 	normal: close({
 		[#PermissionKey]: #PermissionLevel

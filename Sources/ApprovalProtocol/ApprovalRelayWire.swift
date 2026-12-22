@@ -11,7 +11,7 @@ enum ApprovalRelayWire {
     /// tokens. Not an agent-channel / MCP op.
     static let ops: Set<String> = [
         "catalog", "status", "github_token", "infisical_token", "infisical_secrets",
-        "kubernetes_token", "aws_credential", "wallet_address", "wallet_send", "kv_env", "repositories",
+        "kubernetes_token", "aws_credential", "kv_env", "repositories",
         "host_status",
     ]
 

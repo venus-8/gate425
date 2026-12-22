@@ -203,7 +203,7 @@ struct RemoteMacsSettingsView: View {
     }
 }
 
-/// SAS numeric-comparison card for Mac↔Mac pairing (same structure as Pair iPhone).
+/// SAS numeric-comparison card for Mac↔Mac pairing.
 private struct MacPairingWindowCard: View {
     let window: GateRelayCoordinator.PairingWindowState
     let displayedCode: String?

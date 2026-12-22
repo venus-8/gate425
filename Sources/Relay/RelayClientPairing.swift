@@ -43,8 +43,8 @@ final class RelayClientPairing {
     }
 
     /// Sealed identity of a Mac client: fresh ID, name, no keys, kind `mac-client`.
-    static func identity(relayID: UUID, deviceName: String) -> PairingPhoneIdentity {
-        var identity = PairingPhoneIdentity(
+    static func identity(relayID: UUID, deviceName: String) -> PairingPeerIdentity {
+        var identity = PairingPeerIdentity(
             approverID: relayID,
             deviceName: deviceName,
             signingPublicKeyX963: Data(),

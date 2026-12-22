@@ -627,13 +627,14 @@ struct BrokerTests {
             grantID: id,
             previousExpiresAt: Date(timeIntervalSince1970: 0),
             expiresAt: Date(timeIntervalSince1970: 8 * 3600),
-            ttlHours: 8,
+            ttlSeconds: 8 * 3_600,
             clientProduct: "grok",
             owner: "acme"
         )
         #expect(line.hasPrefix("grant extended without a new approval "))
         #expect(line.contains("grant=\(id.uuidString)"))
-        #expect(line.contains("ttl_hours=8"))
+        #expect(line.contains("ttl_seconds=28800"))
+        #expect(!line.contains("ttl_hours"))
         #expect(line.contains("client=grok"))
         #expect(line.contains("owner=acme"))
         #expect(line.contains("previous_expires_at="))
@@ -1218,6 +1219,13 @@ struct BrokerTests {
         defaults.set(3, forKey: GrantTTLRange.minHoursKey)
         defaults.set(9, forKey: GrantTTLRange.maxHoursKey)
         #expect(GrantTTLRange.load(from: defaults) == GrantTTLRange(minHours: 3, maxHours: 9))
+        #expect(defaults.integer(forKey: GrantTTLRange.minSecondsKey) == 0)
+        GrantTTLRange.save(GrantTTLRange(minSeconds: 91, maxSeconds: 8_123), to: defaults)
+        #expect(defaults.integer(forKey: GrantTTLRange.minHoursKey) == 3)
+        #expect(GrantTTLRange.load(from: defaults) == GrantTTLRange(minSeconds: 91, maxSeconds: 8_123))
+        let huge = GrantTTLRange.stored(minHours: Int.max, maxHours: Int.max)
+        #expect(huge.minSeconds == Int.max)
+        #expect(huge.minHours > 0)
     }
 
     @Test func grantLifetimeIsTheSettingsClampThenThePolicyCeiling() async throws {
@@ -1234,6 +1242,38 @@ struct BrokerTests {
         #expect(clamped.grantExpiresAt == clampedHarness.clock.start.addingTimeInterval(8 * 3600))
     }
 
+    @Test func brokerUsesExactNonHourSettingsSecondsForGrantExpiry() async throws {
+        let seconds = 1_003
+        let h = BrokerHarness(ttlRange: .stored(minSeconds: seconds, maxSeconds: seconds))
+        let reply = try await h.token(Self.claudePeer, repo: "gate425").get()
+        #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(TimeInterval(seconds)))
+        #expect(await h.broker.snapshot().grants.first?.ttlSeconds == seconds)
+    }
+
+    @Test func explicitSecondsExtendAnExistingGitHubGrantWithoutAnotherApproval() async throws {
+        let h = BrokerHarness(ttlRange: .stored(minSeconds: 600, maxSeconds: 2_000))
+        let first = try await h.token(
+            Self.claudePeer, repo: "gate425", ttlSeconds: 1_003
+        ).get()
+        #expect(first.grantExpiresAt == h.clock.start.addingTimeInterval(1_003))
+        let extended = try await h.token(
+            Self.claudePeer, repo: "gate425", ttlSeconds: 1_507
+        ).get()
+        #expect(extended.grantExpiresAt == h.clock.start.addingTimeInterval(1_507))
+        #expect(h.authorizer.callCount == 1)
+    }
+
+    @Test func infisicalPreservesNonHourRequestSeconds() async throws {
+        let record = Self.identityRecord(Self.identityA, alias: "prod")
+        let h = BrokerHarness(
+            ttlRange: .stored(minSeconds: 1_000, maxSeconds: 2_000),
+            identities: { @Sendable in [record] }
+        )
+        let reply = try await h.infisical(identity: "prod", ttlSeconds: 1_307).get()
+        #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(1_307))
+        #expect(await h.broker.snapshot().grants.first?.ttlSeconds == 1_307)
+    }
+
     @Test func elevationLifetimeIgnoresRequestTTL() async throws {
         let h = BrokerHarness(ttlRange: .stored(minHours: 1, maxHours: 24))
         let reply = try await h.token(
@@ -1248,31 +1288,56 @@ struct BrokerTests {
     // MARK: - Catalog
 
     @Test func catalogTTLBoundsForUnsetSettingsAreOneFourFourWithPolicy24() {
-        let bounds = GrantTTLRange.standard.catalogBounds(policyMaxHours: 24)
-        #expect(bounds.minHours == 1)
-        #expect(bounds.defaultHours == 4)
-        #expect(bounds.maxHours == 4)
-        #expect(bounds.policyMaxHours == 24)
+        let bounds = GrantTTLRange.standard.catalogBounds(policyMaxSeconds: 24 * 3_600)
+        #expect(bounds.minSeconds == 3_600)
+        #expect(bounds.defaultSeconds == 14_400)
+        #expect(bounds.maxSeconds == 14_400)
+        #expect(bounds.policyMaxSeconds == 86_400)
     }
 
     @Test func catalogTTLBoundsCapASettingsRangeWiderThanThePolicy() {
-        let bounds = GrantTTLRange.stored(minHours: 1, maxHours: 48).catalogBounds(policyMaxHours: 24)
-        #expect(bounds.minHours == 1)
-        #expect(bounds.defaultHours == 4)
-        #expect(bounds.maxHours == 24)
-        #expect(bounds.policyMaxHours == 24)
+        let bounds = GrantTTLRange.stored(minHours: 1, maxHours: 48).catalogBounds(policyMaxSeconds: 24 * 3_600)
+        #expect(bounds.minSeconds == 3_600)
+        #expect(bounds.defaultSeconds == 14_400)
+        #expect(bounds.maxSeconds == 86_400)
+        #expect(bounds.policyMaxSeconds == 86_400)
     }
 
     @Test func catalogRereadsTTLRangeOnEachCall() async {
         let box = MutableBox(GrantTTLRange.standard)
         let h = BrokerHarness(ttlRangeProvider: { box.value }, listApps: { [] })
         let first = await h.broker.catalog(for: Self.claude)
-        #expect(first.ttlHours == CatalogTTLBounds(minHours: 1, defaultHours: 4, maxHours: 4, policyMaxHours: 24))
-        #expect(first.elevationTTLHours == 1)
+        #expect(first.ttlSeconds == CatalogTTLBounds(minSeconds: 3_600, defaultSeconds: 14_400, maxSeconds: 14_400, policyMaxSeconds: 86_400))
+        #expect(first.elevationTTLSeconds == 3_600)
         box.value = GrantTTLRange.stored(minHours: 2, maxHours: 8)
         let second = await h.broker.catalog(for: Self.claude)
-        #expect(second.ttlHours == CatalogTTLBounds(minHours: 2, defaultHours: 4, maxHours: 8, policyMaxHours: 24))
-        #expect(second.elevationTTLHours == 1)
+        #expect(second.ttlSeconds == CatalogTTLBounds(minSeconds: 7_200, defaultSeconds: 14_400, maxSeconds: 28_800, policyMaxSeconds: 86_400))
+        #expect(second.elevationTTLSeconds == 3_600)
+    }
+
+    @Test func catalogPreservesNonHourSettingsAndPolicySeconds() async {
+        let policy = PolicyDocument(
+            version: 2,
+            grant: PolicyGrantLimits(
+                defaultTTLSeconds: 1_607,
+                maxTTLSeconds: 5_401,
+                elevationTTLSeconds: 777,
+                maxR2TTLSeconds: 12_345
+            ),
+            normal: ["contents": .write]
+        )
+        let h = BrokerHarness(
+            policy: policy,
+            ttlRange: .stored(minSeconds: 1_201, maxSeconds: 7_000)
+        )
+        let catalog = await h.broker.catalog(for: Self.claude)
+        #expect(catalog.ttlSeconds == CatalogTTLBounds(
+            minSeconds: 1_201,
+            defaultSeconds: 5_401,
+            maxSeconds: 5_401,
+            policyMaxSeconds: 5_401
+        ))
+        #expect(catalog.elevationTTLSeconds == 777)
     }
 
     @Test func catalogJSONHasNoKeyMaterial() async throws {
@@ -1282,8 +1347,8 @@ struct BrokerTests {
                 id: appID,
                 appID: "12345",
                 alias: "work",
-                atRestMode: .phoneSealed,
-                keychainAccount: GitHubAppRecord.keychainAccount(for: appID, mode: .phoneSealed),
+                atRestMode: .biometric,
+                keychainAccount: GitHubAppRecord.keychainAccount(for: appID),
                 keyFingerprintSHA256: "boDhMur+jMWW0GuiuFKPFL7jW03I+sQDHbFETd7q3Yc="
             ),
         ]
@@ -1295,17 +1360,16 @@ struct BrokerTests {
             return
         }
         #expect(Set(result.keys) == [
-            "client", "ttl_hours", "elevation_ttl_hours", "normal", "elevated_when",
-            "apps", "infisical", "kubernetes", "r2", "wallets", "kv", "server",
+            "client", "ttl_seconds", "elevation_ttl_seconds", "normal", "elevated_when",
+            "apps", "infisical", "kubernetes", "r2", "kv", "server",
         ])
         #expect(result["infisical"] == .array([]))
         #expect(result["kubernetes"] == .array([]))
         #expect(result["r2"] == .array([]))
-        #expect(result["wallets"] == .array([]))
         #expect(result["server"] == VersionLine.versionObject(VersionLine.processServerFields()))
         #expect(result["client"] == .string("claude"))
-        #expect(result["ttl_hours"] == CatalogTTLBounds(minHours: 1, defaultHours: 4, maxHours: 4, policyMaxHours: 24).json)
-        #expect(result["elevation_ttl_hours"] == .number(1))
+        #expect(result["ttl_seconds"] == CatalogTTLBounds(minSeconds: 3_600, defaultSeconds: 14_400, maxSeconds: 14_400, policyMaxSeconds: 86_400).json)
+        #expect(result["elevation_ttl_seconds"] == .number(3_600))
         guard case .object(let normal)? = result["normal"] else {
             Issue.record("missing normal \(response)")
             return
@@ -1327,7 +1391,7 @@ struct BrokerTests {
         #expect(app["app_id"] == .string("12345"))
         #expect(app["display_name"] == .string("work"))
         #expect(app["key_fingerprint"] == .string("boDhMur+jMWW0GuiuFKPFL7jW03I+sQDHbFETd7q3Yc="))
-        #expect(app["key_protection"] == .string("phone-sealed"))
+        #expect(app["key_protection"] == .string("biometric"))
         #expect(app["keychainAccount"] == nil)
         #expect(app["private_key"] == nil)
         #expect(app["token"] == nil)
@@ -1342,28 +1406,6 @@ struct BrokerTests {
     }
 
     // MARK: - Authorizers
-
-    @Test func firstOfWithNoLegOrOnlyUnavailableLegsIsUnavailable() async {
-        #expect(await FirstOfAuthorizer(legs: []).authorize(Self.request).isUnavailable)
-        let legs = [FakeAuthorizer(.unavailable), FakeAuthorizer(.unavailable)]
-        #expect(await FirstOfAuthorizer(legs: legs).authorize(Self.request).isUnavailable)
-    }
-
-    @Test func firstOfADenialDoesNotEndTheRace() async {
-        let outcome = await FirstOfAuthorizer(legs: [FakeAuthorizer(.deny), FakeAuthorizer(.verify)]).authorize(Self.request)
-        #expect(outcome.isVerified)
-        outcome.discardUnlock()
-        let refused = await FirstOfAuthorizer(legs: [FakeAuthorizer(.deny), FakeAuthorizer(.unavailable)]).authorize(Self.request)
-        #expect(refused.isDenied)
-    }
-
-    @Test func firstOfTheWinnerCancelsTheOtherLegs() async throws {
-        let hanging = FakeAuthorizer(.hang)
-        let outcome = await FirstOfAuthorizer(legs: [hanging, FakeAuthorizer(.verify)]).authorize(Self.request)
-        #expect(outcome.isVerified)
-        outcome.discardUnlock()
-        try await eventually { hanging.cancellations == 1 }
-    }
 
     // MARK: - Wire
 
@@ -1873,20 +1915,6 @@ struct BrokerTests {
         #expect(one.authorizer.callCount == 0)
     }
 
-    @Test func infisicalNonBiometricUnlockIsNoBiometryAndNoGrant() async throws {
-        let identities = { @Sendable in [Self.identityRecord(Self.identityA)] }
-        for script in [FakeAuthorizer.Script.steps([.phoneUnlock]), .steps([.approvalOnly])] {
-            let h = BrokerHarness(script: script, identities: identities)
-            let result = await h.infisical()
-            #expect(result.failure?.code == .noBiometry)
-            #expect(result.failure?.message.contains("Touch ID") == true)
-            #expect(await h.broker.snapshot().grants.isEmpty)
-            #expect(h.infisicalSecrets.loads == 0)
-            #expect(h.infisicalMinters.all.isEmpty)
-            #expect(await h.keys.loads == 0)
-        }
-    }
-
     @Test func infisicalUnavailableBiometryIsNoBiometry() async {
         let h = BrokerHarness(script: .unavailable, identities: { @Sendable in [Self.identityRecord(Self.identityA)] })
         let result = await h.infisical()
@@ -2346,20 +2374,6 @@ struct BrokerTests {
         #expect(one.authorizer.callCount == 0)
     }
 
-    @Test func kubernetesNonBiometricUnlockIsNoBiometryAndNoGrant() async throws {
-        let clusters = { @Sendable in [Self.clusterRecord(Self.clusterA)] }
-        for script in [FakeAuthorizer.Script.steps([.phoneUnlock]), .steps([.approvalOnly])] {
-            let h = BrokerHarness(script: script, clusters: clusters)
-            let result = await h.kubernetes()
-            #expect(result.failure?.code == .noBiometry)
-            #expect(result.failure?.message.contains("Touch ID") == true)
-            #expect(await h.broker.snapshot().grants.isEmpty)
-            #expect(h.kubernetesSecrets.loads == 0)
-            #expect(h.kubernetesMinters.all.isEmpty)
-            #expect(await h.keys.loads == 0)
-        }
-    }
-
     @Test func brokerRejectsExpiredKubernetesTokenBeforeRecordingDelivery() async throws {
         let prod = Self.clusterRecord(Self.clusterA, alias: "prod")
         let h = BrokerHarness(clusters: { @Sendable in [prod] })
@@ -2748,14 +2762,14 @@ struct BrokerTests {
                 appID: "11111",
                 alias: "work",
                 atRestMode: .biometric,
-                keychainAccount: GitHubAppRecord.keychainAccount(for: workID, mode: .biometric)
+                keychainAccount: GitHubAppRecord.keychainAccount(for: workID)
             ),
             GitHubAppRecord(
                 id: personalID,
                 appID: "22222",
                 alias: "personal",
                 atRestMode: .biometric,
-                keychainAccount: GitHubAppRecord.keychainAccount(for: personalID, mode: .biometric)
+                keychainAccount: GitHubAppRecord.keychainAccount(for: personalID)
             ),
         ]
     }
@@ -2789,7 +2803,6 @@ struct BrokerHarness {
     let kubernetesMinters: FakeKubernetesMinterFactory
     let r2Secrets: FakeR2SecretSource
     let r2Minters: FakeR2MinterFactory
-    let walletSecrets: FakeWalletSecretSource
     let audit = FakeAuditSink()
     let broker: Broker
 
@@ -2810,14 +2823,12 @@ struct BrokerHarness {
         r2Configured: Bool = true,
         r2Source: (any R2SecretSource)? = nil,
         r2Minutes: @escaping @Sendable () -> Int = { R2CredentialMinutes.defaultMinutes },
-        wallets: @escaping @Sendable () -> [WalletRecord] = { [] },
-        walletConfigured: Bool = true,
-        walletSource: (any WalletSecretSource)? = nil,
-        makeWalletMinter: Broker.WalletMinterFactory? = nil,
+        r2Seconds: (@Sendable () -> Int)? = nil,
         approvalTimeout: TimeInterval = 10,
         historyRefusals: (any HistoryRefusalSink)? = nil,
         extraAuditSinks: [any AuditSink] = [],
-        importantSources: ImportantSourceStore = ImportantSourceStore()
+        highRiskSources: HighRiskSourceStore = HighRiskSourceStore(),
+        highRiskSeconds: @escaping @Sendable () -> Int = { HighRiskGrantDuration.defaultSeconds }
     ) {
         let authorizer = FakeAuthorizer(script)
         let minters = FakeMinterFactory(clock: clock)
@@ -2827,7 +2838,6 @@ struct BrokerHarness {
         let kubernetesMinters = FakeKubernetesMinterFactory(clock: clock)
         let r2Secrets = FakeR2SecretSource()
         let r2Minters = FakeR2MinterFactory(clock: clock)
-        let walletSecrets = FakeWalletSecretSource()
         self.authorizer = authorizer
         self.minters = minters
         self.infisicalSecrets = infisicalSecrets
@@ -2836,7 +2846,6 @@ struct BrokerHarness {
         self.kubernetesMinters = kubernetesMinters
         self.r2Secrets = r2Secrets
         self.r2Minters = r2Minters
-        self.walletSecrets = walletSecrets
         // Closures are typed before the call. A ternary of an untyped closure inside Broker's
         // initializer makes the Swift 6 type checker give up ("failed to produce diagnostic").
         let githubFactory: Broker.MinterFactory = { minters.make() }
@@ -2866,20 +2875,6 @@ struct BrokerHarness {
         } else {
             r2Factory = nil
         }
-        let walletSecretSource: (any WalletSecretSource)? =
-            walletConfigured ? (walletSource ?? walletSecrets) : nil
-        let walletFactory: Broker.WalletMinterFactory?
-        if walletConfigured {
-            if let makeWalletMinter {
-                walletFactory = makeWalletMinter
-            } else {
-                walletFactory = { credential, grantEndsAt in
-                    WalletMinter(credential: credential, grantEndsAt: grantEndsAt)
-                }
-            }
-        } else {
-            walletFactory = nil
-        }
         let auditSink: any AuditSink
         if extraAuditSinks.isEmpty {
             auditSink = audit
@@ -2906,12 +2901,11 @@ struct BrokerHarness {
             r2Secrets: r2SecretSource,
             makeR2Minter: r2Factory,
             r2Minutes: r2Minutes,
-            wallets: wallets,
-            walletSecrets: walletSecretSource,
-            makeWalletMinter: walletFactory,
+            r2Seconds: r2Seconds,
             approvalTimeout: approvalTimeout,
             historyRefusals: historyRefusals,
-            importantSources: importantSources
+            highRiskSources: highRiskSources,
+            highRiskSeconds: highRiskSeconds
         )
     }
 
@@ -2922,6 +2916,7 @@ struct BrokerHarness {
         repos: [String]? = nil,
         permissions: [String: String]? = nil,
         ttlHours: Int? = nil,
+        ttlSeconds: Int? = nil,
         app: String? = nil,
         reason: String? = "test"
     ) async -> Result<GitHubTokenReply, BrokerFailure> {
@@ -2931,6 +2926,7 @@ struct BrokerHarness {
             repos: repos,
             permissions: permissions?.compactMapValues(PolicyPermissionLevel.init(rawValue:)),
             ttlHours: ttlHours,
+            ttlSeconds: ttlSeconds,
             app: app
         )
         return await broker.githubToken(arguments, reason: reason, peer: peer)
@@ -2951,11 +2947,15 @@ struct BrokerHarness {
         _ peer: AgentPeer = BrokerTests.claudePeer,
         identity: String? = nil,
         ttlHours: Int? = nil,
+        ttlSeconds: Int? = nil,
         reason: String? = "read secrets",
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<InfisicalTokenReply, BrokerFailure> {
-        let arguments = ValidatedInfisicalTokenArguments(identity: identity, ttlHours: ttlHours)
+        let arguments = ValidatedInfisicalTokenArguments(
+            identity: identity,
+            ttlSeconds: ttlSeconds ?? ttlHours.map { $0 * 3_600 }
+        )
         return await broker.infisicalToken(
             arguments,
             reason: reason,
@@ -2976,7 +2976,7 @@ struct BrokerHarness {
     ) async -> Result<KubernetesTokenReply, BrokerFailure> {
         let arguments = ValidatedKubernetesTokenArguments(
             cluster: cluster,
-            ttlHours: ttlHours,
+            ttlSeconds: ttlHours.map { $0 * 3_600 },
             expirationSeconds: expirationSeconds
         )
         return await broker.kubernetesToken(
@@ -2998,58 +2998,6 @@ struct BrokerHarness {
     ) async -> Result<AwsCredentialReply, BrokerFailure> {
         let arguments = ValidatedAwsCredentialArguments(profile: profile, uid: uid)
         return await broker.awsCredential(
-            arguments,
-            reason: reason,
-            peer: peer,
-            host: host,
-            relayName: relayName
-        )
-    }
-
-    func walletAddress(
-        _ peer: AgentPeer = BrokerTests.claudePeer,
-        wallet: String? = nil,
-        accountIndex: Int = 0,
-        ttlHours: Int? = nil,
-        reason: String? = "check address",
-        host: String? = nil,
-        relayName: String? = nil
-    ) async -> Result<WalletAddressReply, BrokerFailure> {
-        let arguments = ValidatedWalletAddressArguments(
-            wallet: wallet,
-            accountIndex: accountIndex,
-            ttlHours: ttlHours
-        )
-        return await broker.walletAddress(
-            arguments,
-            reason: reason,
-            peer: peer,
-            host: host,
-            relayName: relayName
-        )
-    }
-
-    func walletSend(
-        _ peer: AgentPeer = BrokerTests.claudePeer,
-        wallet: String? = nil,
-        to: String,
-        valueWei: String,
-        rpcURL: String,
-        accountIndex: Int = 0,
-        ttlHours: Int? = nil,
-        reason: String? = "send test coin",
-        host: String? = nil,
-        relayName: String? = nil
-    ) async -> Result<WalletSendReply, BrokerFailure> {
-        let arguments = ValidatedWalletSendArguments(
-            wallet: wallet,
-            to: to,
-            valueWei: valueWei,
-            rpcURL: rpcURL,
-            accountIndex: accountIndex,
-            ttlHours: ttlHours
-        )
-        return await broker.walletSend(
             arguments,
             reason: reason,
             peer: peer,
@@ -3148,7 +3096,7 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
     /// One step of a `.steps` script. Named apart from `Script` so `.verify` in a step list
     /// is not ambiguous with `Script.verify`.
     enum Step {
-        case verify, deny, unavailable, timeout, hang, phoneUnlock, approvalOnly
+        case verify, deny, unavailable, timeout, hang
     }
 
     enum Script {
@@ -3159,10 +3107,6 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
         case gated
         /// Each call consumes the next step. A call past the end is denied.
         case steps([Step])
-        /// Phone-sealed unlock. Infisical refuses it (`no_biometry`).
-        case phoneUnlock
-        /// Approval with no key material. Infisical refuses it (`no_biometry`).
-        case approvalOnly
     }
 
     private let script: Script
@@ -3204,8 +3148,6 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
             case .unavailable: return .unavailable
             case .timeout: return .timeout
             case .hang: return .hang
-            case .phoneUnlock: return .phoneUnlock
-            case .approvalOnly: return .approvalOnly
             }
         }
         let hook: (@Sendable () -> Void)? = lock.withLock {
@@ -3234,11 +3176,6 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
                 return .denied
             }
             return verified()
-        case .phoneUnlock:
-            var data = Data("phone-key".utf8)
-            return .verified(.phone(SecretBytes.consuming(&data)))
-        case .approvalOnly:
-            return .verified(.approvalOnly)
         case .steps:
             return .denied
         }
@@ -3247,7 +3184,7 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
     private func verified() -> AuthorizationOutcome {
         let authorization = VaultAuthorization(context: LAContext())
         lock.withLock { authorizations.append(authorization) }
-        return .verified(.biometric(authorization))
+        return .verified(authorization)
     }
 }
 
@@ -3281,16 +3218,6 @@ actor FakeKeySource: BrokerKeySource {
         loaded = true
     }
 
-    private(set) var phoneKeyWipedOnLoad: [Bool] = []
-
-    func load(phoneKey: SecretBytes) throws {
-        defer { phoneKey.wipe() }
-        phoneKeyWipedOnLoad.append(phoneKey.isZeroed)
-        if let loadError { throw loadError }
-        loads += 1
-        loaded = true
-    }
-
     func drop() {
         drops += 1
         loaded = false
@@ -3313,6 +3240,7 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
     private var log: [Call] = []
     private var listLog: [Call] = []
     private var clearCount = 0
+    private var revoked: [String] = []
 
     init(factory: FakeMinterFactory) {
         self.factory = factory
@@ -3321,6 +3249,8 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
     var calls: [Call] { lock.withLock { log } }
     var listCalls: [Call] { lock.withLock { listLog } }
     var clears: Int { lock.withLock { clearCount } }
+    /// Token strings `revokeInstallationTokens` was asked to revoke.
+    var revokedTokens: [String] { lock.withLock { revoked } }
 
     func installationToken(
         owner: String,
@@ -3403,15 +3333,21 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
     }
 
     func drainEndedGrant() async -> [String] {
-        lock.withLock {
+        if let hook = factory.drainHook() {
+            await hook()
+        }
+        return lock.withLock {
             clearCount += 1
+            let live = cache.values.map(\.token)
             cache.removeAll()
             serving.removeAll()
+            return live
         }
-        return []
     }
 
-    func revokeInstallationTokens(_ tokens: [String]) async {}
+    func revokeInstallationTokens(_ tokens: [String]) async {
+        lock.withLock { revoked += tokens }
+    }
 }
 
 final class FakeMinterFactory: @unchecked Sendable {
@@ -3426,6 +3362,16 @@ final class FakeMinterFactory: @unchecked Sendable {
     /// Runs at the start of `servingApp`, while the broker is suspended in `recordServingApp`.
     private var onServingApp: (@Sendable () async -> Void)?
     private var automaticApp: GitHubAppRecord.ID?
+    /// Runs at the start of `drainEndedGrant`, while the broker is suspended in it.
+    private var onDrain: (@Sendable () async -> Void)?
+
+    func setOnDrain(_ hook: (@Sendable () async -> Void)?) {
+        lock.withLock { onDrain = hook }
+    }
+
+    func drainHook() -> (@Sendable () async -> Void)? {
+        lock.withLock { onDrain }
+    }
 
     var automaticallyServingApp: GitHubAppRecord.ID? { lock.withLock { automaticApp } }
 
@@ -3484,11 +3430,17 @@ final class FakeMinterFactory: @unchecked Sendable {
 final class FakeAuditSink: AuditSink, @unchecked Sendable {
     private let lock = NSLock()
     private var log: [AuditRecord] = []
+    private var groupLog: [SourceGroupGrantAuditEvent] = []
 
     var records: [AuditRecord] { lock.withLock { log } }
+    var sourceGroupGrants: [SourceGroupGrantAuditEvent] { lock.withLock { groupLog } }
 
     func record(_ record: AuditRecord) {
         lock.withLock { log.append(record) }
+    }
+
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent) {
+        lock.withLock { groupLog.append(event) }
     }
 }
 
@@ -3552,10 +3504,12 @@ final class FakeInfisicalMinter: InfisicalGrantMinting, @unchecked Sendable {
     private var tokenCallCount = 0
     private var endCallCount = 0
     let apiHost: InfisicalHost
+    let allowedSecrets: Set<InfisicalSecretLocation>?
 
-    init(factory: FakeInfisicalMinterFactory, apiHost: InfisicalHost) {
+    init(factory: FakeInfisicalMinterFactory, credential: InfisicalCredential) {
         self.factory = factory
-        self.apiHost = apiHost
+        self.apiHost = credential.host
+        self.allowedSecrets = credential.allowedSecrets.map { Set($0) }
     }
 
     var endCalls: Int { lock.withLock { endCallCount } }
@@ -3574,6 +3528,7 @@ final class FakeInfisicalMinter: InfisicalGrantMinting, @unchecked Sendable {
     func endGrant() async {
         lock.withLock { endCallCount += 1 }
     }
+
 }
 
 final class FakeInfisicalMinterFactory: @unchecked Sendable {
@@ -3589,6 +3544,7 @@ final class FakeInfisicalMinterFactory: @unchecked Sendable {
     }
 
     var all: [FakeInfisicalMinter] { lock.withLock { minters } }
+    var issuedCount: Int { lock.withLock { serial } }
     var error: (any Error)? { lock.withLock { failure } }
     var tokenLifetime: TimeInterval { lock.withLock { lifetime } }
     var endCallCount: Int { all.reduce(0) { $0 + $1.endCalls } }
@@ -3605,7 +3561,7 @@ final class FakeInfisicalMinterFactory: @unchecked Sendable {
     }
 
     func make(_ credential: InfisicalCredential) -> any InfisicalGrantMinting {
-        let minter = FakeInfisicalMinter(factory: self, apiHost: credential.host)
+        let minter = FakeInfisicalMinter(factory: self, credential: credential)
         lock.withLock { minters.append(minter) }
         return minter
     }
@@ -3679,6 +3635,7 @@ final class FakeKubernetesMinter: KubernetesGrantMinting, @unchecked Sendable {
     }
 
     var endCalls: Int { lock.withLock { endCallCount } }
+    var tokenCalls: Int { lock.withLock { tokenCallCount } }
     var isWaitingOnTokenGate: Bool { lock.withLock { waitingOnTokenGate } }
 
     func token(expirationSeconds: Int?, grantEndsAt: Date) async throws -> KubernetesAccessToken {
@@ -3872,71 +3829,5 @@ final class FakeR2MinterFactory: @unchecked Sendable {
         let minter = FakeR2Minter(factory: self)
         lock.withLock { minters.append(minter) }
         return minter
-    }
-}
-
-final class FakeWalletSecretSource: WalletSecretSource, @unchecked Sendable {
-    private let lock = NSLock()
-    private(set) var loads = 0
-    private var loadError: (any Error)?
-    private var pinnedCredential: WalletCredential?
-    private var invalidateOnLoad = true
-
-    func store(_ credential: WalletCredential, for record: WalletRecord, authorization: VaultAuthorization?) throws {}
-
-    func pin(_ credential: WalletCredential) {
-        lock.withLock { pinnedCredential = credential }
-    }
-
-    func setInvalidateOnLoad(_ value: Bool) {
-        lock.withLock { invalidateOnLoad = value }
-    }
-
-    func setLoadError(_ error: (any Error)?) {
-        lock.withLock { loadError = error }
-    }
-
-    func load(for record: WalletRecord, authorization: VaultAuthorization) throws -> WalletCredential {
-        let (invalidate, pinned, error) = lock.withLock { () -> (Bool, WalletCredential?, (any Error)?) in
-            loads += 1
-            return (invalidateOnLoad, pinnedCredential, loadError)
-        }
-        defer {
-            if invalidate { authorization.invalidate() }
-        }
-        #expect(!authorization.isInvalidated, "the broker handed the secret source a spent authorization")
-        if let error { throw error }
-        if let pinned {
-            // Fresh copy so wipe on grant end does not clear the pin for a later grant.
-            return try WalletCredential(
-                mnemonic: try Self.copySecret(pinned.mnemonic),
-                alias: record.alias,
-                address: record.address
-            )
-        }
-        return try Self.abandonCredential(alias: record.alias, address: record.address)
-    }
-
-    func remove(for record: WalletRecord) throws {}
-
-    static let abandonPhrase =
-        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-    static let abandonAddress = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"
-
-    static func abandonCredential(
-        alias: String = "throwaway",
-        address: String = abandonAddress
-    ) throws -> WalletCredential {
-        var data = Data(abandonPhrase.utf8)
-        let secret = SecretBytes.consuming(&data)
-        return try WalletCredential(mnemonic: secret, alias: alias, address: address)
-    }
-
-    private static func copySecret(_ secret: SecretBytes) throws -> SecretBytes {
-        try secret.withUnsafeBytes { raw in
-            guard raw.count > 0 else { throw WalletCredential.ValidationError.emptyMnemonic }
-            var data = Data(raw)
-            return SecretBytes.consuming(&data)
-        }
     }
 }

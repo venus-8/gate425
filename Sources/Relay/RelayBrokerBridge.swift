@@ -121,20 +121,6 @@ protocol RelayBrokerDispatching: Sendable {
         host: String?,
         relayName: String?
     ) async -> Result<AgentJSON, BrokerFailure>
-    func walletAddress(
-        arguments: ValidatedWalletAddressArguments,
-        reason: String?,
-        peer: AgentPeer,
-        host: String?,
-        relayName: String?
-    ) async -> Result<AgentJSON, BrokerFailure>
-    func walletSend(
-        arguments: ValidatedWalletSendArguments,
-        reason: String?,
-        peer: AgentPeer,
-        host: String?,
-        relayName: String?
-    ) async -> Result<AgentJSON, BrokerFailure>
     func repositories(
         arguments: ValidatedRepositoriesArguments,
         reason: String?,
@@ -248,36 +234,6 @@ struct BrokerRelayDispatcher: RelayBrokerDispatching {
         relayName: String?
     ) async -> Result<AgentJSON, BrokerFailure> {
         switch await broker.awsCredential(
-            arguments, reason: reason, peer: peer, host: host, relayName: relayName
-        ) {
-        case .success(let reply): .success(reply.json)
-        case .failure(let failure): .failure(failure)
-        }
-    }
-
-    func walletAddress(
-        arguments: ValidatedWalletAddressArguments,
-        reason: String?,
-        peer: AgentPeer,
-        host: String?,
-        relayName: String?
-    ) async -> Result<AgentJSON, BrokerFailure> {
-        switch await broker.walletAddress(
-            arguments, reason: reason, peer: peer, host: host, relayName: relayName
-        ) {
-        case .success(let reply): .success(reply.json)
-        case .failure(let failure): .failure(failure)
-        }
-    }
-
-    func walletSend(
-        arguments: ValidatedWalletSendArguments,
-        reason: String?,
-        peer: AgentPeer,
-        host: String?,
-        relayName: String?
-    ) async -> Result<AgentJSON, BrokerFailure> {
-        switch await broker.walletSend(
             arguments, reason: reason, peer: peer, host: host, relayName: relayName
         ) {
         case .success(let reply): .success(reply.json)

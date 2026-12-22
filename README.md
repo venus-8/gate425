@@ -2,6 +2,8 @@
 
 A macOS menu-bar app and command-line tool that keeps master credentials out of the reach of AI agents. The agent gets a short-lived derived token under a time-boxed grant that a human approved with biometry. The master key is never returned to any caller.
 
+The one way keys leave the Keychain is a backup you make yourself: Settings › Sources › *Export backup…* writes an encrypted file that opens only with the recovery key shown at export; *Restore from backup…* brings the sources back without overwriting anything.
+
 **[Download Gate425 0.6.0](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg)** for macOS. The disk image is signed with Developer ID and notarized by Apple. [SHA-256 checksum](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg.sha256). Open the image and drag Gate425 to Applications.
 
 ## Why
@@ -29,11 +31,12 @@ Gate425 moves the storage into the macOS Keychain, gated by biometry, and adds a
 
 Also:
 
-- **Infisical**: access tokens for an imported machine identity.
-- **Paired Mac relay** for approval on a second Mac with signed verdicts.
+- **Infisical** supports access tokens or restricted reads of individual secret keys for an imported machine identity.
+- **Relay** from a second Mac: the agent calls on one Mac, the approval and the keys stay on the other.
 - **Policy** written in CUE: TTL bounds and permission tiers an agent cannot widen.
 - **Audit**: every request is recorded with the client, process chain and stated reason.
-- **EVM test wallet**: address and transaction signing for test networks.
+
+**Source groups.** In Settings → Sources, you can label imported KV, AWS/R2, Infisical, and Kubernetes sources into groups. When a request is approved with groups enabled, Gate425 includes the union of every eligible label directly assigned to the requested source; it does not follow labels transitively, and overlapping sources are granted once. The additional members are shown on the approval sheet. The configured source limit (10 by default, up to 100) applies to the whole approval including its requested source; if the union exceeds it, only the requested source is approved. Per-label assignment limits still apply. Group grants are separate per source and keep each source's configured lifetime; changing a label, membership, risk level, or source while approval is open cancels the group grant. Grant creation is recorded in the unified audit log separately from later provider requests. Each label has one risk level, and a source may have multiple labels of that same level. GitHub App approvals remain independent because they are scoped to an owner. The same rules apply to local and relayed requests. Manage labels on the Mac that grants access.
 
 ## Terraform / Terragrunt
 
@@ -41,11 +44,30 @@ The repository holds no secrets and does not call Gate425: state backend credent
 
 ## Agent interface
 
-MCP is primary: `gate425 mcp`. Tools: `catalog`, `github_token`, `infisical_token`, `kubernetes_token`, `kv_env`, `aws_credential`, `repositories`, `status`, `wallet_address`, `wallet_send`. The CLI also ships `--version`, `infisical-secrets`, `infisical-token`, `kv-env`, `aws-credential` and `aws-env`.
+MCP is primary: `gate425 mcp`. Tools: `catalog`, `github_token`, `infisical_token`, `kubernetes_token`, `kv_env`, `aws_credential`, `repositories`, `status`. The CLI also ships `--version`, `infisical-secrets`, `infisical-token`, `kv-env`, `aws-credential` and `aws-env`. GitHub login lifetimes use seconds in the MCP `ttl_seconds` argument and the CLI `--ttl-seconds` flag; the catalog reports login and elevation bounds in seconds.
+
+### Restricted Infisical reads
+
+In Settings › Sources, add or replace an Infisical identity and enter a JSON array in **Allowed secrets**.
+
+```json
+[
+  {
+    "project_id": "00000000-0000-4000-8000-000000000001",
+    "environment": "prod",
+    "secret_path": "/app",
+    "secret_name": "DATABASE_URL"
+  }
+]
+```
+
+Gate425 checks every requested entry against the list and keeps the Infisical access token inside the app. Each entry matches one exact project, environment, folder, and key. Use `[]` to deny all reads. Leaving the field blank on replacement keeps the current settings. A new identity with a blank field uses its full Infisical permissions.
+
+Run `gate425 infisical-secrets --identity <provider-id> --request <file-or->`. The request is a JSON array with the same four fields plus `name`, the key used in the response's `secrets` map. Use `--request -` to read JSON from standard input.
 
 ## Build
 
-Requirements are macOS 27, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Go for the Kubernetes transport helper.
+Requirements are macOS 27.3 or later, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Go for the Kubernetes transport helper.
 
 ```sh
 xcodegen generate
@@ -56,6 +78,8 @@ xcodebuild -project Gate425.xcodeproj -scheme Gate425 -configuration Debug \
   -destination 'platform=macOS' -only-testing:Gate425Tests test \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO APP_BUNDLE_ID=app.gate425.unsigned
 ```
+
+The feature catalog ([feature.md](feature.md), in Russian) is rendered and checked with [Bun](https://bun.sh) and [CUE](https://cuelang.org): `bun scripts/render-features.ts` and `bun scripts/features-check.ts`.
 
 The build produces `Gate425.app` with the `Gate425Main` executable and the `gate425` CLI. To exercise the protected Keychain on a signed development build, configure your Apple developer team, application group, and Keychain access group.
 

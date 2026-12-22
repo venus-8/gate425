@@ -300,34 +300,16 @@ private final class AwsRequestLog: @unchecked Sendable {
         #expect(properties["delivery"] == nil)
         #expect(Set(try #require(schema["required"] as? [String])) == ["reason"])
         let description = try #require(tool["description"] as? String)
-        #expect(description.contains("INLINE"))
-        #expect(description.contains("never written to a file"))
-        #expect(description.contains("Touch ID"))
+        #expect(description.contains("inline"))
 
         let catalog = try #require(definitions.first { ($0["name"] as? String) == "catalog" })
         let catalogText = try #require(catalog["description"] as? String)
         #expect(catalogText.contains("AWS/R2 profiles"))
-        #expect(catalogText.contains("never the secret or session token"))
-    }
-
-    @Test func theInstructionsNameTheTool() throws {
-        let server = Gate425MCPServer(versionLine: "gate425 test") { _, _ in .null }
-        let initialize = try decode(server.handle(
-            #"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#
-        ))
-        let instructions = try #require((initialize["result"] as? [String: Any])?["instructions"] as? String)
-        #expect(instructions.contains("aws_credential"))
     }
 
     @Test func aCallMapsToTheWireAndReturnsTheReplyInlineWithNoFile() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("gate425-aws-mcp-tests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let log = AwsRequestLog()
-        let server = Gate425MCPServer(
-            versionLine: "gate425 test",
-            tokenFiles: MCPTokenFileDelivery(root: root)
-        ) { request, timeout in
+        let server = Gate425MCPServer(versionLine: "gate425 test") { request, timeout in
             log.append(request)
             #expect(timeout == AgentClientTimeout.operation)
             return awsWire(token: awsTokenValue)
@@ -351,8 +333,8 @@ private final class AwsRequestLog: @unchecked Sendable {
         #expect(body["profile"] as? String == "r2-example")
         #expect(body["uid"] as? String == "aws_7f3a9c")
         #expect(body["token_file"] == nil)
-        // No delivery path ran: the token cache root was never created.
-        #expect(!FileManager.default.fileExists(atPath: root.path))
+        // Never a file: the app is not asked for one.
+        #expect(request.delivery == nil)
     }
 
     @Test func aReplyWithoutATokenHasNoSessionTokenKey() throws {
@@ -571,6 +553,26 @@ struct AwsImporterTests {
         defer { again.wipeSecret() }
         #expect(again.sessionToken == "tok-2")
         #expect(again.secretAccessKey.hasSameBytes(as: R2Fixture.secret("secret-1")))
+    }
+
+    @Test func unchangedEditDoesNotRewriteSavedCredential() async throws {
+        let h = Harness()
+        let record = try await h.seed(alias: "unchanged", token: awsTokenValue)
+        let writesBeforeEdit = h.keyStore.writeCount
+        let session = try await h.importer().beginEdit(id: record.id)
+        defer { session.end() }
+
+        let saved = try await h.importer().saveEdit(
+            id: record.id,
+            alias: "unchanged",
+            accessKeyId: nil,
+            secretAccessKey: nil,
+            sessionToken: .keep,
+            session: session
+        )
+        #expect(saved == record)
+        #expect(h.keyStore.writeCount == writesBeforeEdit, "reading saved values must not turn them into write inputs")
+        #expect(h.endedGrants == 0)
     }
 
     @Test func editWithoutASessionAsksTouchIdAndRefusesATakenName() async throws {

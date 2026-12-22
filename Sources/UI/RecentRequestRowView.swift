@@ -8,6 +8,7 @@ struct RecentRequestRowView: View {
     let primaryLabel: String
     let detailLine: String
     let outcome: RelayCallOutcome?
+    var providerGlyph: String? = nil
     var onSelect: (() -> Void)? = nil
 
     @State private var isHovered = false
@@ -19,6 +20,12 @@ struct RecentRequestRowView: View {
                     .font(Theme.Typography.monoSM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .monospacedDigit()
+                if let providerGlyph {
+                    Image(systemName: providerGlyph)
+                        .font(.system(size: Theme.Layout.statusGlyphPointSize))
+                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                        .accessibilityHidden(true)
+                }
                 Text(primaryLabel)
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurface)

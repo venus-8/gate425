@@ -93,7 +93,7 @@ struct KVCredentialTests {
 }
 
 struct KVSourceRecordTests {
-    private func record(name: String = "cloudflare-denis", id: UUID = UUID()) -> KVSourceRecord {
+    private func record(name: String = "cloudflare-demo", id: UUID = UUID()) -> KVSourceRecord {
         KVSourceRecord(
             id: id,
             name: name,
@@ -218,12 +218,12 @@ struct KVSourceStoreTests {
     }
 
     @Test func nameCollisionIsCaseInsensitiveAndCoversUidAndId() {
-        let one = record("Cloudflare-Denis")
+        let one = record("Cloudflare-Demo")
         let list = [one, record("other")]
-        #expect(KVSourceStore.isNameTaken("cloudflare-denis", in: list))
+        #expect(KVSourceStore.isNameTaken("cloudflare-demo", in: list))
         #expect(KVSourceStore.isNameTaken(one.uid.uppercased(), in: list))
         #expect(KVSourceStore.isNameTaken(one.idText, in: list))
-        #expect(!KVSourceStore.isNameTaken("cloudflare-denis", excluding: one.id, in: list))
+        #expect(!KVSourceStore.isNameTaken("cloudflare-demo", excluding: one.id, in: list))
         #expect(!KVSourceStore.isNameTaken("fresh", in: list))
     }
 
@@ -346,8 +346,8 @@ struct KVSourceImporterTests {
 
     @Test func importSealsFieldsAndAppendsRecord() async throws {
         let h = Harness()
-        let record = try await h.importer().importSource(name: "  cloudflare-denis ", fields: fields)
-        #expect(record.name == "cloudflare-denis")
+        let record = try await h.importer().importSource(name: "  cloudflare-demo ", fields: fields)
+        #expect(record.name == "cloudflare-demo")
         #expect(record.keyNames == ["CF_DNS_TOKEN", "HCLOUD_TOKEN"])
         #expect(record.createdAt == h.clock && record.updatedAt == h.clock)
         #expect(h.store.sources() == [record])

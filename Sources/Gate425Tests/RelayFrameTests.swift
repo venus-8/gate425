@@ -75,7 +75,7 @@ struct RelayFrameTests {
         #expect(ApprovalRelayWire.role == "relay")
         #expect(ApprovalRelayWire.ops == [
             "catalog", "status", "github_token", "infisical_token", "infisical_secrets",
-            "kubernetes_token", "aws_credential", "wallet_address", "wallet_send", "kv_env",
+            "kubernetes_token", "aws_credential", "kv_env",
             "repositories", "host_status",
         ])
         #expect(ApprovalPairing.relayServiceType == "_gate425-relay._tcp")

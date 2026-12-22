@@ -3,20 +3,13 @@ import os
 
 /// Which provider served the token. GitHub stays the default so existing call
 /// sites and history rows from before schema v3 stay GitHub.
-enum AuditProvider: String, Sendable, Equatable {
+enum AuditProvider: String, Sendable, Equatable, CaseIterable {
     case github
     case infisical
     case kubernetes
     case r2
-    case wallet
     /// KV source `kv_env`. Rows carry names only, never a value.
     case kv
-}
-
-/// Wallet operations use the same identifiers in the agent protocol and history.
-enum WalletAuditOperation: String, Sendable {
-    case address = "wallet_address"
-    case send = "wallet_send"
 }
 
 /// One served token request. Never
@@ -57,7 +50,7 @@ struct AuditRecord: Sendable, Equatable {
     let kvKeys: [String]
     /// AWS profile uid of an `aws_credential` row; nil for every other provider.
     let awsUID: String?
-    let walletOperation: WalletAuditOperation?
+    let infisicalLocations: [InfisicalSecretLocation]
 
     init(
         time: Date,
@@ -80,7 +73,7 @@ struct AuditRecord: Sendable, Equatable {
         kvUID: String? = nil,
         kvKeys: [String] = [],
         awsUID: String? = nil,
-        walletOperation: WalletAuditOperation? = nil
+        infisicalLocations: [InfisicalSecretLocation] = []
     ) {
         self.time = time
         self.clientProduct = clientProduct
@@ -102,13 +95,34 @@ struct AuditRecord: Sendable, Equatable {
         self.kvUID = kvUID
         self.kvKeys = kvKeys
         self.awsUID = awsUID
-        self.walletOperation = walletOperation
+        self.infisicalLocations = infisicalLocations
     }
+}
+
+/// A group-grant insertion, separate from later provider delivery events.
+struct SourceGroupGrantAuditEvent: Sendable, Equatable {
+    let time: Date
+    let groupID: UUID
+    let groupLabel: String
+    let grantID: UUID
+    let sourceID: UUID
+    let sourceName: String
+    let risk: SourceGroupRisk
+    let expiresAt: Date
+    let clientProduct: String
+    let clientName: String
+    let host: String?
+    let relayName: String?
 }
 
 /// Where served requests are recorded. The unified log today; the external sink replaces it.
 protocol AuditSink: Sendable {
     func record(_ record: AuditRecord)
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent)
+}
+
+extension AuditSink {
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent) {}
 }
 
 /// `log show --predicate 'subsystem == "app.gate425" && category == "audit"'`. Every field is
@@ -119,6 +133,37 @@ struct UnifiedLogAuditSink: AuditSink {
     func record(_ record: AuditRecord) {
         let line = Self.message(for: record)
         Self.logger.notice("\(line, privacy: .public)")
+        Self.recordInfisicalLocations(
+            record.infisicalLocations, identity: record.owner, grantID: record.grantID, outcome: "served"
+        )
+    }
+
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent) {
+        let line = "source_group grant_created: time=\(event.time.formatted(.iso8601)) group=\(event.groupID.uuidString) label=\(Self.quoted(event.groupLabel)) grant=\(event.grantID.uuidString) source=\(event.sourceID.uuidString) source_name=\(Self.quoted(event.sourceName)) risk=\(event.risk.rawValue) expires_at=\(event.expiresAt.formatted(.iso8601)) client=\(event.clientProduct) client_name=\(Self.quoted(event.clientName)) host=\(event.host.map(Self.quoted) ?? "-") relay_name=\(event.relayName.map(Self.quoted) ?? "-")"
+        Self.logger.notice("\(line, privacy: .public)")
+    }
+
+    static func recordInfisicalLocations(
+        _ locations: [InfisicalSecretLocation], identity: String, grantID: UUID?, outcome: String
+    ) {
+        for line in infisicalLocationMessages(locations, identity: identity, grantID: grantID, outcome: outcome) {
+            logger.notice("\(line, privacy: .public)")
+        }
+    }
+
+    static func infisicalLocationMessages(
+        _ locations: [InfisicalSecretLocation], identity: String, grantID: UUID?, outcome: String
+    ) -> [String] {
+        guard !locations.isEmpty else { return [] }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let requestID = UUID().uuidString
+        let prefix = "infisical_secrets location: request=\(requestID) outcome=\(outcome) "
+            + "identity=\(quoted(identity)) grant=\(grantID?.uuidString ?? "-") "
+        return locations.compactMap { location in
+            guard let json = try? encoder.encode(location) else { return nil }
+            return prefix + String(decoding: json, as: UTF8.self)
+        }
     }
 
     static func message(for record: AuditRecord) -> String {
@@ -148,12 +193,9 @@ struct UnifiedLogAuditSink: AuditSink {
         if record.provider == .r2 { fields.append("uid=\(record.awsUID ?? "-")") }
         let verb: String
         switch record.provider {
-        case .infisical: verb = "infisical_token"
+        case .infisical: verb = record.infisicalLocations.isEmpty ? "infisical_token" : "infisical_secrets"
         case .kubernetes: verb = "kubernetes_token"
         case .r2: verb = "aws-credential"
-        case .wallet:
-            verb = "wallet"
-            if let operation = record.walletOperation { fields.append("operation=\(operation.rawValue)") }
         case .kv: verb = "kv_env"
         case .github: verb = "github_token"
         }
@@ -183,7 +225,7 @@ struct UnifiedLogAuditSink: AuditSink {
     }
 
     /// Quotes and escapes a free-text field so it cannot fake another `key=value` on the line.
-    private static func quoted(_ text: String) -> String {
+    fileprivate static func quoted(_ text: String) -> String {
         let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         return "\"\(escaped)\""
     }

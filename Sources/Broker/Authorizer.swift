@@ -1,50 +1,104 @@
 import Foundation
 
-/// What a verified authorization hands the broker to open the key in the vault. An enum so the
-/// phone authorizer adds its own case; the broker switches over it where it loads the key.
-///
-/// Single-use: an unlock the broker does not consume (the key is already loaded, the request
-/// timed out, another leg won the race) is `discard()`ed, so an evaluated context never lingers.
-enum KeyUnlock: Sendable {
-    /// An `LAContext` evaluated with `.deviceOwnerAuthenticationWithBiometrics` on this Mac.
-    case biometric(VaultAuthorization)
-    /// K, released by the paired iPhone after Face ID, which opens a phone-sealed key.
-    /// Zeroed by the vault on load, or here on discard.
-    case phone(SecretBytes)
-    /// The owner approved (on the phone) but nothing that opens the key came with it: valid only
-    /// while the key is already in memory. The broker refuses it otherwise.
-    case approvalOnly
-
-    func discard() {
-        switch self {
-        case .biometric(let authorization):
-            authorization.invalidate()
-        case .phone(let key):
-            key.wipe()
-        case .approvalOnly:
-            break
-        }
-    }
-}
-
 enum AuthorizationOutcome: Sendable {
-    /// The owner confirmed this request; the grant may be issued.
-    case verified(KeyUnlock)
+    /// The owner confirmed this request with Touch ID on this Mac (an `LAContext` evaluated with
+    /// `.deviceOwnerAuthenticationWithBiometrics`); the grant may be issued. Single-use: an
+    /// authorization the broker does not consume (the key is already loaded, the request timed
+    /// out, another leg won the race) is invalidated, so an evaluated context never lingers.
+    case verified(VaultAuthorization)
     /// The owner refused, cancelled, or the check failed.
     case denied
-    /// This authorizer cannot ask anyone right now (no enrolled biometry, no paired phone).
+    /// This authorizer cannot ask anyone right now (no enrolled biometry).
     case unavailable
-    /// The authorizer's own deadline passed with no answer (the phone's 120 s request expiry).
+    /// The authorizer's own deadline passed with no answer.
     case timeout
 
-    /// Releases the unlock of a verified outcome that will not be used.
+    /// Releases the authorization of a verified outcome that will not be used.
     func discardUnlock() {
-        if case .verified(let unlock) = self { unlock.discard() }
+        if case .verified(let authorization) = self { authorization.invalidate() }
     }
 
     var isVerified: Bool {
         if case .verified = self { return true }
         return false
+    }
+}
+
+struct AuthorizationBatchMember: Sendable, Equatable, Identifiable {
+    let subject: GrantSubject
+    let sourceID: UUID
+    let label: String
+    let highRisk: Bool
+    let version: String?
+    let updatedAt: Date?
+    let ttlSeconds: Int?
+    let ttlMinutes: Int?
+    let ttlHours: Int?
+    let attributes: [String]
+
+    init(
+        subject: GrantSubject,
+        sourceID: UUID,
+        label: String,
+        highRisk: Bool,
+        version: String? = nil,
+        updatedAt: Date? = nil,
+        ttlSeconds: Int? = nil,
+        ttlMinutes: Int? = nil,
+        ttlHours: Int? = nil,
+        attributes: [String] = []
+    ) {
+        self.subject = subject
+        self.sourceID = sourceID
+        self.label = label
+        self.highRisk = highRisk
+        self.version = version
+        self.updatedAt = updatedAt
+        self.ttlSeconds = ttlSeconds
+        self.ttlMinutes = ttlMinutes
+        self.ttlHours = ttlHours
+        self.attributes = attributes
+    }
+
+    var id: String {
+        switch subject {
+        case .infisical(let id): "infisical:\(id.uuidString.lowercased())"
+        case .kubernetes(let id): "kubernetes:\(id.uuidString.lowercased())"
+        case .r2(let id): "r2:\(id.uuidString.lowercased())"
+        case .kv(let id): "kv:\(id.uuidString.lowercased())"
+        case .github(let owner, let appID): "github:\(owner.lowercased()):\(appID ?? "*")"
+        }
+    }
+}
+
+enum AuthorizationBatchPlanError: Error, Equatable {
+    case empty
+    case duplicateMember
+    case mixedRisk
+    case riskChanged
+    case tooManyMembers
+}
+
+struct AuthorizationBatchPlan: Sendable, Equatable {
+    let members: [AuthorizationBatchMember]
+
+    static func make(
+        members: [AuthorizationBatchMember],
+        triggerSourceID: UUID,
+        currentHighRiskSourceIDs: Set<UUID>,
+        memberLimit: Int
+    ) throws -> AuthorizationBatchPlan {
+        guard !members.isEmpty else { throw AuthorizationBatchPlanError.empty }
+        guard members.count <= memberLimit else { throw AuthorizationBatchPlanError.tooManyMembers }
+        let ids = members.map(\.sourceID)
+        guard Set(ids).count == ids.count, !ids.contains(triggerSourceID) else {
+            throw AuthorizationBatchPlanError.duplicateMember
+        }
+        guard Set(members.map(\.highRisk)).count == 1 else { throw AuthorizationBatchPlanError.mixedRisk }
+        guard members.allSatisfy({ currentHighRiskSourceIDs.contains($0.sourceID) == $0.highRisk }) else {
+            throw AuthorizationBatchPlanError.riskChanged
+        }
+        return AuthorizationBatchPlan(members: members)
     }
 }
 
@@ -69,7 +123,11 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     /// This request's effective permissions (name → `read`/`write`/`admin`).
     let permissions: [String: String]
     /// Lifetime of the grant being asked for.
-    let ttlHours: Int
+    let ttlSeconds: Int
+    var ttlHours: Int {
+        guard ttlSeconds > 0 else { return 0 }
+        return ttlSeconds / 3_600 + (ttlSeconds % 3_600 == 0 ? 0 : 1)
+    }
     /// The agent's `reason`, sanitised. UNTRUSTED: shown as the agent's claim, never interpreted,
     /// and never put into a system authentication sheet.
     let unverifiedReason: String?
@@ -79,7 +137,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     let appAlias: String?
     /// Why this request is broad. Empty → normal screen 7; non-empty → screen 7b.
     let broadReasons: [BroadReason]
-    let importantSource: Bool
+    let highRiskSource: Bool
     /// Paired relay display name when this request arrived over the remote gate. From the
     /// gate's `paired-relays` record, never from a relay-sent field. `nil` for local callers. E3
     /// shows it on the sheet; Equatable includes it.
@@ -105,15 +163,25 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     let kubernetesServiceAccount: String?
     /// R2 alias captured when the sheet was built. Issue compares it to the keychain blob.
     let r2Alias: String?
-    /// Wallet alias captured when the sheet was built. Issue compares it to the keychain blob.
-    let walletAlias: String?
     /// KV source uid (`kv_7f3a9c`) captured when the sheet was built. Names only: the sheet
     /// and the grant never carry a value.
     let kvUID: String?
     /// Key names the agent asked for in this `kv_env` call, for the sheet.
     let kvRequestedKeys: [String]
-    /// Minutes snapshot for an R2 login. Nil for GitHub / Infisical / Kubernetes / wallet (hours).
+    /// Minutes snapshot for an R2 login. Nil for GitHub / Infisical / Kubernetes (hours).
     let ttlMinutes: Int?
+    let batchMembers: [AuthorizationBatchMember]
+    let batchGroupID: UUID?
+    let batchGroupSourceIDs: Set<UUID>
+    let batchGroupSnapshots: [SourceGroup]
+    let kvUpdatedAt: Date?
+    let kvKeyNames: [String]
+    let r2ImportedAt: Date?
+    let r2KeychainAccount: String?
+    let infisicalImportedAt: Date?
+    let infisicalKeychainAccount: String?
+    let kubernetesImportedAt: Date?
+    let kubernetesKeychainAccount: String?
 
     init(
         id: UUID,
@@ -125,6 +193,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         repositories: [String],
         permissions: [String: String],
         ttlHours: Int,
+        ttlSeconds: Int? = nil,
         unverifiedReason: String?,
         appID: String? = nil,
         appAlias: String? = nil,
@@ -139,11 +208,22 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         kubernetesNamespace: String? = nil,
         kubernetesServiceAccount: String? = nil,
         r2Alias: String? = nil,
-        walletAlias: String? = nil,
         kvUID: String? = nil,
         kvRequestedKeys: [String] = [],
         ttlMinutes: Int? = nil,
-        importantSource: Bool = false
+        highRiskSource: Bool = false,
+        batchMembers: [AuthorizationBatchMember] = [],
+        batchGroupID: UUID? = nil,
+        batchGroupSourceIDs: Set<UUID> = [],
+        batchGroupSnapshots: [SourceGroup] = [],
+        kvUpdatedAt: Date? = nil,
+        kvKeyNames: [String] = [],
+        r2ImportedAt: Date? = nil,
+        r2KeychainAccount: String? = nil,
+        infisicalImportedAt: Date? = nil,
+        infisicalKeychainAccount: String? = nil,
+        kubernetesImportedAt: Date? = nil,
+        kubernetesKeychainAccount: String? = nil
     ) {
         self.id = id
         self.clientProduct = clientProduct
@@ -153,12 +233,12 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         self.owner = owner
         self.repositories = repositories
         self.permissions = permissions
-        self.ttlHours = ttlHours
+        self.ttlSeconds = ttlSeconds ?? ttlHours * 3_600
         self.unverifiedReason = unverifiedReason
         self.appID = appID
         self.appAlias = appAlias
         self.broadReasons = broadReasons
-        self.importantSource = importantSource
+        self.highRiskSource = highRiskSource
         self.relayHost = relayHost
         self.host = host
         self.subject = subject ?? .github(owner: owner, appID: appID)
@@ -169,20 +249,42 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         self.kubernetesNamespace = kubernetesNamespace
         self.kubernetesServiceAccount = kubernetesServiceAccount
         self.r2Alias = r2Alias
-        self.walletAlias = walletAlias
         self.kvUID = kvUID
         self.kvRequestedKeys = kvRequestedKeys
         self.ttlMinutes = ttlMinutes
+        self.batchMembers = batchMembers
+        self.batchGroupID = batchGroupID
+        self.batchGroupSourceIDs = batchGroupSourceIDs
+        self.batchGroupSnapshots = batchGroupSnapshots
+        self.kvUpdatedAt = kvUpdatedAt
+        self.kvKeyNames = kvKeyNames
+        self.r2ImportedAt = r2ImportedAt
+        self.r2KeychainAccount = r2KeychainAccount
+        self.infisicalImportedAt = infisicalImportedAt
+        self.infisicalKeychainAccount = infisicalKeychainAccount
+        self.kubernetesImportedAt = kubernetesImportedAt
+        self.kubernetesKeychainAccount = kubernetesKeychainAccount
+    }
+
+    /// Name of the high-risk source this request would use, for the caution banner. Nil when the request names none (a GitHub request that leaves the App to automatic
+    /// selection).
+    var highRiskSourceName: String? {
+        switch subject {
+        case .github:
+            if let appAlias, !appAlias.isEmpty { return appAlias }
+            return appID.map { "App \($0)" }
+        default:
+            return owner
+        }
     }
 
     /// Non-empty `broadReasons` → show the broad-grant sheet (Stitch 7b).
     var isBroad: Bool { !broadReasons.isEmpty }
 
-    /// Infisical, Kubernetes, R2 and wallet open only with Touch ID on this Mac. The phone leg must not
-    /// start.
+    /// Infisical, Kubernetes, R2 and KV open only with Touch ID on this Mac.
     var requiresLocalBiometry: Bool {
         switch subject {
-        case .infisical, .kubernetes, .r2, .wallet, .kv: return true
+        case .infisical, .kubernetes, .r2, .kv: return true
         case .github: return false
         }
     }
@@ -205,12 +307,6 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         return nil
     }
 
-    /// Wallet id when this request is a wallet login; otherwise nil.
-    var walletID: UUID? {
-        if case .wallet(let walletID) = subject { return walletID }
-        return nil
-    }
-
     /// KV source id when this request is a KV login; otherwise nil.
     var kvSourceID: UUID? {
         if case .kv(let sourceID) = subject { return sourceID }
@@ -218,7 +314,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     }
 
     /// Argument of "Log in to %@": GitHub owner, "Infisical · <name>", "Kubernetes · <alias>",
-    /// "AWS · <alias>", or "Wallet · <alias>".
+    /// "AWS · <alias>", or "KV · <name>".
     var loginTitleOwner: String {
         switch subject {
         case .github:
@@ -229,8 +325,6 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
             return "Kubernetes · \(owner)"
         case .r2:
             return "AWS · \(owner)"
-        case .wallet:
-            return "Wallet · \(owner)"
         case .kv:
             return "KV · \(owner)"
         }
@@ -245,28 +339,22 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         case .infisical:
             let label = "Infisical · \(owner)"
             return String(
-                localized: "let \(clientName) get an Infisical token for \(label) for \(String(ttlHours)) h"
+                localized: "let \(clientName) get an Infisical token for \(label) for \(String(ttlSeconds)) s"
             )
         case .kubernetes:
             let label = "Kubernetes · \(owner)"
             return String(
-                localized: "let \(clientName) get a Kubernetes token for \(label) for \(String(ttlHours)) h"
+                localized: "let \(clientName) get a Kubernetes token for \(label) for \(String(ttlSeconds)) s"
             )
         case .r2:
-            let minutes = ttlMinutes ?? 0
             let label = "AWS · \(owner)"
             return String(
-                localized: "let \(clientName) get an AWS credential for \(label) for \(String(minutes)) min"
-            )
-        case .wallet:
-            let label = "Wallet · \(owner)"
-            return String(
-                localized: "let \(clientName) use test wallet \(label) for \(String(ttlHours)) h"
+                localized: "let \(clientName) get an AWS credential for \(label) for \(String(ttlSeconds)) s"
             )
         case .kv:
             let label = "KV · \(owner)"
             return String(
-                localized: "let \(clientName) read environment secrets from \(label) for \(String(ttlHours)) h"
+                localized: "let \(clientName) read environment secrets from \(label) for \(String(ttlSeconds)) s"
             )
         case .github:
             break
@@ -278,7 +366,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         let access = permissions.keys.sorted().map { "\($0): \(permissions[$0] ?? "")" }.joined(separator: ", ")
         let accessText = access.isEmpty ? String(localized: "default permissions") : access
         return String(
-            localized: "let \(clientName) get GitHub tokens for \(owner) for \(String(ttlHours)) h (this request: \(scope); \(accessText))"
+            localized: "let \(clientName) get GitHub tokens for \(owner) for \(String(ttlSeconds)) s (this request: \(scope); \(accessText))"
         )
     }
 }
@@ -287,94 +375,8 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
 /// never an authorizer: synthetic clicks are within an agent's reach.
 ///
 /// An implementation should return promptly once its task is cancelled (the broker cancels on its
-/// approval deadline, `FirstOfAuthorizer` cancels the losers). Neither waits for that: a leg that
-/// ignores cancellation cannot hold a client past its deadline.
+/// approval deadline). The broker does not wait for that: an authorizer that ignores cancellation
+/// cannot hold a client past its deadline.
 protocol Authorizer: Sendable {
     func authorize(_ request: AuthorizationRequest) async -> AuthorizationOutcome
-}
-
-/// Several authorizers raced: the first `verified` wins
-/// the others are cancelled. A refusal by one leg does not end the race while another is still
-/// asking. When every leg has answered without a verification: `denied` if any leg denied, else
-/// `timeout` if any timed out, else `unavailable` (the broker answers `no_authorizer`).
-struct FirstOfAuthorizer: Authorizer {
-    let legs: [any Authorizer]
-
-    func authorize(_ request: AuthorizationRequest) async -> AuthorizationOutcome {
-        guard !legs.isEmpty else { return .unavailable }
-        let tasks = legs.map { leg in Task { await leg.authorize(request) } }
-        let race = AuthorizerRace(legCount: tasks.count) {
-            tasks.forEach { $0.cancel() }
-        }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                race.begin(continuation)
-                for task in tasks {
-                    Task { race.report(await task.value) }
-                }
-            }
-        } onCancel: {
-            tasks.forEach { $0.cancel() }
-        }
-    }
-}
-
-/// Shipping Mac authorizer legs. The phone leg is deferred; the on/off switch is a
-/// source constant so an agent cannot flip UserDefaults. Keeps phone types and tests compiled.
-enum MacAuthorizer {
-    /// When false, shipping builds race only Touch ID and do not start the phone host.
-    static let phoneLegEnabled = false
-
-    /// Local Touch ID first; phone second only when `phoneLegEnabled` is true.
-    static func legs(local: any Authorizer, phone: any Authorizer) -> [any Authorizer] {
-        if phoneLegEnabled {
-            return [local, phone]
-        }
-        return [local]
-    }
-}
-
-/// The legs of a `FirstOfAuthorizer` report in; resolves once. A verified outcome that arrives
-/// after the race is resolved has its unlock discarded.
-private final class AuthorizerRace: @unchecked Sendable {
-    private let lock = NSLock()
-    private var remaining: Int
-    private var continuation: CheckedContinuation<AuthorizationOutcome, Never>?
-    private var resolved = false
-    private var sawDenied = false
-    private var sawTimeout = false
-    private let cancelLegs: @Sendable () -> Void
-
-    init(legCount: Int, cancelLegs: @escaping @Sendable () -> Void) {
-        self.remaining = legCount
-        self.cancelLegs = cancelLegs
-    }
-
-    func begin(_ continuation: CheckedContinuation<AuthorizationOutcome, Never>) {
-        lock.withLock { self.continuation = continuation }
-    }
-
-    func report(_ outcome: AuthorizationOutcome) {
-        let resume: (CheckedContinuation<AuthorizationOutcome, Never>, AuthorizationOutcome)? = lock.withLock {
-            remaining -= 1
-            guard !resolved, let continuation else {
-                outcome.discardUnlock()
-                return nil
-            }
-            switch outcome {
-            case .verified:
-                resolved = true
-                return (continuation, outcome)
-            case .denied: sawDenied = true
-            case .timeout: sawTimeout = true
-            case .unavailable: break
-            }
-            guard remaining == 0 else { return nil }
-            resolved = true
-            return (continuation, sawDenied ? .denied : sawTimeout ? .timeout : .unavailable)
-        }
-        guard let (continuation, result) = resume else { return }
-        if result.isVerified { cancelLegs() }
-        continuation.resume(returning: result)
-    }
 }

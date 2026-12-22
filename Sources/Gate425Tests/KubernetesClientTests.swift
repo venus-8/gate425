@@ -250,6 +250,32 @@ struct KubernetesClientTests {
         #expect(calls.value == 1)
     }
 
+    /// The first mint runs after its grant starts: the shortest high-risk grant (#512) must
+    /// still give a token a minute later, not ask for a new login.
+    @Test func theShortestHighRiskGrantStillMintsAMinuteAfterItStarts() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        KubernetesStubURLProtocol.setHandler { request in
+            let spec = Self.jsonObject(from: request)?["spec"] as? [String: Any] ?? [:]
+            let seconds = spec["expirationSeconds"] as? Int ?? 0
+            let expiry = KubernetesTimestamp.string(clock.instant.addingTimeInterval(TimeInterval(seconds)))
+            return .json(200, #"{"status":{"token":"short","expirationTimestamp":"\#(expiry)"}}"#)
+        }
+        let end = start.addingTimeInterval(TimeInterval(HighRiskGrantDuration.minSeconds))
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: end
+        )
+        clock.instant = start.addingTimeInterval(60)
+
+        let minted = try await minter.token()
+        #expect(minted.token == "short")
+        #expect(minted.expiresAt <= end)
+    }
+
     /// #373: the broker extends a live grant (`ttl_hours`) and passes its current end on every call.
     /// The minter was built with the original 1 h end; past it, the cached token has expired and
     /// the old end leaves under 600 s, so a mint that ignored the extension was refused forever.
@@ -582,7 +608,7 @@ struct KubernetesClientTests {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
 
-        let trusted = try challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(leaf))
+        let trusted = challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(leaf))
         let trustedDisposition = disposition(delegate, session: session, challenge: trusted)
         #expect(trustedDisposition.0 == .useCredential)
         #expect(trustedDisposition.1 != nil)
@@ -590,17 +616,17 @@ struct KubernetesClientTests {
         // Leaf of CA #2, anchor is CA #1. `performDefaultHandling` is neither of these
         // dispositions, so swapping the branch fails the test.
         try tls.prepare(anchors: [other], material: nil)
-        let foreign = try challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(leaf))
+        let foreign = challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(leaf))
         let foreignDisposition = disposition(delegate, session: session, challenge: foreign)
         #expect(foreignDisposition.0 == .cancelAuthenticationChallenge)
         #expect(foreignDisposition.1 == nil)
 
         // A system root is trusted by the OS and not by the kubeconfig CA. Dropping
         // `SecTrustSetAnchorCertificatesOnly` lets that root succeed, so this expects cancel.
-        // If the system roots keychain cannot be read, the two-fixture case above is what
+        // If the system anchors cannot be read, the two-fixture case above is what
         // the delegate is proven with, and this part records that the public root was unavailable.
         if let root = systemRootCertificate() {
-            let rooted = try challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(root))
+            let rooted = challenge(method: NSURLAuthenticationMethodServerTrust, trust: try trust(root))
             let rootedDisposition = disposition(delegate, session: session, challenge: rooted)
             #expect(rootedDisposition.0 == .cancelAuthenticationChallenge)
         }
@@ -693,21 +719,12 @@ private func disposition(
     return result ?? (.cancelAuthenticationChallenge, nil)
 }
 
-/// One certificate from the system roots keychain. Nil when that file cannot be read
-/// (the two-fixture CA case still runs). Offline: no network.
+/// One of the system's anchor certificates. Nil when they cannot be read (the two-fixture CA
+/// case still runs). Offline: no network.
 private func systemRootCertificate() -> SecCertificate? {
-    let path = "/System/Library/Keychains/SystemRootCertificates.keychain"
-    var keychain: SecKeychain?
-    guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain else { return nil }
-    let query: [String: Any] = [
-        kSecClass as String: kSecClassCertificate,
-        kSecMatchLimit as String: kSecMatchLimitOne,
-        kSecReturnRef as String: true,
-        kSecMatchSearchList as String: [keychain],
-    ]
-    var item: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-    return (item as! SecCertificate)
+    var anchors: CFArray?
+    guard SecTrustCopyAnchorCertificates(&anchors) == errSecSuccess else { return nil }
+    return (anchors as? [SecCertificate])?.first
 }
 
 private final class FixedProtectionSpace: URLProtectionSpace, @unchecked Sendable {

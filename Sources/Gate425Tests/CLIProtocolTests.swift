@@ -125,14 +125,14 @@ struct CLIProtocolTests {
         #expect(invocation.owner == "acme")
         #expect(invocation.repo == "gate425")
         #expect(invocation.permissions == ["contents": "write", "metadata": "read"])
-        #expect(invocation.ttlHours == 4)
+        #expect(invocation.ttlSeconds == 14_400)
         #expect(invocation.reason == "push a fix")
         let request = GitHubTokenArguments.makeRequest(invocation)
         #expect(request.op == AgentOp.githubToken)
         #expect(request.reason == "push a fix")
         #expect(request.args?["owner"] == .string("acme"))
         #expect(request.args?["repo"] == .string("gate425"))
-        #expect(request.args?["ttl_hours"] == .number(4))
+        #expect(request.args?["ttl_seconds"] == .number(14_400))
     }
 
     @Test func githubTokenParsesOwnerWide() throws {
@@ -142,6 +142,20 @@ struct CLIProtocolTests {
         ])
         #expect(invocation.repo == nil)
         #expect(GitHubTokenArguments.makeRequest(invocation).args?["repo"] == nil)
+    }
+
+    @Test func githubTokenSecondsAreCanonicalAndConflictingUnitsFail() throws {
+        let invocation = try GitHubTokenArguments.parseCLI([
+            "--owner", "acme", "--ttl-seconds", "90", "--reason", "short grant",
+        ])
+        #expect(invocation.ttlSeconds == 90)
+        #expect(GitHubTokenArguments.makeRequest(invocation).args?["ttl_seconds"] == .number(90))
+        #expect(GitHubTokenArguments.makeRequest(invocation).args?["ttl_hours"] == nil)
+        #expect(throws: GitHubTokenUsageError.self) {
+            try GitHubTokenArguments.parseCLI([
+                "--owner", "acme", "--ttl-seconds", "90", "--ttl-hours", "1", "--reason", "conflict",
+            ])
+        }
     }
 
     @Test func githubTokenRejectsMissingReason() {
@@ -186,12 +200,10 @@ struct CLIProtocolTests {
         let info = try #require(result["serverInfo"] as? [String: Any])
         #expect(info["name"] as? String == "gate425")
         #expect(info["version"] as? String == "gate425 0.0.0 (1) · test")
-        let instructions = try #require(result["instructions"] as? String)
-        #expect(instructions.hasPrefix("Pass delivery=file"))
-        #expect(instructions.contains("Call catalog first"))
+        #expect(result["instructions"] == nil)
     }
 
-    @Test func mcpInitializeAdvertisesListChangedAndStaleHint() throws {
+    @Test func mcpInitializeAdvertisesListChanged() throws {
         let response = try Self.json(Self.server { _, _ in .null }.handle(
             #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"test","version":"1"}}}"#
         ))
@@ -199,24 +211,36 @@ struct CLIProtocolTests {
         let capabilities = try #require(result["capabilities"] as? [String: Any])
         let tools = try #require(capabilities["tools"] as? [String: Any])
         #expect(tools["listChanged"] as? Bool == true)
-        let instructions = try #require(result["instructions"] as? String)
-        #expect(instructions.contains("tool list is stale"))
-        #expect(instructions.contains("differs from mcp"))
-        #expect(instructions.contains("reconnect the gate425 MCP server"))
     }
 
-    @Test func mcpCatalogDescriptionNamesServerBuild() throws {
+    /// #543: a client must never see a build label, a stale-list claim or a wall of text.
+    @Test func mcpToolTextIsOneShortLineWithNoVersion() throws {
         let server = Gate425MCPServer(
-            versionLine: "gate425 0.1.0 (42) · deadbeef",
-            serverInfo: ["version": "0.1.0", "build": "42", "commit": "deadbeef"]
+            versionLine: "gate425 0.7.5 (634) · deadbeef",
+            serverInfo: ["version": "0.7.5", "build": "634", "commit": "deadbeef"]
         ) { _, _ in .null }
         let response = try Self.json(server.handle(
             #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#
         ))
         let tools = try #require((response["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        let catalog = try #require(tools.first { ($0["name"] as? String) == "catalog" })
-        let description = try #require(catalog["description"] as? String)
-        #expect(description.hasSuffix(" Server build: gate425 0.1.0 (42)."))
+        #expect(!tools.isEmpty)
+        var texts: [String] = []
+        for tool in tools {
+            texts.append(try #require(tool["description"] as? String))
+            let schema = try #require(tool["inputSchema"] as? [String: Any])
+            let properties = try #require(schema["properties"] as? [String: Any])
+            for property in properties.values {
+                texts.append(try #require((property as? [String: Any])?["description"] as? String))
+            }
+        }
+        for text in texts {
+            #expect(text.count <= 120, "too long: \(text)")
+            #expect(!text.contains("\n"), "more than one line: \(text)")
+            #expect(text.range(of: #"\d+\.\d+"#, options: .regularExpression) == nil, "version: \(text)")
+            for banned in ["634", "deadbeef", "build", "stale", "reconnect"] {
+                #expect(!text.localizedCaseInsensitiveContains(banned), "\(banned): \(text)")
+            }
+        }
     }
 
     @Test func mcpCatalogAndStatusMergeServerFields() throws {
@@ -229,8 +253,8 @@ struct CLIProtocolTests {
             case AgentOp.catalog:
                 return .object([
                     "client": .string("claude"),
-                    "ttl_hours": .object([:]),
-                    "elevation_ttl_hours": .number(1),
+                    "ttl_seconds": .object([:]),
+                    "elevation_ttl_seconds": .number(1),
                     "normal": .object([:]),
                     "elevated_when": .array([]),
                     "apps": .array([]),
@@ -350,18 +374,18 @@ struct CLIProtocolTests {
         // Expected set was stale after added `repositories`.
         #expect(names == [
             "aws_credential", "catalog", "github_token", "infisical_token", "kubernetes_token", "kv_env",
-            "repositories", "status", "wallet_address", "wallet_send",
+            "repositories", "status",
         ])
         let infisical = try #require(tools.first { ($0["name"] as? String) == "infisical_token" })
         let infisicalSchema = try #require(infisical["inputSchema"] as? [String: Any])
         #expect(infisicalSchema["required"] as? [String] == ["reason"])
         let properties = try #require(infisicalSchema["properties"] as? [String: Any])
-        #expect(Set(properties.keys) == ["identity", "ttl_hours", "delivery", "reason"])
+        #expect(Set(properties.keys) == ["identity", "ttl_seconds", "delivery", "reason"])
         let kubernetes = try #require(tools.first { ($0["name"] as? String) == "kubernetes_token" })
         let kubernetesSchema = try #require(kubernetes["inputSchema"] as? [String: Any])
         #expect(kubernetesSchema["required"] as? [String] == ["reason"])
         let kubernetesProperties = try #require(kubernetesSchema["properties"] as? [String: Any])
-        #expect(Set(kubernetesProperties.keys) == ["cluster", "ttl_hours", "expiration_seconds", "delivery", "reason"])
+        #expect(Set(kubernetesProperties.keys) == ["cluster", "ttl_seconds", "expiration_seconds", "delivery", "reason"])
         let catalog = try #require(tools.first { ($0["name"] as? String) == "catalog" })
         let schema = try #require(catalog["inputSchema"] as? [String: Any])
         let required = try #require(schema["required"] as? [String])
@@ -376,8 +400,8 @@ struct CLIProtocolTests {
             seenTimeout = timeout
             return .object([
                 "client": .string("claude"),
-                "ttl_hours": .object([:]),
-                "elevation_ttl_hours": .number(1),
+                "ttl_seconds": .object([:]),
+                "elevation_ttl_seconds": .number(1),
                 "normal": .object([:]),
                 "elevated_when": .array([]),
                 "apps": .array([]),
@@ -574,7 +598,7 @@ struct CLIProtocolTests {
         #expect(byAlias.args?["app"] == .string("work"))
     }
 
-    @Test func mcpToolsListDocumentsAppAndRicherStatus() throws {
+    @Test func mcpToolsListDocumentsAppAndStatus() throws {
         let response = try Self.json(Self.server { _, _ in .null }.handle(
             #"{"jsonrpc":"2.0","id":13,"method":"tools/list"}"#
         ))
@@ -582,16 +606,12 @@ struct CLIProtocolTests {
         let token = try #require(tools.first { ($0["name"] as? String) == "github_token" })
         let tokenSchema = try #require(token["inputSchema"] as? [String: Any])
         let tokenProps = try #require(tokenSchema["properties"] as? [String: Any])
-        #expect(tokenProps["app"] != nil)
-        let tokenDescription = try #require(token["description"] as? String)
-        #expect(tokenDescription.contains("app"))
-        #expect(tokenDescription.contains("catalog"))
+        let app = try #require((tokenProps["app"] as? [String: Any])?["description"] as? String)
+        #expect(app.contains("catalog"))
         let status = try #require(tools.first { ($0["name"] as? String) == "status" })
         let statusDescription = try #require(status["description"] as? String)
-        #expect(statusDescription.contains("grant_id"))
-        #expect(statusDescription.contains("grant_expires_at"))
-        #expect(statusDescription.contains("served_without_prompt"))
-        #expect(statusDescription.contains("Never returns tokens"))
+        #expect(statusDescription.contains("live grants"))
+        #expect(statusDescription.contains("without tokens"))
     }
 
     @Test func mcpGithubTokenRepoAndReposIsBadRequest() {
@@ -639,30 +659,8 @@ struct CLIProtocolTests {
         let required = try #require(schema["required"] as? [String])
         #expect(Set(required) == Set(["reason", "owner"]))
         let props = try #require(schema["properties"] as? [String: Any])
-        #expect(props["preset"] != nil)
-        let description = try #require(token["description"] as? String)
-        #expect(description.contains("permissions_required"))
-        #expect(description.contains("read_repo"))
-        #expect(description.contains("open_pr"))
-        #expect(description.contains("manage_issues"))
-        #expect(description.contains("elevation"))
-        #expect(description.contains("normal"))
-        #expect(!description.contains("Absent permissions means"))
-        #expect(!description.contains("this client's rules"))
-    }
-
-    @Test func mcpInitializeDocumentsPresets() throws {
-        let response = try Self.json(Self.server { _, _ in .null }.handle(
-            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#
-        ))
-        let result = try #require(response["result"] as? [String: Any])
-        let instructions = try #require(result["instructions"] as? String)
-        #expect(instructions.contains("read_repo"))
-        #expect(instructions.contains("open_pr"))
-        #expect(instructions.contains("manage_issues"))
-        #expect(instructions.contains("elevated_when"))
-        #expect(instructions.contains("normal"))
-        #expect(!instructions.contains("policy rules for this client"))
+        let preset = try #require((props["preset"] as? [String: Any])?["description"] as? String)
+        #expect(preset.contains("read_repo|open_pr|manage_issues"))
     }
 
     @Test func mcpToolsCallStatusUsesConnectTimeout() throws {
@@ -728,101 +726,59 @@ struct CLIProtocolTests {
         #expect((error["message"] as? String)?.contains("identity") == true)
     }
 
-    @Test func mcpInfisicalTokenFileDeliveryWritesOnlyTheTokenFile() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("gate425-infisical-mcp-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let token = "st.FIXEDFAKEINFISICALTOKENABCDEF"
+    @Test func mcpInfisicalTokenFileDeliveryIsSentToTheApp() throws {
         var seen: AgentRequest?
-        let server = Gate425MCPServer(
-            versionLine: "gate425 0.0.0 (1) · test",
-            tokenFiles: MCPTokenFileDelivery(root: root),
-            call: { request, timeout in
-                seen = request
-                #expect(timeout == AgentClientTimeout.operation)
-                return .object([
-                    "token": .string(token),
-                    "expires_at": .string("2100-01-01T00:00:00Z"),
-                    "grant_expires_at": .string("2100-01-01T04:00:00Z"),
-                    "identity": .object([
-                        "id": .string("11111111-2222-3333-4444-555555555555"),
-                        "display_name": .string("prod"),
-                    ]),
-                    "host": .string("app.infisical.com"),
-                ])
-            }
-        )
+        let server = Self.server { request, timeout in
+            seen = request
+            #expect(timeout == AgentClientTimeout.operation)
+            return .object(["token_file": .string("/x/gate425-tokens/1-a.token")])
+        }
         let response = try Self.json(server.handle(
-            #"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"infisical_token","arguments":{"identity":" prod ","ttl_hours":2,"reason":"read secrets","delivery":"file"}}}"#
+            #"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"infisical_token","arguments":{"identity":" prod ","ttl_seconds":7200,"reason":"read secrets","delivery":"file"}}}"#
         ))
         #expect(seen?.op == AgentOp.infisicalToken)
         #expect(seen?.reason == "read secrets")
         #expect(seen?.args?["identity"] == .string("prod"))
-        #expect(seen?.args?["ttl_hours"] == .number(2))
+        #expect(seen?.args?["ttl_seconds"] == .number(7200))
         #expect(seen?.args?["delivery"] == nil)
+        #expect(seen?.delivery == "file")
         let result = try #require(response["result"] as? [String: Any])
         #expect(result["isError"] as? Bool == false)
         let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(!text.contains(token))
-        #expect(!MCPTokenFileDelivery.replyContainsTokenMaterial(text, token: token))
         #expect(text.contains("token_file"))
-        #expect(!text.contains("git_config_file"))
-        #expect(!text.contains("curl_header_file"))
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
-        #expect(names.count == 1)
-        #expect(names[0].hasSuffix(".token"))
-        #expect(!names[0].hasSuffix(".gitconfig"))
-        #expect(!names[0].hasSuffix(".curl"))
     }
 
-    @Test func mcpKubernetesTokenFileDeliveryWritesKubeconfig() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("gate425-k8s-mcp-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        // No "kubernetes" substring: replyContainsTokenMaterial scans 8-char windows against the path.
-        let token = "eyJfake.k8s.sa.FIXEDTOKENABCDEFGH12"
-        let caData = Data(KubernetesFixtures.caPEM.utf8).base64EncodedString()
+    @Test func mcpKubernetesTokenFileDeliveryIsSentToTheApp() throws {
         var seen: AgentRequest?
-        let server = Gate425MCPServer(
-            versionLine: "gate425 0.0.0 (1) · test",
-            tokenFiles: MCPTokenFileDelivery(root: root),
-            call: { request, timeout in
-                seen = request
-                #expect(timeout == AgentClientTimeout.operation)
-                return .object([
-                    "token": .string(token),
-                    "server": .string("https://k8s.example:6443"),
-                    "ca_data": .string(caData),
-                    "context": .string("prod"),
-                    "expires_at": .string("2100-01-01T00:00:00Z"),
-                    "grant_expires_at": .string("2100-01-01T04:00:00Z"),
-                    "cluster": .object([
-                        "id": .string("22222222-3333-4444-5555-666666666666"),
-                        "alias": .string("prod"),
-                    ]),
-                ])
-            }
-        )
+        let server = Self.server { request, timeout in
+            seen = request
+            #expect(timeout == AgentClientTimeout.operation)
+            return .object(["kubeconfig_file": .string("/x/gate425-tokens/1-a.kubeconfig")])
+        }
         let response = try Self.json(server.handle(
-            #"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"kubernetes_token","arguments":{"cluster":" prod ","ttl_hours":2,"expiration_seconds":600,"reason":"run agents","delivery":"file"}}}"#
+            #"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"kubernetes_token","arguments":{"cluster":" prod ","ttl_seconds":7200,"expiration_seconds":600,"reason":"run agents","delivery":"file"}}}"#
         ))
         #expect(seen?.op == AgentOp.kubernetesToken)
         #expect(seen?.reason == "run agents")
         #expect(seen?.args?["cluster"] == .string("prod"))
-        #expect(seen?.args?["ttl_hours"] == .number(2))
+        #expect(seen?.args?["ttl_seconds"] == .number(7200))
         #expect(seen?.args?["expiration_seconds"] == .number(600))
         #expect(seen?.args?["delivery"] == nil)
+        #expect(seen?.delivery == "file")
         let result = try #require(response["result"] as? [String: Any])
         #expect(result["isError"] as? Bool == false)
         let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(!text.contains(token))
-        #expect(!MCPTokenFileDelivery.replyContainsTokenMaterial(text, token: token))
         #expect(text.contains("kubeconfig_file"))
-        #expect(text.contains("usage"))
-        #expect(!text.contains("\"token\""))
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
-        #expect(names.count == 1)
-        #expect(names[0].hasSuffix(".kubeconfig"))
+    }
+
+    @Test func theRequestCarriesDeliveryThroughTheWireAndTheClientTag() throws {
+        let plain = AgentRequest(id: "a", op: AgentOp.githubToken, reason: "r")
+        #expect(!String(decoding: try AgentJSONCoding.encode(plain), as: UTF8.self).contains("delivery"))
+        let file = plain.withDelivery("file").withClient("client")
+        #expect(file.delivery == "file")
+        #expect(file.client == "client")
+        let decoded = try AgentJSONCoding.decode(AgentRequest.self, from: AgentJSONCoding.encode(file))
+        #expect(decoded == file)
     }
 
     @Test func mcpMissingReasonIsInvalidParams() throws {

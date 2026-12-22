@@ -8,6 +8,7 @@ struct RelayRequestHandlerTests {
     final class FakeGateway: RelayGateway, @unchecked Sendable {
         struct ForwardCall: Equatable {
             let op: String
+            let args: AgentJSON?
             let reason: String?
             let identityKey: String
             let identityKind: String
@@ -16,6 +17,10 @@ struct RelayRequestHandlerTests {
         private let lock = NSLock()
         private(set) var calls: [ForwardCall] = []
         var ping = RelayPingInfo(gateName: "MacBook", reachable: true)
+        var catalogResult: Result<AgentJSON, RelayForwardFailure> = .success(.object([
+            "ttl_seconds": .object([:]),
+            "elevation_ttl_seconds": .number(3_600),
+        ]))
         var forwardResult: Result<AgentJSON, RelayForwardFailure> = .success(
             .object(["ok": .bool(true)])
         )
@@ -31,12 +36,13 @@ struct RelayRequestHandlerTests {
             lock.withLock {
                 calls.append(ForwardCall(
                     op: op,
+                    args: args.flatMap { try? JSONDecoder().decode(AgentJSON.self, from: $0) },
                     reason: reason,
                     identityKey: identity.key,
                     identityKind: identity.kind
                 ))
             }
-            return forwardResult
+            return op == AgentOp.catalog ? catalogResult : forwardResult
         }
     }
 
@@ -99,6 +105,79 @@ struct RelayRequestHandlerTests {
         #expect(gateway.calls[0].identityKey == peer.client.key)
     }
 
+    @Test func newRelayForwardsExactSecondsToNewGate() async {
+        let gateway = FakeGateway()
+        let handler = RelayRequestHandler(gateway: gateway)
+        let response = await handler.handle(
+            AgentRequest(op: AgentOp.githubToken, args: ["ttl_seconds": .number(90)], reason: "short task"),
+            from: peer
+        )
+        #expect(response.ok)
+        #expect(gateway.calls.map(\.op) == [AgentOp.catalog, AgentOp.githubToken])
+        #expect(gateway.calls[1].args == .object(["ttl_seconds": .number(90)]))
+    }
+
+    @Test func newRelayConvertsExactlyRepresentableSecondsForOldGate() async {
+        let gateway = FakeGateway()
+        gateway.catalogResult = .success(.object([
+            "ttl_hours": .object([
+                "min": .number(1), "default": .number(4), "max": .number(24), "policy_max": .number(24),
+            ]),
+            "elevation_ttl_hours": .number(1),
+        ]))
+        let handler = RelayRequestHandler(gateway: gateway)
+        let response = await handler.handle(
+            AgentRequest(op: AgentOp.infisicalToken, args: ["ttl_seconds": .number(7_200)], reason: "two hours"),
+            from: peer
+        )
+        #expect(response.ok)
+        #expect(gateway.calls[1].args == .object(["ttl_hours": .number(2)]))
+    }
+
+    @Test func newRelayNormalizesLegacyHourRequestForNewGate() async {
+        let gateway = FakeGateway()
+        let response = await RelayRequestHandler(gateway: gateway).handle(
+            AgentRequest(op: AgentOp.infisicalToken, args: ["ttl_hours": .number(2)], reason: "legacy caller"),
+            from: peer
+        )
+        #expect(response.ok)
+        #expect(gateway.calls[1].args == .object(["ttl_seconds": .number(7_200)]))
+    }
+
+    @Test func newRelayRefusesUnrepresentableSecondsForOldGate() async {
+        let gateway = FakeGateway()
+        gateway.catalogResult = .success(.object(["ttl_hours": .object([:])]))
+        let handler = RelayRequestHandler(gateway: gateway)
+        let response = await handler.handle(
+            AgentRequest(op: AgentOp.kubernetesToken, args: ["ttl_seconds": .number(90)], reason: "short task"),
+            from: peer
+        )
+        #expect(!response.ok)
+        #expect(response.error?.code == AgentErrorCode.badRequest.rawValue)
+        #expect(response.error?.message.contains("whole-hour") == true)
+        #expect(gateway.calls.map(\.op) == [AgentOp.catalog])
+    }
+
+    @Test func relayNormalizesLegacyCatalogBoundsToSeconds() async {
+        let gateway = FakeGateway()
+        gateway.catalogResult = .success(.object([
+            "ttl_hours": .object([
+                "min": .number(1), "default": .number(4), "max": .number(24), "policy_max": .number(20),
+            ]),
+            "elevation_ttl_hours": .number(1),
+        ]))
+        let response = await RelayRequestHandler(gateway: gateway).handle(
+            AgentRequest(op: AgentOp.catalog, reason: "discover"),
+            from: peer
+        )
+        #expect(response.result == .object([
+            "ttl_seconds": .object([
+                "min": .number(3_600), "default": .number(14_400), "max": .number(86_400), "policy_max": .number(72_000),
+            ]),
+            "elevation_ttl_seconds": .number(3_600),
+        ]))
+    }
+
     @Test func pingReportsGateReachabilityLocally() async {
         let gateway = FakeGateway()
         gateway.ping = RelayPingInfo(gateName: "MacBook Pro", reachable: false)
@@ -121,7 +200,7 @@ struct RelayRequestHandlerTests {
 
     @Test func gateUnreachableReturnedAsWireError() async {
         let gateway = FakeGateway()
-        gateway.forwardResult = .failure(RelayForwardFailure(
+        gateway.catalogResult = .failure(RelayForwardFailure(
             code: .gateUnreachable,
             message: RelayClientCoordinator.unreachableMessage(gateName: "MacBook")
         ))

@@ -13,7 +13,7 @@ struct GitHubAppCheckStoreTests {
             appID: "948210",
             alias: "acme-ci-broker",
             atRestMode: .biometric,
-            keychainAccount: GitHubAppRecord.keychainAccount(for: appID, mode: .biometric),
+            keychainAccount: GitHubAppRecord.keychainAccount(for: appID),
             keyFingerprintSHA256: fingerprint,
             keyBits: 2048,
             keyImportedAt: Date(timeIntervalSince1970: 1_700_000_000)

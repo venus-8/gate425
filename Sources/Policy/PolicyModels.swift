@@ -26,17 +26,80 @@ enum PolicyPermissionLevel: String, Codable, Sendable, Comparable, CaseIterable 
 
 /// TTL ceiling, default, and elevation lifetime from the bundled policy (`grant`).
 struct PolicyGrantLimits: Codable, Sendable, Equatable {
-    let defaultTTLHours: Int
-    let maxTTLHours: Int
-    let elevationTTLHours: Int
-    /// Ceiling for the R2 aws-credential minutes window.
-    let maxR2TTLMinutes: Int
+    let defaultTTLSeconds: Int
+    let maxTTLSeconds: Int
+    let elevationTTLSeconds: Int
+    let maxR2TTLSeconds: Int
+
+    var defaultTTLHours: Int { Self.rounded(defaultTTLSeconds, by: 3_600) }
+    var maxTTLHours: Int { Self.rounded(maxTTLSeconds, by: 3_600) }
+    var elevationTTLHours: Int { Self.rounded(elevationTTLSeconds, by: 3_600) }
+    var maxR2TTLMinutes: Int { Self.rounded(maxR2TTLSeconds, by: 60) }
+
+    private static func rounded(_ value: Int, by unit: Int) -> Int {
+        guard value > 0 else { return 0 }
+        return value / unit + (value % unit == 0 ? 0 : 1)
+    }
 
     enum CodingKeys: String, CodingKey {
+        case defaultTTLSeconds = "default_ttl_seconds"
+        case maxTTLSeconds = "max_ttl_seconds"
+        case elevationTTLSeconds = "elevation_ttl_seconds"
+        case maxR2TTLSeconds = "max_r2_ttl_seconds"
         case defaultTTLHours = "default_ttl_hours"
         case maxTTLHours = "max_ttl_hours"
         case elevationTTLHours = "elevation_ttl_hours"
         case maxR2TTLMinutes = "max_r2_ttl_minutes"
+    }
+
+    init(defaultTTLSeconds: Int, maxTTLSeconds: Int, elevationTTLSeconds: Int, maxR2TTLSeconds: Int) {
+        self.defaultTTLSeconds = defaultTTLSeconds
+        self.maxTTLSeconds = maxTTLSeconds
+        self.elevationTTLSeconds = elevationTTLSeconds
+        self.maxR2TTLSeconds = maxR2TTLSeconds
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultTTLSeconds = try Self.seconds(
+            in: c, seconds: .defaultTTLSeconds, legacy: .defaultTTLHours, multiplier: 3_600
+        )
+        maxTTLSeconds = try Self.seconds(
+            in: c, seconds: .maxTTLSeconds, legacy: .maxTTLHours, multiplier: 3_600
+        )
+        elevationTTLSeconds = try Self.seconds(
+            in: c, seconds: .elevationTTLSeconds, legacy: .elevationTTLHours, multiplier: 3_600
+        )
+        maxR2TTLSeconds = try Self.seconds(
+            in: c, seconds: .maxR2TTLSeconds, legacy: .maxR2TTLMinutes, multiplier: 60
+        )
+    }
+
+    private static func seconds(
+        in container: KeyedDecodingContainer<CodingKeys>,
+        seconds: CodingKeys,
+        legacy: CodingKeys,
+        multiplier: Int
+    ) throws -> Int {
+        if let value = try container.decodeIfPresent(Int.self, forKey: seconds) { return value }
+        let value = try container.decode(Int.self, forKey: legacy)
+        let (converted, overflow) = value.multipliedReportingOverflow(by: multiplier)
+        guard !overflow else {
+            throw DecodingError.dataCorruptedError(
+                forKey: legacy,
+                in: container,
+                debugDescription: "Legacy duration overflows seconds."
+            )
+        }
+        return converted
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(defaultTTLSeconds, forKey: .defaultTTLSeconds)
+        try c.encode(maxTTLSeconds, forKey: .maxTTLSeconds)
+        try c.encode(elevationTTLSeconds, forKey: .elevationTTLSeconds)
+        try c.encode(maxR2TTLSeconds, forKey: .maxR2TTLSeconds)
     }
 }
 
@@ -60,10 +123,10 @@ struct PolicyDocument: Codable, Sendable, Equatable {
     static let denyAll = PolicyDocument(
         version: 2,
         grant: PolicyGrantLimits(
-            defaultTTLHours: 0,
-            maxTTLHours: 0,
-            elevationTTLHours: 0,
-            maxR2TTLMinutes: 0
+            defaultTTLSeconds: 0,
+            maxTTLSeconds: 0,
+            elevationTTLSeconds: 0,
+            maxR2TTLSeconds: 0
         ),
         normal: [:]
     )
@@ -74,7 +137,11 @@ struct PolicyAllowance: Sendable, Equatable {
     /// Repo names for the token. `["*"]` means owner-wide (request named no repo).
     let repositories: [String]
     let permissions: [String: PolicyPermissionLevel]
-    let ttlHours: Int
+    let ttlSeconds: Int
+    var ttlHours: Int {
+        guard ttlSeconds > 0 else { return 0 }
+        return ttlSeconds / 3_600 + (ttlSeconds % 3_600 == 0 ? 0 : 1)
+    }
     let tier: PolicyTier
 }
 

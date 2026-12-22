@@ -126,7 +126,6 @@ struct KVSettingsFormattingTests {
         #expect(AddSourceKind(filter: .github) == .github)
         #expect(AddSourceKind(filter: .infisical) == .infisical)
         #expect(AddSourceKind(filter: .aws) == .aws)
-        #expect(AddSourceKind(filter: .wallet) == .wallet)
     }
 
     @Test func checkLine() {

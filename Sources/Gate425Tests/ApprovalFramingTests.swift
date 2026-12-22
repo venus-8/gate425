@@ -1,21 +1,22 @@
 import XCTest
 @testable import Gate425
 
-/// Length-prefixed JSON envelopes between the Mac and the iPhone approver.
+/// Length-prefixed JSON envelopes between two Macs.
 final class ApprovalFramingTests: XCTestCase {
-    private func sampleRequest() -> ApprovalEnvelope {
-        var envelope = ApprovalEnvelope(type: .request)
-        envelope.requestID = UUID()
-        envelope.canonical = Data((0..<200).map { UInt8($0 & 0xFF) })
+    private func sampleRelayCall() -> ApprovalEnvelope {
+        var envelope = ApprovalEnvelope(type: .relayCall)
+        envelope.callID = UUID().uuidString
+        envelope.relayOp = "catalog"
+        envelope.relayArgs = Data((0..<200).map { UInt8($0 & 0xFF) })
         return envelope
     }
 
     func testRoundTripPreservesBinaryFields() throws {
-        let sent = sampleRequest()
+        let sent = sampleRelayCall()
         var decoder = ApprovalFraming.Decoder()
         let received = try decoder.append(ApprovalFraming.encode(sent))
         XCTAssertEqual(received, [sent])
-        XCTAssertEqual(received.first?.canonical, sent.canonical)
+        XCTAssertEqual(received.first?.relayArgs, sent.relayArgs)
     }
 
     func testPingAndPongRoundTrip() throws {
@@ -27,13 +28,13 @@ final class ApprovalFramingTests: XCTestCase {
     }
 
     func testFrameLengthIsBigEndianPrefix() throws {
-        let frame = try ApprovalFraming.encode(ApprovalEnvelope(type: .cancel))
+        let frame = try ApprovalFraming.encode(ApprovalEnvelope(type: .ping))
         let length = frame.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
         XCTAssertEqual(length, frame.count - 4)
     }
 
     func testByteAtATimeDelivery() throws {
-        let sent = sampleRequest()
+        let sent = sampleRelayCall()
         var decoder = ApprovalFraming.Decoder()
         var received: [ApprovalEnvelope] = []
         for byte in try ApprovalFraming.encode(sent) {
@@ -43,7 +44,7 @@ final class ApprovalFramingTests: XCTestCase {
     }
 
     func testTwoFramesInOneChunk() throws {
-        let first = sampleRequest()
+        let first = sampleRelayCall()
         let second = ApprovalEnvelope(type: .pong)
         var decoder = ApprovalFraming.Decoder()
         let received = try decoder.append(ApprovalFraming.encode(first) + ApprovalFraming.encode(second))
@@ -68,7 +69,7 @@ final class ApprovalFramingTests: XCTestCase {
     }
 
     func testUnsupportedVersionIsRejected() {
-        var envelope = ApprovalEnvelope(type: .cancel)
+        var envelope = ApprovalEnvelope(type: .ping)
         envelope.v = ApprovalEnvelope.currentVersion + 1
         var decoder = ApprovalFraming.Decoder()
         XCTAssertThrowsError(try decoder.append(ApprovalFraming.encode(envelope))) {
@@ -76,25 +77,26 @@ final class ApprovalFramingTests: XCTestCase {
         }
     }
 
-    func testVerdictMessageNeedsItsFieldsAndAKnownDecision() {
-        var verdict = ApprovalEnvelope(type: .verdict)
-        XCTAssertNil(verdict.verdictMessage)
-        verdict.requestID = UUID()
-        verdict.approverID = UUID()
-        verdict.decision = "maybe"
-        XCTAssertNil(verdict.verdictMessage)
-        verdict.decision = ApprovalEnvelope.decisionName(.approve)
-        XCTAssertEqual(verdict.verdictMessage?.decision, .approve)
-        XCTAssertNil(verdict.verdictMessage?.signature)
+    func testEnvelopeVersionTwoIsRequiredSinceTheAuthenticatedLink() throws {
+        // A version-1 peer could not finish the TLS-PSK handshake anyway; its frames
+        // are refused before any field is read.
+        var decoder = ApprovalFraming.Decoder()
+        let older = Data(#"{"v":1,"type":"attach"}"#.utf8)
+        var frame = withUnsafeBytes(of: UInt32(older.count).bigEndian) { Data($0) }
+        frame.append(older)
+        XCTAssertThrowsError(try decoder.append(frame)) {
+            XCTAssertEqual($0 as? ApprovalFraming.FramingError, .unsupportedVersion)
+        }
+        XCTAssertEqual(ApprovalEnvelope.currentVersion, 2)
     }
 
     func testMacMessageRoundTripsOnAPairFailureAndAnOlderMacOmitsIt() throws {
         var failure = SASPairingMessage.failure(.atCapacity).envelope
-        failure.macMessage = "3 iPhones are already paired."
+        failure.macMessage = "3 Macs are already paired."
         var decoder = ApprovalFraming.Decoder()
         let received = try decoder.append(ApprovalFraming.encode(failure))
         XCTAssertEqual(received, [failure])
-        XCTAssertEqual(received.first?.macMessage, "3 iPhones are already paired.")
+        XCTAssertEqual(received.first?.macMessage, "3 Macs are already paired.")
         XCTAssertEqual(SASPairingMessage(envelope: failure), .failure(.atCapacity), "the reason still decodes beside the text")
 
         // An older Mac never sends the field; the same decoder reads it as absent.

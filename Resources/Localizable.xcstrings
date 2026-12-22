@@ -1,22 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    " Approving from an iPhone is unavailable." : {
-
-    },
     "“%@” is paired." : {
 
     },
-    "%@ · %@ (TTL %@ h)" : {
+    "%@ · %@ (TTL %@ s)" : {
 
     },
-    "%@ · %@ (TTL %@ min)" : {
+    "%@ · %@ s login" : {
 
     },
-    "%@ · %@ h login" : {
-
-    },
-    "%@ · Policy ceiling %@ h" : {
+    "%@ · Policy ceiling %@ s" : {
 
     },
     "%@ / all repositories" : {
@@ -31,16 +25,7 @@
     "%@ GitHub Apps" : {
 
     },
-    "%@ h" : {
-
-    },
     "%@ Infisical" : {
-
-    },
-    "%@ iPhones are already paired. Remove one in Settings > iPhone to pair another." : {
-
-    },
-    "%@ iPhones are paired, the maximum." : {
 
     },
     "%@ keys (%@%@)" : {
@@ -50,9 +35,6 @@
 
     },
     "%@ Macs are paired, the maximum." : {
-
-    },
-    "%@ min" : {
 
     },
     "%@ R2" : {
@@ -88,18 +70,6 @@
     "%@: OK · 1 key" : {
 
     },
-    "%@h" : {
-
-    },
-    "%@h %@m" : {
-
-    },
-    "%@m" : {
-
-    },
-    "%@m %@s" : {
-
-    },
     "%@s" : {
 
     },
@@ -127,19 +97,25 @@
     "3. Token for Agent" : {
 
     },
+    "a keychain item is already here, listed again if it matches" : {
+
+    },
+    "A recovery key has %@ characters, this has %@." : {
+
+    },
     "a short-lived ServiceAccount token" : {
 
     },
     "a temporary AWS credential" : {
 
     },
+    "About" : {
+
+    },
     "Access key id" : {
 
     },
     "Add" : {
-
-    },
-    "Add a BIP-39 test wallet" : {
 
     },
     "Add a GitHub App" : {
@@ -181,19 +157,16 @@
     "Add Source…" : {
 
     },
-    "Add Test Wallet" : {
-
-    },
     "Add to ~/.cursor/mcp.json" : {
 
     },
-    "Add wallet…" : {
+    "Additional approved sources" : {
 
     },
     "Admin / Root" : {
 
     },
-    "Agents cannot raise Settings above the bundled signed policy ceiling (%@ h). Any MCP request asking for a longer TTL is clamped before biometry is prompted." : {
+    "Agents cannot raise Settings above the bundled signed policy ceiling (%@ s). Any MCP request asking for a longer TTL is clamped before biometry is prompted." : {
 
     },
     "Agents discover full MCP schemas automatically on connect." : {
@@ -206,6 +179,9 @@
 
     },
     "AI agents" : {
+
+    },
+    "AI agents can ask Gate425 for a token as a file, so it does not land in the chat." : {
 
     },
     "AKIA…" : {
@@ -235,13 +211,16 @@
     "All repositories of %@" : {
 
     },
-    "All three pairing tries were used. Choose Pair iPhone… to start again." : {
-
-    },
     "Allow elevated access with Touch ID" : {
 
     },
-    "Allowed lifetime (hours)" : {
+    "Allowed lifetime (seconds)" : {
+
+    },
+    "Allowed secrets (optional JSON)" : {
+
+    },
+    "Also approving" : {
 
     },
     "an access token of this machine identity" : {
@@ -254,9 +233,6 @@
 
     },
     "Another source already uses that name." : {
-
-    },
-    "Answer within %@ s." : {
 
     },
     "Answer within %@ s. Tries left: %@." : {
@@ -283,13 +259,10 @@
     "App ID or alias already in use. Choose a unique alias or rename the conflicting App." : {
 
     },
-    "Approve on Paired iPhone" : {
-
-    },
     "Approve or deny on %@." : {
 
     },
-    "Approve with Touch ID, or wait for phone checks." : {
+    "Approve with Touch ID." : {
 
     },
     "Approved by you" : {
@@ -308,31 +281,25 @@
     "Approved Via" : {
 
     },
-    "Approving opens a %@ h login for %@" : {
+    "Approving opens a %@ s login for %@" : {
 
     },
-    "Approving opens a %@ h login for this cluster" : {
+    "Approving opens a %@ s login for this cluster" : {
 
     },
-    "Approving opens a %@ h login for this identity" : {
+    "Approving opens a %@ s login for this identity" : {
 
     },
-    "Approving opens a %@ h login for this KV source" : {
+    "Approving opens a %@ s login for this KV source" : {
 
     },
-    "Approving opens a %@ h login for this wallet" : {
-
-    },
-    "Approving opens a %@ min login for this profile" : {
+    "Approving opens a %@ s login for this profile" : {
 
     },
     "Asks for" : {
 
     },
     "Assigned on import" : {
-
-    },
-    "At least one paired phone is reachable." : {
 
     },
     "Auth-provider plugins are not accepted. Import a client certificate or a token." : {
@@ -356,19 +323,34 @@
     "AWS" : {
 
     },
-    "AWS credential window (minutes)" : {
+    "AWS credential window (seconds)" : {
 
     },
-    "AWS minutes" : {
+    "AWS seconds" : {
 
     },
-    "AWS temporary credentials default to %@ min (1…%@). A live grant keeps the minutes shown at approval." : {
+    "AWS temporary credentials default to %@ s (1…%@). A live grant keeps the seconds shown at approval." : {
+
+    },
+    "Blank keeps the current allowed secrets." : {
+
+    },
+    "Blank uses the identity’s Infisical access." : {
 
     },
     "Cancel" : {
 
     },
+    "Cancelled. Nothing was changed." : {
+
+    },
+    "Cancelled. Nothing was exported." : {
+
+    },
     "Change avatar…" : {
+
+    },
+    "Change Folder…" : {
 
     },
     "Check" : {
@@ -386,9 +368,6 @@
     "Check KV secrets in gate425" : {
 
     },
-    "Check needs Touch ID; phone checks come later" : {
-
-    },
     "Check Report · %@" : {
 
     },
@@ -401,6 +380,18 @@
     "Checking…" : {
 
     },
+    "Choose" : {
+
+    },
+    "Choose a folder for token files" : {
+
+    },
+    "Choose a folder your AI agent can read." : {
+
+    },
+    "Choose a Gate425 backup" : {
+
+    },
     "Choose a kubeconfig file" : {
 
     },
@@ -411,6 +402,9 @@
 
     },
     "Choose File…" : {
+
+    },
+    "Choose Folder…" : {
 
     },
     "Choose Image…" : {
@@ -456,7 +450,7 @@
     "Clipboard has no kubeconfig text." : {
 
     },
-    "Codes Match" : {
+    "Close" : {
 
     },
     "Configured GitHub Apps" : {
@@ -504,10 +498,13 @@
     "Copied UID." : {
 
     },
+    "Copied. The clipboard is cleared in 60 s." : {
+
+    },
     "Copy" : {
 
     },
-    "Could not import this wallet. Use 12 or 24 English BIP-39 words and try again." : {
+    "Could not keep access to that folder." : {
 
     },
     "Could not read that file." : {
@@ -516,10 +513,7 @@
     "Could not remove this AWS profile." : {
 
     },
-    "Could not remove this test wallet." : {
-
-    },
-    "Could not rename this test wallet." : {
+    "Could not write the file: %@" : {
 
     },
     "Covers" : {
@@ -540,6 +534,9 @@
     "default permissions" : {
 
     },
+    "delivery=file writes short-lived tokens into gate425-tokens inside this folder. Expired files are deleted." : {
+
+    },
     "Denied" : {
 
     },
@@ -549,10 +546,13 @@
     "Deny Request" : {
 
     },
-    "Doesn't match" : {
+    "Discard" : {
 
     },
     "Doesn't Match" : {
+
+    },
+    "Done" : {
 
     },
     "e.g. acme-ci-broker" : {
@@ -595,6 +595,9 @@
         }
       }
     },
+    "Enable source group grants" : {
+
+    },
     "Encrypted PEM keys are not supported: export an unencrypted key." : {
 
     },
@@ -613,7 +616,7 @@
     "End Grant" : {
 
     },
-    "English BIP-39 only, 12 or 24 words, empty passphrase. The phrase is wiped from this field when the sheet closes and never returned to agents." : {
+    "Enter a JSON array with project_id, environment, secret_path, and secret_name." : {
 
     },
     "Enter an alias for this cluster." : {
@@ -628,7 +631,10 @@
     "Enter the Infisical client secret." : {
 
     },
-    "Environment secrets of this KV source, %@ h login" : {
+    "Enter the recovery key." : {
+
+    },
+    "Environment secrets of this KV source, %@ s login" : {
 
     },
     "Error" : {
@@ -647,6 +653,9 @@
     "Esc · ↩" : {
 
     },
+    "Every source key in one encrypted file, opened only with a recovery key shown at export." : {
+
+    },
     "Exec plugins are not accepted. Import a client certificate or a token." : {
 
     },
@@ -662,6 +671,18 @@
     "Expires prompt in %@ s · Auto-denies on timeout" : {
 
     },
+    "Export Backup" : {
+
+    },
+    "Export backup…" : {
+
+    },
+    "Export every source key into an encrypted backup" : {
+
+    },
+    "Export failed. Nothing was written." : {
+
+    },
     "Exposed MCP Tools (Read-Only)" : {
 
     },
@@ -669,9 +690,6 @@
 
     },
     "Extra permission requested from" : {
-
-    },
-    "Face ID required in PassSumo on your iPhone" : {
 
     },
     "Fail" : {
@@ -732,7 +750,7 @@
     "Gate425 · %@" : {
 
     },
-    "gate425 Settings" : {
+    "Gate425 needs a folder for those files. Inside the folder you choose, it keeps them in “gate425-tokens”." : {
 
     },
     "Generic MCP stdio entry" : {
@@ -777,7 +795,31 @@
     "Grok" : {
 
     },
-    "h" : {
+    "Hide" : {
+
+    },
+    "Hide saved value" : {
+
+    },
+    "Hide value" : {
+
+    },
+    "High risk" : {
+
+    },
+    "High-risk" : {
+
+    },
+    "High-risk grant duration (seconds)" : {
+
+    },
+    "High-risk seconds" : {
+
+    },
+    "High-risk secret" : {
+
+    },
+    "High-risk source" : {
 
     },
     "History" : {
@@ -816,19 +858,10 @@
     "Import Kubernetes cluster into gate425" : {
 
     },
-    "Import test wallet into gate425" : {
-
-    },
     "Import the App's private key again in Settings → GitHub Apps." : {
 
     },
     "import the GitHub App key into Gate425" : {
-
-    },
-    "Important" : {
-
-    },
-    "Important source" : {
 
     },
     "imported %@" : {
@@ -846,13 +879,16 @@
     "Importing…" : {
 
     },
-    "In Infisical, set this identity's Access Token TTL to 1 hour or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL." : {
-
-    },
-    "In PassSumo on the iPhone, choose this Mac." : {
+    "In Infisical, set this identity's Access Token TTL to 3600 seconds or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL." : {
 
     },
     "In relay mode this Mac forwards agent requests to a paired Mac that holds the vault." : {
+
+    },
+    "In this backup (%@)" : {
+
+    },
+    "In this file (%@)" : {
 
     },
     "Infisical" : {
@@ -879,16 +915,7 @@
     "Install the App on at least one account or org on GitHub." : {
 
     },
-    "iPhone" : {
-
-    },
-    "iPhone: None paired" : {
-
-    },
-    "iPhone: Reachable" : {
-
-    },
-    "iPhone: Unreachable" : {
+    "It could not be written." : {
 
     },
     "Its access key is deleted from this Mac. Live grants end." : {
@@ -901,9 +928,6 @@
 
     },
     "Its kubeconfig credential is deleted from this Mac. Live grants end." : {
-
-    },
-    "Its recovery phrase is deleted from this Mac. Live grants end." : {
 
     },
     "Its sealed secrets are deleted from this Mac." : {
@@ -942,7 +966,16 @@
     "KV" : {
 
     },
+    "Label" : {
+
+    },
+    "Label %@" : {
+
+    },
     "Last request %@ ago" : {
+
+    },
+    "Later" : {
 
     },
     "Leave empty to keep the stored secret" : {
@@ -951,25 +984,25 @@
     "Leave empty to keep the stored token" : {
 
     },
-    "let %@ get a Kubernetes token for %@ for %@ h" : {
+    "let %@ get a Kubernetes token for %@ for %@ s" : {
 
     },
-    "let %@ get an AWS credential for %@ for %@ min" : {
+    "let %@ get an AWS credential for %@ for %@ s" : {
 
     },
-    "let %@ get an Infisical token for %@ for %@ h" : {
+    "let %@ get an Infisical token for %@ for %@ s" : {
 
     },
-    "let %@ get GitHub tokens for %@ for %@ h (this request: %@; %@)" : {
+    "let %@ get GitHub tokens for %@ for %@ s (this request: %@; %@)" : {
 
     },
-    "let %@ read environment secrets from %@ for %@ h" : {
-
-    },
-    "let %@ use test wallet %@ for %@ h" : {
+    "let %@ read environment secrets from %@ for %@ s" : {
 
     },
     "List installations" : {
+
+    },
+    "listed here without its key, the key will be restored" : {
 
     },
     "Listing namespaces and ServiceAccounts…" : {
@@ -1015,16 +1048,22 @@
     "macOS rejected this key." : {
 
     },
+    "Made %@. Nothing already on this Mac is overwritten." : {
+
+    },
+    "Manage…" : {
+
+    },
     "Master config only mints short-lived tokens for this ServiceAccount. Its RBAC is the agent's ceiling." : {
 
     },
     "Match" : {
 
     },
-    "Maximum %@ paired phones. Unpairing a device immediately revokes its ability to unseal keys." : {
+    "Maximum group members" : {
 
     },
-    "Maximum hours" : {
+    "Maximum seconds" : {
 
     },
     "MCP" : {
@@ -1039,13 +1078,10 @@
     "Menu Bar" : {
 
     },
-    "min" : {
-
-    },
     "Min and max grant duration an agent may request" : {
 
     },
-    "Minimum hours" : {
+    "Minimum seconds" : {
 
     },
     "Mint + revoke metadata-only token" : {
@@ -1069,10 +1105,13 @@
     "Namespaces could not be listed on the cluster." : {
 
     },
-    "Needs re-pairing." : {
+    "New field" : {
 
     },
-    "New field" : {
+    "New groups allow up to 10 sources by default. Groups cannot mix ordinary and high-risk sources." : {
+
+    },
+    "New label…" : {
 
     },
     "Next page" : {
@@ -1093,6 +1132,9 @@
     "No AWS profiles in this filter." : {
 
     },
+    "No folder chosen" : {
+
+    },
     "No GitHub Apps in this filter." : {
 
     },
@@ -1109,6 +1151,9 @@
 
     },
     "No key imported." : {
+
+    },
+    "no key stored on this Mac" : {
 
     },
     "No Kubernetes clusters in this filter." : {
@@ -1132,12 +1177,6 @@
     "No Mac uses this gate" : {
 
     },
-    "No paired iPhone can hold the key: pair your iPhone again." : {
-
-    },
-    "No paired phone is reachable. Open PassSumo on it." : {
-
-    },
     "No parameters" : {
 
     },
@@ -1159,16 +1198,7 @@
     "No sources yet." : {
 
     },
-    "No test wallets in this filter." : {
-
-    },
-    "No test wallets yet. Add one with a 12 or 24 word English recovery phrase." : {
-
-    },
     "No token values shown" : {
-
-    },
-    "None paired yet." : {
 
     },
     "Not a PNG, JPEG, GIF or WebP image under 256 KB." : {
@@ -1177,10 +1207,16 @@
     "Not in /Applications: install Gate425 there first" : {
 
     },
+    "Not in this backup" : {
+
+    },
     "not installed anywhere" : {
 
     },
     "Not loaded" : {
+
+    },
+    "Not offered: a source changed risk." : {
 
     },
     "Not paired" : {
@@ -1189,7 +1225,16 @@
     "Not paired with a gate" : {
 
     },
-    "On the iPhone open PassSumo → approver → pair with a Mac." : {
+    "Not restored" : {
+
+    },
+    "not restored, a source in it has another risk level" : {
+
+    },
+    "not restored, it has %@ sources and the limit is %@" : {
+
+    },
+    "Nothing was exported: the key of %@ cannot be read. Remove or import that source again, then export." : {
 
     },
     "On the other Mac open Gate425 → Settings → Gate → Pair with gate…" : {
@@ -1198,13 +1243,10 @@
     "On the other Mac, choose Pair with gate… and select this Mac." : {
 
     },
-    "On your iPhone, approve only if it shows" : {
-
-    },
-    "Only one App can be approved through the iPhone for now." : {
-
-    },
     "Only RSA private keys are supported." : {
+
+    },
+    "Open" : {
 
     },
     "Open AWS profile for editing in gate425" : {
@@ -1229,9 +1271,6 @@
     "Open KV secrets for editing in gate425" : {
 
     },
-    "Open PassSumo on your iPhone and confirm both devices display this exact verification code before continuing." : {
-
-    },
     "Open Settings…" : {
 
     },
@@ -1247,10 +1286,16 @@
     "Optional. Skip if this App has no avatar." : {
 
     },
+    "Ordinary" : {
+
+    },
     "Organization slug" : {
 
     },
     "Organization slug (optional)" : {
+
+    },
+    "Own timer for high-risk sources, %@…%@ s, never longer than an ordinary grant" : {
 
     },
     "Owner" : {
@@ -1266,16 +1311,10 @@
     "Page %@ of %@" : {
 
     },
-    "Pair iPhone…" : {
-
-    },
     "Pair Mac" : {
 
     },
     "Pair Mac…" : {
-
-    },
-    "Pair New iPhone" : {
 
     },
     "Pair with gate…" : {
@@ -1287,16 +1326,7 @@
     "Paired %@" : {
 
     },
-    "Paired iPhones (%@ of %@)" : {
-
-    },
     "Paired with %@." : {
-
-    },
-    "Pairing ended: the numbers were not compared in time. The try is used." : {
-
-    },
-    "Pairing ended: the other device runs a different version of PassSumo. Update PassSumo on both." : {
 
     },
     "Pairing ended: the other device says the numbers do not match." : {
@@ -1308,7 +1338,7 @@
     "Pairing with %@" : {
 
     },
-    "Parent keys stay in the keychain. An agent receives one only for the Touch ID grant." : {
+    "Parent keys stay in the keychain; a copy leaves only in an encrypted backup you make. An agent receives one only for the Touch ID grant." : {
 
     },
     "Pass" : {
@@ -1329,7 +1359,7 @@
     "Permissions" : {
 
     },
-    "Policy ceiling %@ h; default request TTL %@ h clamped to this range." : {
+    "Policy ceiling %@ s; default request TTL %@ s clamped to this range." : {
 
     },
     "Previous page" : {
@@ -1359,7 +1389,7 @@
     "Recent requests" : {
 
     },
-    "Recovery phrase (12 or 24 words)" : {
+    "Recovery key" : {
 
     },
     "Relay" : {
@@ -1432,12 +1462,6 @@
     "Rename Kubernetes cluster in gate425" : {
 
     },
-    "Rename test wallet" : {
-
-    },
-    "Rename test wallet in gate425" : {
-
-    },
     "Renamed to %@." : {
 
     },
@@ -1471,16 +1495,52 @@
     "Requested by %@ (%@)" : {
 
     },
+    "Requested Infisical secrets" : {
+
+    },
     "Requests beyond this ask you again." : {
 
     },
     "required" : {
 
     },
+    "Requires explicit approval" : {
+
+    },
+    "Restore" : {
+
+    },
+    "Restore from Backup" : {
+
+    },
+    "Restore from backup…" : {
+
+    },
+    "Restore sources from a backup into gate425" : {
+
+    },
+    "Restored (%@)" : {
+
+    },
     "Restricted · SA Token" : {
 
     },
+    "Reveal saved Infisical client secret" : {
+
+    },
+    "Reveal saved value" : {
+
+    },
+    "Reveal secret" : {
+
+    },
+    "Review this source carefully before approving access." : {
+
+    },
     "Revoke test token" : {
+
+    },
+    "Risk" : {
 
     },
     "RSA %@" : {
@@ -1495,10 +1555,28 @@
     "Run once in Terminal. Also loads MCP servers from ~/.claude.json ([compat.claude])." : {
 
     },
+    "s" : {
+
+    },
     "Save" : {
 
     },
+    "Save backup file…" : {
+
+    },
+    "Save label" : {
+
+    },
+    "Save the encrypted backup" : {
+
+    },
     "Saved %@." : {
+
+    },
+    "Saved client secret" : {
+
+    },
+    "Saved to %@" : {
 
     },
     "Saving…" : {
@@ -1575,13 +1653,16 @@
     "SHA256:%@" : {
 
     },
-    "Short Authentication String" : {
-
-    },
     "Show in Dock" : {
 
     },
+    "Show value" : {
+
+    },
     "Shown only here. Leave empty for “App %@”." : {
+
+    },
+    "Shown only now; Gate425 does not keep it. Keep it apart from the backup file, for example in your password manager. Without it the backup cannot be opened; with both, anyone has every key." : {
 
     },
     "Sign RS256 JWT with sealed key" : {
@@ -1593,10 +1674,28 @@
     "Skip" : {
 
     },
-    "Sources" : {
+    "Skipped" : {
 
     },
-    "Store the GitHub App key (App ID %@) sealed so that only a paired iPhone opens it, after Face ID." : {
+    "skipped, already on this Mac" : {
+
+    },
+    "skipped, already on this Mac (if it no longer opens, remove it and restore again)" : {
+
+    },
+    "skipped, another source here uses this name" : {
+
+    },
+    "skipped, its keychain item cannot be read, left as it is" : {
+
+    },
+    "skipped, the keychain holds a different item for it, left as it is" : {
+
+    },
+    "Source labels" : {
+
+    },
+    "Sources" : {
 
     },
     "Target cluster" : {
@@ -1608,16 +1707,7 @@
     "Target profile" : {
 
     },
-    "Target wallet" : {
-
-    },
     "test token revoked" : {
-
-    },
-    "Test Wallets" : {
-
-    },
-    "test-wallet send and address" : {
 
     },
     "That App is not in the list." : {
@@ -1630,6 +1720,9 @@
 
     },
     "That cluster server URL is not valid." : {
+
+    },
+    "That file is not a Gate425 backup." : {
 
     },
     "That file is not a PEM private key." : {
@@ -1680,10 +1773,13 @@
     "The AWS profile could not be read or written." : {
 
     },
+    "The backup is damaged. Nothing was changed." : {
+
+    },
     "The certificate-authority file could not be read." : {
 
     },
-    "The change could not be saved to the keychain." : {
+    "The chosen folder is unavailable" : {
 
     },
     "The client certificate could not be installed for the namespace list." : {
@@ -1770,10 +1866,7 @@
     "The imported credential is forbidden to mint tokens for that ServiceAccount." : {
 
     },
-    "The imported kubeconfig never leaves this Mac. Agents receive a short-lived ServiceAccount token under a Touch ID grant." : {
-
-    },
-    "The key could not be sealed for your iPhone." : {
+    "The imported kubeconfig leaves this Mac only in an encrypted backup you make. Agents receive a short-lived ServiceAccount token under a Touch ID grant." : {
 
     },
     "The key could not sign." : {
@@ -1788,25 +1881,19 @@
     "The key stays as it is and live grants keep running." : {
 
     },
+    "The keychain refused it (status %@)." : {
+
+    },
     "The KV secrets could not be read or written." : {
 
     },
-    "The other device disconnected during pairing. No try was used." : {
-
-    },
-    "The other device disconnected during pairing. The try is used." : {
+    "The largest label has %@ sources, so the limit cannot go lower." : {
 
     },
     "The pairing attempt failed." : {
 
     },
-    "The pairing could not be saved to the keychain." : {
-
-    },
     "The pairing window closed. Choose Pair Mac… to start again." : {
-
-    },
-    "The pairing window expired. Choose Pair iPhone… to start again." : {
 
     },
     "The pairing window expired. Choose Pair Mac… to start again." : {
@@ -1815,16 +1902,25 @@
     "The profile name is empty." : {
 
     },
-    "The recovery phrase stays in the keychain. Agents get addresses and send native coin under a Touch ID login; the phrase is never returned." : {
+    "The recovery key does not open this file: it belongs to another backup, or the file is damaged. Nothing was changed." : {
 
     },
     "The secret access key is empty." : {
+
+    },
+    "The source code is open." : {
+
+    },
+    "the stored key is damaged" : {
 
     },
     "The test token was minted; revoke it on GitHub if it is still listed." : {
 
     },
     "There is no agent ServiceAccount yet outside system namespaces." : {
+
+    },
+    "There is nothing to back up." : {
 
     },
     "this App" : {
@@ -1836,16 +1932,16 @@
     "This app run only" : {
 
     },
-    "This approval cannot open the key as it is stored on this Mac: import the key again." : {
-
-    },
-    "This approval cannot open the key as it is stored on this Mac." : {
+    "This backup was made by a newer version of Gate425." : {
 
     },
     "This build cannot use the keychain (missing entitlement)." : {
 
     },
     "This build cannot use the keychain: run a signed build." : {
+
+    },
+    "This build cannot use the keychain." : {
 
     },
     "this cluster" : {
@@ -1869,13 +1965,13 @@
     "This Mac has no Touch ID available." : {
 
     },
-    "This Mac has no Touch ID: pair your iPhone first" : {
-
-    },
     "This Mac has no Touch ID." : {
 
     },
     "This Mac holds keys" : {
+
+    },
+    "This Mac is a relay client and holds no keys. Export and restore on the gate Mac." : {
 
     },
     "This Mac is offline; namespaces could not be listed." : {
@@ -1885,9 +1981,6 @@
 
     },
     "this profile" : {
-
-    },
-    "this wallet" : {
 
     },
     "Timed out" : {
@@ -1909,6 +2002,12 @@
     "today, %@" : {
 
     },
+    "Token files" : {
+
+    },
+    "Token Folder" : {
+
+    },
     "Token reused from cache" : {
       "localizations" : {
         "en" : {
@@ -1925,13 +2024,10 @@
     "Touch ID" : {
 
     },
-    "Touch ID / paired iPhone will seal this key in hardware. Gate425 never displays or exports PEM material." : {
-
-    },
-    "Touch ID / paired iPhone will seal this kubeconfig in hardware. Gate425 never displays or exports raw credentials." : {
-
-    },
     "Touch ID authorization failed." : {
+
+    },
+    "Touch ID did not open the keychain item." : {
 
     },
     "Touch ID listening — rest finger to approve" : {
@@ -1949,6 +2045,9 @@
     "Touch ID seals this access key on this Mac. Agents get a temporary credential only through gate425 under a Touch ID grant." : {
 
     },
+    "Touch ID seals this identity in the keychain. Reveal the saved client secret later with a separate Touch ID confirmation." : {
+
+    },
     "Touch ID was cancelled." : {
 
     },
@@ -1961,10 +2060,10 @@
     "Touch ID will confirm the new name. The kubeconfig credential stays as it is and live grants keep running." : {
 
     },
-    "Touch ID will confirm the new name. The recovery phrase stays as it is and live grants keep running." : {
+    "Touch ID will seal this key in hardware. Gate425 never displays PEM material; it leaves this Mac only in an encrypted backup you make." : {
 
     },
-    "Touch ID will seal this identity in the keychain. Gate425 never displays or exports the client secret." : {
+    "Touch ID will seal this kubeconfig in hardware. Gate425 never displays raw credentials; they leave this Mac only in an encrypted backup you make." : {
 
     },
     "Touch ID: Available" : {
@@ -1982,7 +2081,10 @@
     "Try again" : {
 
     },
-    "TTL %@ h" : {
+    "Typo in the recovery key: it never contains \"%@\" (only A–Z and 2–7)." : {
+
+    },
+    "Typo in the recovery key: its checksum does not match." : {
 
     },
     "UID" : {
@@ -2022,10 +2124,7 @@
     "Unreachable" : {
 
     },
-    "Unseals key and opens %@ h login for %@." : {
-
-    },
-    "Unseals key and opens %@ min login for %@." : {
+    "Unseals key and opens %@ s login for %@." : {
 
     },
     "Until %@:%@" : {
@@ -2038,9 +2137,6 @@
 
     },
     "Up to" : {
-
-    },
-    "Update PassSumo on this iPhone." : {
 
     },
     "Use either a client certificate or a token, not both." : {
@@ -2067,13 +2163,10 @@
     "Verified: %@/%@ exists and accepts TokenRequest." : {
 
     },
+    "Version %@ (build %@)" : {
+
+    },
     "via %@" : {
-
-    },
-    "Waiting for iPhone…" : {
-
-    },
-    "Waiting for the iPhone…" : {
 
     },
     "Waiting for the other Mac…" : {
@@ -2085,10 +2178,10 @@
     "Waiting for Touch ID to read the sealed values…" : {
 
     },
-    "Waiting on %@ (%@)" : {
+    "Waiting for Touch ID…" : {
 
     },
-    "Wallet" : {
+    "Waiting on %@ (%@)" : {
 
     },
     "What approving grants" : {
@@ -2100,6 +2193,9 @@
     "Where to find the App ID" : {
 
     },
+    "While Gate425 is running, it deletes token files that have expired." : {
+
+    },
     "Who you are in this config" : {
 
     },
@@ -2109,13 +2205,10 @@
     "Why this request is flagged as elevated" : {
 
     },
-    "Your iPhone did not answer in time." : {
+    "will be restored" : {
 
     },
-    "Your iPhone holds too many sealed secrets for this Mac." : {
-
-    },
-    "Your iPhone is not connected: open PassSumo on it and try again." : {
+    "You can do this later in Settings › MCP." : {
 
     }
   },

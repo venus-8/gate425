@@ -15,6 +15,8 @@ final class HistoryAuditSink: AuditSink, @unchecked Sendable {
             await store.insert(record)
         }
     }
+
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent) {}
 }
 
 /// Runs several `AuditSink`s for one record. Used at the composition root so the broker still
@@ -25,6 +27,12 @@ struct FanoutAuditSink: AuditSink {
     func record(_ record: AuditRecord) {
         for sink in sinks {
             sink.record(record)
+        }
+    }
+
+    func recordSourceGroupGrant(_ event: SourceGroupGrantAuditEvent) {
+        for sink in sinks {
+            sink.recordSourceGroupGrant(event)
         }
     }
 }

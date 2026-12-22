@@ -3,7 +3,7 @@ import XCTest
 @testable import Gate425
 
 /// The TLS-PSK session parameters over a real loopback handshake, no Bonjour: the
-/// right key connects and the Mac reads the phone's approver ID back as the server name; an
+/// right key connects and the Mac reads the client's peer ID back as the server name; an
 /// identity the Mac does not hold, or a known identity with the wrong key, never completes the
 /// handshake. The same three facts were verified on hardware; this
 /// keeps them true for this app's parameters.
@@ -65,7 +65,7 @@ final class ApprovalTLSTests: XCTestCase {
     private func clientConnects(port: NWEndpoint.Port, approverID: UUID, trustKey: Data) -> Bool {
         let connection = NWConnection(
             to: .hostPort(host: "127.0.0.1", port: port),
-            using: ApprovalTLS.phoneParameters(approverID: approverID, trustKey: trustKey)
+            using: ApprovalTLS.sessionClientParameters(approverID: approverID, trustKey: trustKey)
         )
         let settled = expectation(description: "client settled")
         let outcome = Box<Bool?>(nil)
@@ -92,7 +92,7 @@ final class ApprovalTLSTests: XCTestCase {
         return outcome.value ?? false
     }
 
-    func testThePairedKeyConnectsAndTheMacReadsTheApproverIDAsServerName() throws {
+    func testThePairedKeyConnectsAndTheMacReadsThePeerIDAsServerName() throws {
         let approverID = UUID()
         let key = Data(repeating: 0x42, count: 32)
         let serverSide = expectation(description: "Mac side ready")
@@ -120,7 +120,7 @@ final class ApprovalTLSTests: XCTestCase {
         wait(for: [serverSide], timeout: 1)
     }
 
-    func testARemovedPhoneIsRefusedByTheLiveIndexBeforeAnyRebuild() throws {
+    func testARemovedPeerIsRefusedByTheLiveIndexBeforeAnyRebuild() throws {
         let approverID = UUID()
         let key = Data(repeating: 0x42, count: 32)
         let index = ApprovalPairedKeyIndex()
@@ -155,7 +155,7 @@ final class ApprovalTLSTests: XCTestCase {
 
     func testOutgoingParametersAreNotLimitedToTheLocalLink() {
         XCTAssertFalse(ApprovalTLS.pairingParameters().acceptLocalOnly)
-        XCTAssertFalse(ApprovalTLS.phoneParameters(approverID: UUID(), trustKey: Data(repeating: 0x42, count: 32)).acceptLocalOnly)
+        XCTAssertFalse(ApprovalTLS.sessionClientParameters(approverID: UUID(), trustKey: Data(repeating: 0x42, count: 32)).acceptLocalOnly)
     }
 
     /// The flag must not cut off a same-host peer: the pairing listener still takes a loopback TCP connection.

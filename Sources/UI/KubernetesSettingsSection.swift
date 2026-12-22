@@ -165,7 +165,7 @@ struct KubernetesSettingsContent: View {
                 }
             }
 
-            Text("The imported kubeconfig never leaves this Mac. Agents receive a short-lived ServiceAccount token under a Touch ID grant.")
+            Text("The imported kubeconfig leaves this Mac only in an encrypted backup you make. Agents receive a short-lived ServiceAccount token under a Touch ID grant.")
                 .font(Theme.Typography.bodySM)
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
                 .padding(.horizontal, Theme.Spacing.gutterXS)
@@ -371,6 +371,10 @@ enum KubernetesRootTokenTargetUI: Equatable {
 /// No AppDelegate — kubeconfig body never enters this view. No free-text Namespace/SA.
 /// Title and Cancel / Seal & Import stay put; middle scrolls when `scrolls` is true.
 struct ImportKubernetesClusterSheetContent: View {
+    private static var sealNotice: String {
+        String(localized: "Touch ID will seal this kubeconfig in hardware. Gate425 never displays raw credentials; they leave this Mac only in an encrypted backup you make.")
+    }
+
     let title: String
     let kubeconfigStatusLine: String?
     let parsedServer: String?
@@ -397,6 +401,8 @@ struct ImportKubernetesClusterSheetContent: View {
     let onImport: () -> Void
     /// `false` for ImageRenderer snapshots (ScrollView lays out empty there).
     var scrolls: Bool = true
+    /// The "High-risk secret" row; nil hides it (render fixtures).
+    var highRisk: Binding<Bool>? = nil
     @State private var sheetHeightCap = Theme.Layout.kubernetesImportSheetHeight
 
     var body: some View {
@@ -492,11 +498,15 @@ struct ImportKubernetesClusterSheetContent: View {
                     .foregroundStyle(Theme.Colors.warning)
             }
 
+            if let highRisk {
+                HighRiskSourceField(isOn: highRisk)
+            }
+
             HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
                 Image(systemName: "touchid")
                     .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
                     .foregroundStyle(Theme.Colors.primary)
-                Text("Touch ID / paired iPhone will seal this kubeconfig in hardware. Gate425 never displays or exports raw credentials.")
+                Text(Self.sealNotice)
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
@@ -989,6 +999,7 @@ struct ImportKubernetesClusterSheet: View {
     @State private var serviceAccount: String
     @State private var alias: String
     @State private var isImporting = false
+    @State private var highRisk = false
     @State private var parsedServer: String?
     @State private var parsedIdentity: String?
     @State private var identityModePill: String?
@@ -1043,9 +1054,13 @@ struct ImportKubernetesClusterSheet: View {
                 clearSensitiveFields()
                 dismiss()
             },
-            onImport: { Task { await runImport() } }
+            onImport: { Task { await runImport() } },
+            highRisk: $highRisk
         )
         .onDisappear(perform: clearSensitiveFields)
+        .task {
+            if let replacing { highRisk = await appDelegate.isHighRisk(replacing.id) }
+        }
     }
 
     private var contextSelection: Binding<String> {
@@ -1390,6 +1405,7 @@ struct ImportKubernetesClusterSheet: View {
                 replacing: replacing?.id
             )
             clearSensitiveFields()
+            await appDelegate.setHighRisk(record.id, highRisk)
             onImported(record)
             dismiss()
         } catch {

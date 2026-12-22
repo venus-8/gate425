@@ -8,8 +8,6 @@ protocol BrokerKeySource: Sendable {
     var isKeyLoaded: Bool { get async }
     /// Consumes `authorization` (the vault invalidates it on return).
     func load(authorization: VaultAuthorization) async throws
-    /// Consumes `phoneKey`, the K a phone released (the vault zeroes it on return).
-    func load(phoneKey: SecretBytes) async throws
     func drop() async
 }
 
@@ -73,6 +71,7 @@ extension GitHubTokenMinting {
 /// UserDefaults `displayHost`.
 protocol InfisicalGrantMinting: Sendable {
     var apiHost: InfisicalHost { get }
+    var allowedSecrets: Set<InfisicalSecretLocation>? { get }
     func token() async throws -> InfisicalAccessToken
     func endGrant() async
 }
@@ -101,24 +100,6 @@ protocol R2GrantMinting: Sendable {
 }
 
 extension R2CredentialMinter: R2GrantMinting {}
-
-/// Per-grant EVM wallet operations. Phrase wiped on `endGrant`.
-protocol WalletGrantMinting: Sendable {
-    func address(accountIndex: Int) async throws -> String
-    func send(
-        to: String,
-        valueWei: String,
-        rpcURL: String,
-        accountIndex: Int,
-        queue: WalletSendQueue,
-        submit: WalletSubmit
-    ) async throws -> WalletSendResult
-    func endGrant() async
-}
-
-#if !GATE425_STORE
-extension WalletMinter: WalletGrantMinting {}
-#endif
 
 extension GitHubProvider: GitHubTokenMinting {
     func listAccessibleRepositories(

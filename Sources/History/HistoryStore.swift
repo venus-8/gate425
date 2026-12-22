@@ -12,8 +12,8 @@ actor HistoryStore {
     /// `PRAGMA user_version` for the schema in this binary. v2 adds nullable `host`.
     /// v3 adds `provider`, default `github` so rows written before v3 stay GitHub.
     /// v4 adds `outcome` / `error_code` and nullable `grant_id` for refusals.
-    /// v5 adds nullable `wallet_operation` for wallet history.
-    static let schemaVersion: Int32 = 5
+    /// v6 adds nullable `infisical_locations` for named secret reads.
+    static let schemaVersion: Int32 = 6
 
     private let fileURL: URL
     private let clock: any HistoryClock
@@ -97,6 +97,7 @@ actor HistoryStore {
         let expiresAt = at + Self.retentionSeconds
         let repositoriesJSON: String
         let permissionsJSON: String
+        let locationsJSON: String?
         do {
             // A KV row has no repositories or permissions: the schema's two JSON columns
             // carry the requested key names and the source uid. Names only, never a value.
@@ -107,6 +108,7 @@ actor HistoryStore {
                 repositoriesJSON = try Self.encodeJSON(record.repositories)
                 permissionsJSON = try Self.encodeJSON(record.permissions)
             }
+            locationsJSON = record.infisicalLocations.isEmpty ? nil : try Self.encodeJSON(record.infisicalLocations)
         } catch {
             Self.logger.error("history insert: encode failed: \(error.localizedDescription, privacy: .public)")
             return
@@ -116,7 +118,8 @@ actor HistoryStore {
             INSERT INTO events (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code,
+                infisical_locations
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var statement: OpaquePointer?
@@ -159,7 +162,7 @@ actor HistoryStore {
         bindText(statement, 18, record.provider.rawValue)
         bindText(statement, 19, HistoryOutcome.served.rawValue)
         sqlite3_bind_null(statement, 20)
-        bindWalletOperation(statement, 21, record.walletOperation)
+        bindOptionalText(statement, 21, locationsJSON)
 
         let step = sqlite3_step(statement)
         if step != SQLITE_DONE {
@@ -177,9 +180,11 @@ actor HistoryStore {
         let expiresAt = at + Self.retentionSeconds
         let repositoriesJSON: String
         let permissionsJSON: String
+        let locationsJSON: String?
         do {
             repositoriesJSON = try Self.encodeJSON(record.repositories)
             permissionsJSON = try Self.encodeJSON(record.permissions)
+            locationsJSON = record.infisicalLocations.isEmpty ? nil : try Self.encodeJSON(record.infisicalLocations)
         } catch {
             Self.logger.error("history insertRefusal: encode failed: \(error.localizedDescription, privacy: .public)")
             return
@@ -189,7 +194,8 @@ actor HistoryStore {
             INSERT INTO events (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code,
+                infisical_locations
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var statement: OpaquePointer?
@@ -241,7 +247,7 @@ actor HistoryStore {
         } else {
             sqlite3_bind_null(statement, 20)
         }
-        bindWalletOperation(statement, 21, record.walletOperation)
+        bindOptionalText(statement, 21, locationsJSON)
 
         let step = sqlite3_step(statement)
         if step != SQLITE_DONE {
@@ -281,8 +287,9 @@ actor HistoryStore {
             SELECT at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                    owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
                    token_fingerprint, cached, host, relay_name, provider, outcome, error_code,
-                   wallet_operation
+                   infisical_locations
             FROM events
+            WHERE provider IN (\(Self.knownProviderList))
             ORDER BY at DESC, rowid DESC;
             """
         var statement: OpaquePointer?
@@ -314,7 +321,7 @@ actor HistoryStore {
            columnExists("provider"),
            columnExists("outcome"),
            columnExists("error_code"),
-           columnExists("wallet_operation"),
+           columnExists("infisical_locations"),
            !grantIDIsNotNull() {
             return true
         }
@@ -344,7 +351,7 @@ actor HistoryStore {
                 provider TEXT NOT NULL DEFAULT 'github',
                 outcome TEXT NOT NULL DEFAULT 'served',
                 error_code TEXT,
-                wallet_operation TEXT
+                infisical_locations TEXT
             );
             CREATE INDEX IF NOT EXISTS events_expires_at ON events(expires_at);
             """
@@ -382,8 +389,8 @@ actor HistoryStore {
                 return false
             }
         }
-        if !columnExists("wallet_operation") {
-            guard exec("ALTER TABLE events ADD COLUMN wallet_operation TEXT;") else {
+        if !columnExists("infisical_locations") {
+            guard exec("ALTER TABLE events ADD COLUMN infisical_locations TEXT;") else {
                 _ = exec("ROLLBACK;")
                 return false
             }
@@ -405,6 +412,12 @@ actor HistoryStore {
         }
         return true
     }
+
+    /// Rows of any other provider (a removed one, or one a newer build wrote) stay in the file:
+    /// history is an audit record, so they are hidden at read time and never deleted.
+    private static let knownProviderList = AuditProvider.allCases
+        .map { "'\($0.rawValue)'" }
+        .joined(separator: ", ")
 
     /// Whether `events` has a column named `name` (`PRAGMA table_info`).
     private func columnExists(_ name: String) -> Bool {
@@ -464,7 +477,7 @@ actor HistoryStore {
                 provider TEXT NOT NULL DEFAULT 'github',
                 outcome TEXT NOT NULL DEFAULT 'served',
                 error_code TEXT,
-                wallet_operation TEXT
+                infisical_locations TEXT
             );
             """
         guard exec(createNew) else { return false }
@@ -472,13 +485,14 @@ actor HistoryStore {
             INSERT INTO events_new (
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
-                token_fingerprint, cached, host, relay_name, provider, outcome, error_code, wallet_operation
+                token_fingerprint, cached, host, relay_name, provider, outcome, error_code,
+                infisical_locations
             )
             SELECT
                 at, expires_at, client_product, client_name, agent_pid, process_chain, reason,
                 owner, repositories, permissions, grant_id, authorized_now, token_expires_at,
                 token_fingerprint, cached, host, relay_name, provider,
-                COALESCE(outcome, 'served'), error_code, wallet_operation
+                COALESCE(outcome, 'served'), error_code, infisical_locations
             FROM events;
             """
         guard exec(copy) else { return false }
@@ -534,9 +548,9 @@ actor HistoryStore {
         }
     }
 
-    private func bindWalletOperation(_ statement: OpaquePointer?, _ index: Int32, _ operation: WalletAuditOperation?) {
-        if let operation {
-            bindText(statement, index, operation.rawValue)
+    private func bindOptionalText(_ statement: OpaquePointer?, _ index: Int32, _ value: String?) {
+        if let value {
+            bindText(statement, index, value)
         } else {
             sqlite3_bind_null(statement, index)
         }
@@ -556,7 +570,7 @@ actor HistoryStore {
 
     private static func row(from statement: OpaquePointer?) -> HistoryEvent? {
         guard let statement else { return nil }
-        // Column order matches fetchAll SELECT (0…20).
+        // Column order matches fetchAll SELECT (0…21).
         let at = sqlite3_column_int64(statement, 0)
         let expiresAt = sqlite3_column_int64(statement, 1)
         guard let clientProduct = columnText(statement, 2),
@@ -602,6 +616,9 @@ actor HistoryStore {
 
         let repositories = (try? JSONDecoder().decode([String].self, from: Data(repositoriesRaw.utf8))) ?? []
         let permissions = (try? JSONDecoder().decode([String: String].self, from: Data(permissionsRaw.utf8))) ?? [:]
+        let locations = columnText(statement, 20).flatMap {
+            try? JSONDecoder().decode([InfisicalSecretLocation].self, from: Data($0.utf8))
+        } ?? []
 
         return HistoryEvent(
             at: Date(timeIntervalSince1970: TimeInterval(at)),
@@ -624,7 +641,7 @@ actor HistoryStore {
             provider: provider,
             outcome: outcome,
             errorCode: errorCode,
-            walletOperation: columnText(statement, 20).flatMap(WalletAuditOperation.init(rawValue:))
+            infisicalLocations: locations
         )
     }
 
@@ -667,8 +684,7 @@ struct HistoryEvent: Sendable, Equatable {
     let outcome: String
     /// `AgentErrorCode.rawValue` when refused / failed; nil when served.
     let errorCode: String?
-    /// Nil for pre-v5 wallet rows and for other providers.
-    let walletOperation: WalletAuditOperation?
+    let infisicalLocations: [InfisicalSecretLocation]
 
     init(
         at: Date,
@@ -691,7 +707,7 @@ struct HistoryEvent: Sendable, Equatable {
         provider: String = AuditProvider.github.rawValue,
         outcome: String = HistoryOutcome.served.rawValue,
         errorCode: String? = nil,
-        walletOperation: WalletAuditOperation? = nil
+        infisicalLocations: [InfisicalSecretLocation] = []
     ) {
         self.at = at
         self.expiresAt = expiresAt
@@ -707,13 +723,12 @@ struct HistoryEvent: Sendable, Equatable {
         self.authorizedNow = authorizedNow
         self.tokenExpiresAt = tokenExpiresAt
         self.tokenFingerprint = tokenFingerprint
-        // Wallet calls issue no token. Older versions treated a repeated address as a cache hit.
-        self.cached = provider != AuditProvider.wallet.rawValue && cached
+        self.cached = cached
         self.host = host
         self.relayName = relayName
         self.provider = provider
         self.outcome = outcome
         self.errorCode = errorCode
-        self.walletOperation = walletOperation
+        self.infisicalLocations = infisicalLocations
     }
 }

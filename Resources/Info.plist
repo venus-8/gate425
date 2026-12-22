@@ -25,15 +25,13 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>27.0</string>
+	<string>27.3</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_passsumo-approve._tcp</string>
-		<string>_passsumo-pair._tcp</string>
 		<string>_gate425-relay._tcp</string>
 		<string>_gate425-pair._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Gate425 finds your iPhone and paired Macs on the local network for Face ID approval and remote-gate relay.</string>
+	<string>Gate425 connects to Gate425 on your other Mac over the local network.</string>
 </dict>
 </plist>

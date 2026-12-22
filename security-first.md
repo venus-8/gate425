@@ -7,8 +7,8 @@ Gate425 is not a key vault. It is a gate to the macOS Keychain. Your master cred
 - **Data Protection Keychain** (`kSecUseDataProtectionKeychain`), the modern keychain macOS shares with iOS. Its items are not shown in Keychain Access, and the `security` CLI does not find them (`security find-generic-password -s app.gate425.vault` → "could not be found").
 - **Bound to the developer's Team ID.** Items sit in the access group `<TeamID>.app.gate425`: only a binary signed by that team and carrying that entitlement can read them. An agent running as your macOS user, with your files and your shell, cannot.
 - **This Mac only** (`WhenUnlockedThisDeviceOnly`, not synchronizable): never synced to iCloud, never restored onto another Mac from a backup, unreadable while the Mac is locked.
+- **One way out, and it is yours.** Settings › Sources › *Export backup…* asks for Touch ID and writes every source key into one file encrypted with AES-256-GCM under a random recovery key shown once. Whoever holds both the file and that recovery key has every key, so keep them apart. The app has no CLI command or MCP tool for export or restore.
 - **Touch ID on every read of a GitHub App key** (`biometryCurrentSet`). Enrolling a new fingerprint invalidates the item, so a fingerprint added later cannot open it.
-- **Wallet recovery phrases** live only in the Keychain; outside it the app keeps public addresses only.
 
 ## Agents get tokens, never keys
 
@@ -17,7 +17,6 @@ Gate425 is not a key vault. It is a gate to the macOS Keychain. Your master cred
 - **Least privilege by default.** A normal grant has a fixed permission ceiling. Owner-wide access, admin, or anything above the ceiling needs a separate, shorter elevation approval.
 - **Every request states its reason**, shown to you in the approval, and every call is logged to the unified log (subsystem `app.gate425`).
 - **File delivery.** A token can be handed over as a file, so the raw token never enters the agent's model context.
-- **Wallet:** an agent may ask for addresses and request a transfer; the recovery phrase never leaves the Keychain.
 
 ## Sandboxed, and the CLI cannot reach the internet
 
@@ -29,11 +28,10 @@ Gate425 is not a key vault. It is a gate to the macOS Keychain. Your master cred
 ## No servers
 
 - No account, no backend, no analytics, no telemetry, no crash reporting. Nothing goes to the developer.
-- The network carries only what you configured: `api.github.com`, your Infisical host, your clusters, your RPC endpoint.
-- Paired Macs communicate directly over the local network with TLS. Grant approval in this release uses Touch ID on a Mac.
+- The network carries only what you configured: `api.github.com`, your Infisical host, and your clusters.
+- Paired Macs talk directly over the local network with TLS. No cloud relay.
 
 ## Modern cryptography
 
 - No RSA wherever Gate425 picks the algorithm: X25519, P-256, Ed25519; AES-GCM or ChaCha20-Poly1305; HKDF-SHA256.
 - RSA appears in one place only: the GitHub App JWT, because GitHub accepts RS256 only.
-- The wallet's RPC client refuses HTTP redirects.

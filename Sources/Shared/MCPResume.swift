@@ -7,6 +7,18 @@ import Foundation
 enum MCPResume {
     static let envKey = "GATE425_MCP_RESUME"
 
+    /// The copy of `gate425` in the same directory, signed `app-sandbox` + `inherit`, and the
+    /// only image the running process execs into (#556). `gate425` itself asks for a sandbox
+    /// profile at start: over an already applied, different one that traps before `main`.
+    static let resumeImageName = "gate425-resume"
+
+    static func resumeImagePath(launchPath: String) -> String {
+        URL(fileURLWithPath: launchPath)
+            .deletingLastPathComponent()
+            .appendingPathComponent(resumeImageName, isDirectory: false)
+            .path(percentEncoded: false)
+    }
+
     /// On-disk identity of the running executable at a point in time.
     struct Identity: Equatable, Sendable {
         let path: String

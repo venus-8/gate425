@@ -2,8 +2,9 @@ import XCTest
 
 /// Reproduction: a double-click on the main window's custom title chrome must do what
 /// `AppleActionOnDoubleClick` says. Runs in the repo's Tart guest,
-/// never on the host: it takes mouse and focus. The window frame is autosaved by AppKit, so a run starts
-/// from the default size only when `NSWindow Frame main` was deleted from the app's defaults first.
+/// never on the host: it takes mouse and focus. The window frame is autosaved by AppKit, so every launch
+/// overrides it (`launchApp`): a test starts from the default size, whatever an earlier one left.
+/// It also marks the first-launch token folder window as shown, which would cover the chrome row.
 final class TitleBarDoubleClickUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -32,8 +33,7 @@ final class TitleBarDoubleClickUITests: XCTestCase {
     /// the standard buttons must stay hittable and the green button (full screen on macOS 27; Option-click zooms) must still work.
     @MainActor
     func testTrafficLightButtonsStillWork() throws {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         defer { app.terminate() }
 
         let window = app.windows.firstMatch
@@ -73,13 +73,24 @@ final class TitleBarDoubleClickUITests: XCTestCase {
         )
     }
 
+    /// The empty autosaved frame and the ignored window state apply to this launch only. A window that
+    /// starts zoomed cannot be moved by a zoom, and every assertion here is about the frame moving.
+    @MainActor
+    private func launchApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ApplePersistenceIgnoreState", "YES", "-NSWindow Frame main", "", "-tokenFolderPromptShown", "YES",
+        ]
+        app.launch()
+        return app
+    }
+
     @MainActor
     private func runDoubleClick(
         region: String,
         target: (XCUIElement, XCUIElement, Bool) -> XCUICoordinate
     ) throws {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchApp()
         defer { app.terminate() }
 
         let window = app.windows.firstMatch
@@ -120,6 +131,7 @@ final class TitleBarDoubleClickUITests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor
     private func attachScreenshot(_ element: XCUIElement, name: String) {
         guard element.exists else { return }
         let attachment = XCTAttachment(screenshot: element.screenshot())

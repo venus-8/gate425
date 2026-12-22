@@ -224,12 +224,17 @@ enum InfisicalFixture {
 final class InfisicalMemoryKeyStore: KeyStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
+    private var writeCountStorage = 0
 
     var accounts: Set<String> { lock.withLock { Set(items.keys) } }
+    var writeCount: Int { lock.withLock { writeCountStorage } }
 
     func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization? = nil) throws {
         let copy = pkcs1DER.withUnsafeBytes { Data($0) }
-        lock.withLock { items[account] = copy }
+        lock.withLock {
+            items[account] = copy
+            writeCountStorage += 1
+        }
     }
 
     func load(account: String, authorization: VaultAuthorization) throws -> SecretBytes {

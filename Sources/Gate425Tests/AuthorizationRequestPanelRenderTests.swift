@@ -48,23 +48,19 @@ struct AuthorizationRequestPanelRenderTests {
 
         let cases: [(
             name: String,
-            code: String?,
             showsHeader: Bool,
             biometry: Bool,
             verifying: Bool
         )] = [
-            ("light-touchid-paused", nil, true, true, false),
-            ("light-touchid-verifying", nil, true, true, true),
-            ("light-iphone", "749 208", true, false, false),
-            ("light-iphone-with-touchid", "749 208", true, true, false),
-            ("light-main-no-header", nil, false, true, false),
+            ("light-touchid-paused", true, true, false),
+            ("light-touchid-verifying", true, true, true),
+            ("light-main-no-header", false, true, false),
         ]
 
         var written: [String] = []
         for item in cases {
             let view = AuthorizationRequestPanel(
                 item: sample,
-                bindingCode: item.code,
                 showsHeader: item.showsHeader,
                 biometryAvailable: item.biometry,
                 isVerifying: item.verifying,
@@ -154,7 +150,6 @@ struct AuthorizationRequestPanelRenderTests {
             )
             let view = AuthorizationRequestPanel(
                 item: sample,
-                bindingCode: nil,
                 showsHeader: true,
                 githubAppAvatar: sampleAvatar,
                 biometryAvailable: true,
@@ -212,7 +207,6 @@ struct AuthorizationRequestPanelRenderTests {
 
         let view = AuthorizationRequestPanel(
             item: sample,
-            bindingCode: nil,
             showsHeader: true,
             biometryAvailable: true,
             isVerifying: false,
@@ -277,7 +271,6 @@ struct AuthorizationRequestPanelRenderTests {
         for item in cases {
             let view = AuthorizationRequestPanel(
                 item: sample,
-                bindingCode: nil,
                 showsHeader: true,
                 biometryAvailable: true,
                 isVerifying: item.verifying,
@@ -353,7 +346,6 @@ struct AuthorizationRequestPanelRenderTests {
         for item in cases {
             let view = AuthorizationRequestPanel(
                 item: sample,
-                bindingCode: nil,
                 showsHeader: true,
                 githubAppAvatar: sampleAvatar,
                 biometryAvailable: true,
@@ -426,7 +418,6 @@ struct AuthorizationRequestPanelRenderTests {
 
             let view = AuthorizationRequestPanel(
                 item: sample,
-                bindingCode: nil,
                 showsHeader: true,
                 biometryAvailable: true,
                 isVerifying: false,
@@ -493,7 +484,6 @@ struct AuthorizationRequestPanelRenderTests {
 
         let view = AuthorizationRequestPanel(
             item: sample,
-            bindingCode: nil,
             showsHeader: true,
             biometryAvailable: true,
             isVerifying: false,

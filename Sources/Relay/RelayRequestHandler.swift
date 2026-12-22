@@ -16,12 +16,36 @@ struct RelayRequestHandler: AgentRequestHandling {
             let info = await gateway.pingInfo()
             return .success(id: request.id, result: Self.pingResult(info: info))
         case AgentOp.catalog, AgentOp.status, AgentOp.githubToken, AgentOp.infisicalToken,
-             AgentOp.infisicalSecrets, AgentOp.kubernetesToken, AgentOp.awsCredential,
-             AgentOp.walletAddress, AgentOp.walletSend, AgentOp.kvEnv,
+             AgentOp.infisicalSecrets, AgentOp.kubernetesToken, AgentOp.awsCredential, AgentOp.kvEnv,
              AgentOp.repositories:
             let identity = RelayBrokerBridge.wireIdentity(from: peer)
+            var forwardedArgs = request.args
+            if request.op != AgentOp.catalog,
+               [AgentOp.githubToken, AgentOp.infisicalToken, AgentOp.kubernetesToken].contains(request.op),
+               let args = request.args,
+               args["ttl_seconds"] != nil || args["ttl_hours"] != nil
+            {
+                switch await gateway.forward(
+                    op: AgentOp.catalog,
+                    args: nil,
+                    identity: identity,
+                    reason: request.reason
+                ) {
+                case .failure(let failure):
+                    return .failure(id: request.id, code: failure.code, message: failure.message)
+                case .success(let catalog):
+                    switch RelayDurationCompatibility.normalizedArguments(
+                        args,
+                        gateSupportsSeconds: RelayDurationCompatibility.supportsSeconds(catalog)
+                    ) {
+                    case .success(let adapted): forwardedArgs = adapted
+                    case .failure(let failure):
+                        return .failure(id: request.id, code: failure.code, message: failure.message)
+                    }
+                }
+            }
             let argsData: Data?
-            if let args = request.args {
+            if let args = forwardedArgs {
                 argsData = try? AgentJSONCoding.encode(AgentJSON.object(args))
             } else {
                 argsData = nil
@@ -33,6 +57,9 @@ struct RelayRequestHandler: AgentRequestHandling {
                 reason: request.reason
             ) {
             case .success(let result):
+                let result = request.op == AgentOp.catalog
+                    ? RelayDurationCompatibility.normalizedCatalog(result)
+                    : result
                 return .success(id: request.id, result: result)
             case .failure(let failure):
                 return .failure(id: request.id, code: failure.code, message: failure.message)

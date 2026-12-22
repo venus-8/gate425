@@ -4,8 +4,7 @@ import Testing
 @testable import Gate425
 
 // `kv_env` as an MCP tool, in the catalog, and through a paired Mac. Nothing here touches
-// the keychain, the network or a path under the repo: the token cache root is a temp directory
-// that must stay absent.
+// the keychain, the network or a path under the repo.
 
 private let kvSecretValue = "kv-secret-value-do-not-leak"
 
@@ -27,7 +26,7 @@ private final class RequestLog: @unchecked Sendable {
 }
 
 private let kvReplyJSON: AgentJSON = KVEnvReply(
-    sourceName: "cloudflare-denis",
+    sourceName: "cloudflare-demo",
     uid: "kv_7f3a9c",
     secrets: ["CF_DNS_TOKEN": kvSecretValue],
     missing: []
@@ -36,11 +35,6 @@ private let kvReplyJSON: AgentJSON = KVEnvReply(
 // MARK: - MCP tool
 
 @Suite struct KVMCPToolTests {
-    private func tempRoot() -> URL {
-        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("gate425-kv-mcp-tests-\(UUID().uuidString)", isDirectory: true)
-    }
-
     @Test func theToolDefinitionHasTheSchemaAndNoDelivery() throws {
         let definitions = Gate425MCPTools.definitions()
         let tool = try #require(definitions.first { ($0["name"] as? String) == "kv_env" })
@@ -60,44 +54,29 @@ private let kvReplyJSON: AgentJSON = KVEnvReply(
         }
 
         let description = try #require(tool["description"] as? String)
-        #expect(description.contains("INLINE"))
-        #expect(description.contains("never written to a file"))
-        #expect(description.contains("All or nothing"))
-        #expect(description.contains("Touch ID"))
-        #expect(description.contains("once per source"))
+        #expect(description.contains("inline"))
+        #expect(description.contains("missing"))
     }
 
-    @Test func theServerListsKvEnvAndTheInstructionsName() throws {
+    @Test func theServerListsKvEnv() throws {
         let server = Gate425MCPServer(versionLine: "gate425 test") { _, _ in .null }
         let list = try decode(server.handle(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         #expect(tools.contains { ($0["name"] as? String) == "kv_env" })
-
-        let initialize = try decode(server.handle(
-            #"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#
-        ))
-        let instructions = try #require((initialize["result"] as? [String: Any])?["instructions"] as? String)
-        #expect(instructions.contains("kv_env"))
-        #expect(instructions.contains("inline"))
 
         let catalog = try #require(tools.first { ($0["name"] as? String) == "catalog" })
         #expect((catalog["description"] as? String)?.contains("KV sources") == true)
     }
 
     @Test func aCallMapsToKvEnvAndReturnsTheReplyInlineWithNoFile() throws {
-        let root = tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
         let log = RequestLog()
-        let server = Gate425MCPServer(
-            versionLine: "gate425 test",
-            tokenFiles: MCPTokenFileDelivery(root: root)
-        ) { request, timeout in
+        let server = Gate425MCPServer(versionLine: "gate425 test") { request, timeout in
             log.append(request)
             #expect(timeout == AgentClientTimeout.operation)
             return kvReplyJSON
         }
         let response = try decode(server.handle(
-            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kv_env","arguments":{"source":"cloudflare-denis","keys":["CF_DNS_TOKEN"],"reason":"terragrunt plan"}}}"#
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kv_env","arguments":{"source":"cloudflare-demo","keys":["CF_DNS_TOKEN"],"reason":"terragrunt plan"}}}"#
         ))
         let result = try #require(response["result"] as? [String: Any])
         #expect(result["isError"] as? Bool == false)
@@ -107,28 +86,28 @@ private let kvReplyJSON: AgentJSON = KVEnvReply(
         #expect(request.op == AgentOp.kvEnv)
         #expect(request.reason == "terragrunt plan")
         #expect(request.args == [
-            "source": .string("cloudflare-denis"),
+            "source": .string("cloudflare-demo"),
             "keys": .array([.string("CF_DNS_TOKEN")]),
         ])
         #expect(try ValidatedKVEnvArguments.parse(request.args)
-            == ValidatedKVEnvArguments(selector: .source("cloudflare-denis"), keys: ["CF_DNS_TOKEN"]))
+            == ValidatedKVEnvArguments(selector: .source("cloudflare-demo"), keys: ["CF_DNS_TOKEN"]))
 
         // The reply is the KVEnvReply JSON, value inline.
         let text = try toolText(response)
         let body = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-        #expect(body["source"] as? String == "cloudflare-denis")
+        #expect(body["source"] as? String == "cloudflare-demo")
         #expect(body["uid"] as? String == "kv_7f3a9c")
         #expect((body["secrets"] as? [String: String]) == ["CF_DNS_TOKEN": kvSecretValue])
         #expect((body["missing"] as? [Any])?.isEmpty == true)
         #expect(body["token_file"] == nil)
 
-        // No delivery path ran: the token cache root was never created.
-        #expect(!FileManager.default.fileExists(atPath: root.path))
+        // Never a file: the app is not asked for one.
+        #expect(request.delivery == nil)
     }
 
     @Test func theUidSelectorAndAMissingReplyPassThrough() throws {
         let log = RequestLog()
-        let missing = KVEnvReply(sourceName: "cloudflare-denis", uid: "kv_7f3a9c", secrets: [:], missing: ["NOPE"]).json
+        let missing = KVEnvReply(sourceName: "cloudflare-demo", uid: "kv_7f3a9c", secrets: [:], missing: ["NOPE"]).json
         let server = Gate425MCPServer(versionLine: "gate425 test") { request, _ in
             log.append(request)
             return missing
@@ -155,13 +134,8 @@ private let kvReplyJSON: AgentJSON = KVEnvReply(
     }
 
     @Test func invalidArgumentsNeverReachTheChannel() throws {
-        let root = tempRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
         let log = RequestLog()
-        let server = Gate425MCPServer(
-            versionLine: "gate425 test",
-            tokenFiles: MCPTokenFileDelivery(root: root)
-        ) { request, _ in
+        let server = Gate425MCPServer(versionLine: "gate425 test") { request, _ in
             log.append(request)
             return kvReplyJSON
         }
@@ -187,7 +161,6 @@ private let kvReplyJSON: AgentJSON = KVEnvReply(
             #expect(response["error"] != nil, "accepted \(arguments)")
         }
         #expect(log.requests.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }
 
@@ -233,7 +206,6 @@ private final class CountingKVSource: KVSecretSource, @unchecked Sendable {
             infisicalIdentities: { [] },
             kubernetesClusters: { [] },
             r2Profiles: { [] },
-            wallets: { [] },
             kvSources: { records },
             kvSecrets: source
         )
@@ -241,7 +213,7 @@ private final class CountingKVSource: KVSecretSource, @unchecked Sendable {
 
     @Test func catalogListsKVNamesUidsAndKeyNamesAndNoValue() async throws {
         let records = [
-            Self.record("7F3A9C00-0000-0000-0000-000000000001", "cloudflare-denis", keys: ["HCLOUD_TOKEN", "CF_DNS_TOKEN"]),
+            Self.record("7F3A9C00-0000-0000-0000-000000000001", "cloudflare-demo", keys: ["HCLOUD_TOKEN", "CF_DNS_TOKEN"]),
             Self.record("AB12CD00-0000-0000-0000-000000000002", "docker", keys: ["DOCKER_PASSWORD"]),
         ]
         let source = CountingKVSource()
@@ -252,7 +224,7 @@ private final class CountingKVSource: KVSecretSource, @unchecked Sendable {
         }
         #expect(kv == [
             .object([
-                "name": .string("cloudflare-denis"),
+                "name": .string("cloudflare-demo"),
                 "uid": .string("kv_7f3a9c"),
                 "keys": .array([.string("CF_DNS_TOKEN"), .string("HCLOUD_TOKEN")]),
             ]),
@@ -315,7 +287,7 @@ private actor RecordingGateway: RelayGateway {
     @Test func aPairedMacForwardsKvEnvWithPeerIdentityAndReason() async throws {
         let gateway = RecordingGateway()
         let handler = RelayRequestHandler(gateway: gateway)
-        let args = ValidatedKVEnvArguments(selector: .source("cloudflare-denis"), keys: ["CF_DNS_TOKEN"]).wireArgs
+        let args = ValidatedKVEnvArguments(selector: .source("cloudflare-demo"), keys: ["CF_DNS_TOKEN"]).wireArgs
         let response = await handler.handle(
             AgentRequest(op: AgentOp.kvEnv, args: args, reason: "terragrunt plan"),
             from: BrokerTests.claudePeer

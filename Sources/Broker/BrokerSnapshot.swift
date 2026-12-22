@@ -1,9 +1,8 @@
 import Foundation
 
-/// Which authorizer leg verified the grant. Derived from `KeyUnlock` at issue time.
+/// How the owner approved the grant.
 enum GrantApprovedVia: String, Sendable, Equatable {
     case touchID
-    case iPhone
 }
 
 /// A live grant as the UI and `status` show it. No token, no key.
@@ -16,23 +15,27 @@ struct GrantSummary: Sendable, Equatable, Identifiable {
     let owner: String
     let issuedAt: Date
     /// The later of the approvals that set this grant, or a silent login extension.
-    /// A covered request does not move it, except an explicit login `ttl_hours`
+    /// A covered request does not move it, except an explicit login `ttl_seconds`
     /// that ends later than this.
     let expiresAt: Date
     /// Repositories the owner approved, sorted; `*` is owner-wide. Not the set minted so far.
     let repositories: [String]
     /// Highest level per permission the owner approved.
     let permissions: [String: String]
-    // MARK: carried from AuthorizationRequest / KeyUnlock for grant detail (2d)
+    // MARK: carried from AuthorizationRequest for grant detail (2d)
     /// Process chain shown at approval; display only.
     let processChain: String
     /// Client-supplied reason at approval; unverified.
     let unverifiedReason: String?
-    /// Touch ID or iPhone from the verifying `KeyUnlock` case.
+    /// How the owner approved the grant.
     let approvedVia: GrantApprovedVia
     /// TTL hours of the approval that issued the grant. Not recomputed when a later approval
     /// moves `expiresAt`.
-    let ttlHours: Int
+    let ttlSeconds: Int
+    var ttlHours: Int {
+        guard ttlSeconds > 0 else { return 0 }
+        return ttlSeconds / 3_600 + (ttlSeconds % 3_600 == 0 ? 0 : 1)
+    }
     // MARK: App and status richness
     /// GitHub App id that serves this grant, once known (named on the request, or resolved at mint).
     let appID: String?
@@ -78,7 +81,8 @@ struct GrantSummary: Sendable, Equatable, Identifiable {
         infisicalHost: String? = nil,
         kubernetesNamespace: String? = nil,
         kubernetesServiceAccount: String? = nil,
-        ttlMinutes: Int? = nil
+        ttlMinutes: Int? = nil,
+        ttlSeconds: Int? = nil
     ) {
         self.id = id
         self.clientProduct = clientProduct
@@ -91,7 +95,7 @@ struct GrantSummary: Sendable, Equatable, Identifiable {
         self.processChain = processChain
         self.unverifiedReason = unverifiedReason
         self.approvedVia = approvedVia
-        self.ttlHours = ttlHours
+        self.ttlSeconds = ttlSeconds ?? ttlHours * 3_600
         self.appID = appID
         self.appAlias = appAlias
         self.tokenExpiresAt = tokenExpiresAt
@@ -170,6 +174,7 @@ struct RecentGateRequest: Identifiable, Equatable, Sendable {
     let tier: GrantTier?
     /// Live grant id when one was resolved; `nil` when the op failed before a grant.
     let grantID: UUID?
+    var infisicalLocations: [InfisicalSecretLocation] = []
 }
 
 /// An authorization the broker is waiting on.
@@ -363,45 +368,6 @@ struct AwsCredentialReply: Sendable, Equatable, CustomStringConvertible, CustomD
     var debugDescription: String { description }
 }
 
-/// Successful `wallet_address`. Never includes the phrase or private key.
-struct WalletAddressReply: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
-    let address: String
-    let alias: String
-    let accountIndex: Int
-    let grantExpiresAt: Date
-    let walletID: UUID
-
-    var json: AgentJSON {
-        .object([
-            "address": .string(address),
-            "alias": .string(alias),
-            "account_index": .number(Double(accountIndex)),
-        ])
-    }
-
-    var description: String {
-        "WalletAddressReply(alias: \(alias), address: \(address), account_index: \(accountIndex))"
-    }
-
-    var debugDescription: String { description }
-}
-
-/// Successful `wallet_send`. Never includes the phrase, key, rpc_url, or raw tx.
-struct WalletSendReply: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
-    let result: WalletSendResult
-    let grantExpiresAt: Date
-    let walletID: UUID
-    let alias: String
-
-    var json: AgentJSON { result.json }
-
-    var description: String {
-        "WalletSendReply(alias: \(alias), hash: \(result.hash), from: \(result.from))"
-    }
-
-    var debugDescription: String { description }
-}
-
 /// A successful `kubernetes_token`. The raw token is never in `description`.
 /// `expiresAt` is min(token expiry, grant expiry). `server` is the credential's https URL;
 /// `context` is the cluster alias (kubeconfig context name).
@@ -481,8 +447,8 @@ struct CatalogReply: Sendable, Equatable {
     /// Product key (`claude`) when the peer is a named AI CLI; otherwise the structural kind
     /// wire name (`unattributed`, `agent_cli`, …).
     let client: String
-    let ttlHours: CatalogTTLBounds
-    let elevationTTLHours: Int
+    let ttlSeconds: CatalogTTLBounds
+    let elevationTTLSeconds: Int
     /// Bundled normal-tier permission ceiling.
     let normal: [String: PolicyPermissionLevel]
     /// Short strings describing when a request is elevated.
@@ -494,26 +460,23 @@ struct CatalogReply: Sendable, Equatable {
     let clusters: [KubernetesClusterRecord]
     /// Imported R2 profiles (display only; no access key id or secret).
     let r2Profiles: [R2ProfileRecord]
-    /// Imported test wallets (display only; address is public, no phrase).
-    let wallets: [WalletRecord]
     /// Imported KV sources (name, uid, key names; never a value).
     let kvSources: [KVSourceRecord]
     /// Answering process (gate when relayed). Empty omitted on the wire.
     let server: [String: String]
 
-    /// `{client, ttl_hours, …, apps, infisical, kubernetes, r2, wallets, kv, server?}`.
+    /// `{client, ttl_seconds, …, apps, infisical, kubernetes, r2, kv, server?}`.
     var json: AgentJSON {
         var object: [String: AgentJSON] = [
             "client": .string(client),
-            "ttl_hours": ttlHours.json,
-            "elevation_ttl_hours": .number(Double(elevationTTLHours)),
+            "ttl_seconds": ttlSeconds.json,
+            "elevation_ttl_seconds": .number(Double(elevationTTLSeconds)),
             "normal": .object(normal.mapValues { .string($0.rawValue) }),
             "elevated_when": .array(elevatedWhen.map(AgentJSON.string)),
             "apps": .array(apps.map(Self.appJSON)),
             "infisical": .array(identities.map(Self.identityJSON)),
             "kubernetes": .array(clusters.map(Self.clusterJSON)),
             "r2": .array(r2Profiles.map(Self.r2JSON)),
-            "wallets": .array(wallets.map(Self.walletJSON)),
             "kv": .array(kvSources.map(Self.kvJSON)),
         ]
         if let serverObject = VersionLine.versionObject(server) {
@@ -530,7 +493,6 @@ struct CatalogReply: Sendable, Equatable {
         identities: [InfisicalIdentityRecord] = [],
         clusters: [KubernetesClusterRecord] = [],
         r2Profiles: [R2ProfileRecord] = [],
-        wallets: [WalletRecord] = [],
         kvSources: [KVSourceRecord] = [],
         server: [String: String] = VersionLine.processServerFields()
     ) -> CatalogReply {
@@ -538,15 +500,14 @@ struct CatalogReply: Sendable, Equatable {
         let clientKind = product ?? Self.kindWireName(client.kind)
         return CatalogReply(
             client: clientKind,
-            ttlHours: ttlRange.catalogBounds(policyMaxHours: policy.grant.maxTTLHours),
-            elevationTTLHours: policy.grant.elevationTTLHours,
+            ttlSeconds: ttlRange.catalogBounds(policyMaxSeconds: policy.grant.maxTTLSeconds),
+            elevationTTLSeconds: policy.grant.elevationTTLSeconds,
             normal: policy.normal,
             elevatedWhen: PolicyEvaluator.elevatedWhenDescriptions,
             apps: apps,
             identities: identities,
             clusters: clusters,
             r2Profiles: r2Profiles,
-            wallets: wallets,
             kvSources: kvSources,
             server: server
         )
@@ -591,15 +552,6 @@ struct CatalogReply: Sendable, Equatable {
             "alias": .string(record.alias),
             "uid": .string(record.uid),
             "accessKeyId": record.accessKeyId.map(AgentJSON.string) ?? .null,
-        ])
-    }
-
-    /// `{id, alias, address}`. Address is account 0 (public).
-    private static func walletJSON(_ record: WalletRecord) -> AgentJSON {
-        .object([
-            "id": .string(record.id.uuidString.lowercased()),
-            "alias": .string(record.alias),
-            "address": .string(record.address),
         ])
     }
 

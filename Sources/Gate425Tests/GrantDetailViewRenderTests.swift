@@ -11,7 +11,7 @@ struct GrantDetailViewRenderTests {
             .appendingPathComponent("gate425-grant-detail", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // Relative to render now: design "Active (2h 18m left)", issued 1h 42m ago (TTL 4 h).
+        // Relative to render now: design "Active (8280 s left)", issued 6120 s ago (TTL 14400 s).
         let now = Date()
         let issued = now.addingTimeInterval(-(1 * 3600 + 42 * 60))
         let expires = now.addingTimeInterval(2 * 3600 + 18 * 60)

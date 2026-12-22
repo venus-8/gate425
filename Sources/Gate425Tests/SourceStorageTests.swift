@@ -77,7 +77,7 @@ struct SourceStorageTests {
         #expect(items.item?.data != first.data)
     }
 
-    enum Kind: CaseIterable { case infisical, kubernetes, kubernetesImporter, aws, wallet }
+    enum Kind: CaseIterable { case infisical, kubernetes, kubernetesImporter, aws }
 
     @Test(arguments: Kind.allCases)
     func removalCanBeRetried(_ kind: Kind) async throws {
@@ -122,13 +122,6 @@ struct SourceStorageTests {
             rows.upsert(row)
             present = { rows.profiles() == [row] }
             remove = { try await Gate425AppDelegate.removeR2Profile(id, defaults: defaults, store: items.store, endGrants: revoke) }
-        case .wallet:
-            let rows = WalletStore(defaults: defaults)
-            account = WalletRecord.keychainAccount(for: id)
-            let row = WalletRecord(id: id, alias: "test", address: "0x" + String(repeating: "1", count: 40), keychainAccount: account, importedAt: .now)
-            rows.upsert(row)
-            present = { rows.wallets() == [row] }
-            remove = { try await Gate425AppDelegate.removeWallet(id, defaults: defaults, store: items.store, endGrants: revoke) }
         }
         try #require(present())
         let data = Data([1]).withUnsafeBytes { SecretBytes(copying: $0) }

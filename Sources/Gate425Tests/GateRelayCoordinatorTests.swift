@@ -207,24 +207,6 @@ struct GateRelayCoordinatorTests {
             }
             return awsResult
         }
-        func walletAddress(
-            arguments: ValidatedWalletAddressArguments,
-            reason: String?,
-            peer: AgentPeer,
-            host: String?,
-            relayName: String?
-        ) async -> Result<AgentJSON, BrokerFailure> {
-            .failure(BrokerFailure(.internalError, "wallet_address is not stubbed."))
-        }
-        func walletSend(
-            arguments: ValidatedWalletSendArguments,
-            reason: String?,
-            peer: AgentPeer,
-            host: String?,
-            relayName: String?
-        ) async -> Result<AgentJSON, BrokerFailure> {
-            .failure(BrokerFailure(.internalError, "wallet_send is not stubbed."))
-        }
         func repositories(
             arguments: ValidatedRepositoriesArguments,
             reason: String?,
@@ -239,8 +221,8 @@ struct GateRelayCoordinatorTests {
         }
     }
 
-    final class ManualClock: PhoneApprovalClock {
-        final class Item: PhoneApprovalScheduledAction {
+    final class ManualClock: LinkClock {
+        final class Item: LinkScheduledAction {
             let date: Date
             var action: (@MainActor () -> Void)?
             init(date: Date, action: @escaping @MainActor () -> Void) {
@@ -254,7 +236,7 @@ struct GateRelayCoordinatorTests {
         private var monotonicElapsed: TimeInterval = 0
         var monotonicNow: ContinuousClock.Instant { monotonicBase.advanced(by: .seconds(monotonicElapsed)) }
         private var items: [Item] = []
-        func schedule(at date: Date, _ action: @escaping @MainActor () -> Void) -> any PhoneApprovalScheduledAction {
+        func schedule(at date: Date, _ action: @escaping @MainActor () -> Void) -> any LinkScheduledAction {
             let item = Item(date: date, action: action)
             items.append(item)
             return item

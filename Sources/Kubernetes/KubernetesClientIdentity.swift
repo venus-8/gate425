@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import os
 import Security
 
 /// Installs a client certificate so URLSession can present a `SecIdentity`.
@@ -11,8 +10,7 @@ import Security
 /// the certificate and the key to the data-protection keychain (the same store as the
 /// credential blob: `kSecUseDataProtectionKeychain`, not synchronizable).
 ///
-/// A temporary `SecKeychain` is the older alternative and is deprecated; a file it left behind
-/// would outlive the process. These items are `WhenUnlockedThisDeviceOnly` and carry no
+/// These items are `WhenUnlockedThisDeviceOnly` and carry no
 /// biometric ACL. The master blob already required Touch ID to load; a second ACL here would
 /// prompt again on every TokenRequest. The access group is this binary's keychain entitlement,
 /// so an unsigned test build cannot install them — tests use a stand-in for this protocol.
@@ -484,11 +482,9 @@ final class KubernetesTLSContext: @unchecked Sendable {
     private let pool: KubernetesIdentityPool
     let label: String
     private var anchors: [SecCertificate] = []
+    /// For the URLSession stub path. Live HTTP is `KubernetesGoTransport` and never calls
+    /// `prepare`.
     private var identity: SecIdentity?
-    /// File-keychain copy of the client identity. Live HTTP does not use it: that path is
-    /// `KubernetesGoTransport`. The data-protection `identity` still satisfies `prepare` for
-    /// the URLSession stub path.
-    private var imported: KubernetesImportedIdentity?
     private var held = false
     private var ended = false
     /// Set when this client's server-trust challenge was rejected. `perform` turns the
@@ -542,7 +538,6 @@ final class KubernetesTLSContext: @unchecked Sendable {
         }
         switch end {
         case .ok:
-            attachImportedIdentity(material)
             return
         case .grantEnded:
             if needRetain { pool.release(label: label) }
@@ -553,34 +548,16 @@ final class KubernetesTLSContext: @unchecked Sendable {
         }
     }
 
-    /// Best-effort. A failure leaves the data-protection identity in place.
-    private func attachImportedIdentity(_ material: ClientCertificateMaterial?) {
-        guard let material else { return }
-        if lock.withLock({ imported != nil }) { return }
-        guard let made = KubernetesImportedIdentity(certificateDER: material.certificateDER, key: material.key) else {
-            return
-        }
-        let spare: KubernetesImportedIdentity? = lock.withLock {
-            if imported != nil { return made }
-            imported = made
-            return nil
-        }
-        spare?.close()
-    }
-
     func teardown() {
-        let outcome: (release: Bool, drop: KubernetesImportedIdentity?) = lock.withLock {
-            if ended { return (false, nil) }
+        let release = lock.withLock { () -> Bool in
+            if ended { return false }
             ended = true
             identity = nil
             let release = held
             held = false
-            let drop = imported
-            imported = nil
-            return (release, drop)
+            return release
         }
-        outcome.drop?.close()
-        guard outcome.release else { return }
+        guard release else { return }
         pool.release(label: label)
     }
 
@@ -594,12 +571,6 @@ final class KubernetesTLSContext: @unchecked Sendable {
 
     func markServerTrustRejected() {
         lock.withLock { serverTrustRejected = true }
-    }
-
-    /// Imported file-keychain identity when `prepare` made one, otherwise the data-protection
-    /// identity. Live HTTP does not call this.
-    func signingIdentity() -> SecIdentity? {
-        lock.withLock { imported?.identity ?? identity }
     }
 
     /// One-shot. The caller maps a cancelled request that followed a trust rejection.
@@ -631,219 +602,25 @@ final class KubernetesTLSContext: @unchecked Sendable {
             return
         }
         if method == NSURLAuthenticationMethodClientCertificate {
-            let presented: (identity: SecIdentity, leaf: SecCertificate?)? = lock.withLock {
-                if let imported { return (imported.identity, imported.leaf) }
-                if let identity { return (identity, nil) }
-                return nil
-            }
-            if let presented {
-                // The leaf has to be in `certificates`. An empty array traps in
-                // URLCredential (array index out of range) for an imported identity, and
-                // the handshake never sends the client certificate. `.none` so URLSession
-                // does not write the credential into a keychain of its own.
-                // Prefer the SecItemImport identity. The data-protection one pairs, then
-                // Network.framework fails the handshake with -1200.
-                let certificate: SecCertificate?
-                if let leaf = presented.leaf {
-                    certificate = leaf
-                } else {
-                    var copied: SecCertificate?
-                    guard SecIdentityCopyCertificate(presented.identity, &copied) == errSecSuccess else {
-                        completion(.cancelAuthenticationChallenge, nil)
-                        return
-                    }
-                    certificate = copied
-                }
-                guard let certificate else {
-                    completion(.cancelAuthenticationChallenge, nil)
-                    return
-                }
-                let credential = URLCredential(
-                    identity: presented.identity,
-                    certificates: [certificate],
-                    persistence: .none
-                )
-                completion(.useCredential, credential)
-            } else {
-                // No identity (bearer, or the test stand-in). Cancelling avoids the system
-                // certificate picker. A bearer cluster does not send a CertificateRequest.
+            // No identity (bearer, or the test stand-in). Cancelling avoids the system
+            // certificate picker. A bearer cluster does not send a CertificateRequest.
+            guard let identity = lock.withLock({ self.identity }) else {
                 completion(.cancelAuthenticationChallenge, nil)
+                return
             }
+            var certificate: SecCertificate?
+            guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate else {
+                completion(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            // The leaf goes in `certificates`. `.none` so URLSession does not write the
+            // credential into a keychain of its own.
+            let credential = URLCredential(identity: identity, certificates: [certificate], persistence: .none)
+            completion(.useCredential, credential)
             return
         }
         // Anything else (basic, negotiate) would prompt or read another keychain item.
         completion(.cancelAuthenticationChallenge, nil)
-    }
-}
-
-/// Client identity Network.framework signs with.
-///
-/// A sandboxed `URLSession` accepts server trust and then never delivers the
-/// client-certificate challenge, so the handshake dies with -1200. `SecItemImport` of the
-/// PEM into a private keychain file produces an identity
-/// `sec_protocol_options_set_local_identity` can present. The file is not put on the user
-/// keychain search list (`SecKeychainSetSearchList` would replace that list). `close`
-/// deletes it. A crash leftover is removed at the next launch.
-final class KubernetesImportedIdentity: @unchecked Sendable {
-    private static let logger = Logger(subsystem: "app.gate425", category: "kubernetes")
-    private static let directoryPrefix = "gate425-k8s-"
-
-    let identity: SecIdentity
-    let leaf: SecCertificate
-    private let directory: URL
-    private var keychain: SecKeychain?
-    private var closed = false
-
-    /// Nil when the key is not RSA PKCS#1 or the import fails. The caller keeps the
-    /// data-protection identity in that case.
-    init?(certificateDER: Data, key: KubernetesPrivateKey) {
-        guard let certificatePEM = Self.pemBlock("CERTIFICATE", der: certificateDER),
-              let keyPEM = Self.privateKeyPEM(key)
-        else { return nil }
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(Self.directoryPrefix + UUID().uuidString, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-        } catch {
-            Self.logger.error("kubernetes session identity directory failed")
-            return nil
-        }
-        let path = directory.appendingPathComponent("id.keychain-db").path
-        var passwordBytes = [UInt8](repeating: 0, count: 16)
-        guard SecRandomCopyBytes(kSecRandomDefault, passwordBytes.count, &passwordBytes) == errSecSuccess else {
-            try? FileManager.default.removeItem(at: directory)
-            return nil
-        }
-        let password = passwordBytes.map { String(format: "%02x", $0) }.joined()
-        var createdKeychain: SecKeychain?
-        let created = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &createdKeychain)
-        guard created == errSecSuccess, let createdKeychain else {
-            Self.logger.error("kubernetes session identity keychain create status=\(created, privacy: .public)")
-            try? FileManager.default.removeItem(at: directory)
-            return nil
-        }
-        func discard() {
-            _ = SecKeychainDelete(createdKeychain)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let unlocked = password.withCString { pointer in
-            SecKeychainUnlock(createdKeychain, UInt32(password.utf8.count), pointer, true)
-        }
-        guard unlocked == errSecSuccess else {
-            Self.logger.error("kubernetes session identity keychain unlock status=\(unlocked, privacy: .public)")
-            discard()
-            return nil
-        }
-        var joined = Data()
-        joined.append(certificatePEM)
-        joined.append(Data("\n".utf8))
-        joined.append(keyPEM)
-        defer { SecretBytes.wipe(&joined) }
-        var interaction = DarwinBoolean(true)
-        _ = SecKeychainGetUserInteractionAllowed(&interaction)
-        _ = SecKeychainSetUserInteractionAllowed(false)
-        defer { _ = SecKeychainSetUserInteractionAllowed(interaction.boolValue) }
-        var items: CFArray?
-        let imported = SecItemImport(
-            joined as CFData,
-            "client.pem" as CFString,
-            nil,
-            nil,
-            [],
-            nil,
-            createdKeychain,
-            &items
-        )
-        guard imported == errSecSuccess else {
-            Self.logger.error("kubernetes session identity import status=\(imported, privacy: .public)")
-            discard()
-            return nil
-        }
-        var found = Self.identity(in: items, keychain: createdKeychain, certificateDER: certificateDER)
-        if found == nil, let certificate = SecCertificateCreateWithData(nil, certificateDER as CFData) {
-            var made: SecIdentity?
-            let status = SecIdentityCreateWithCertificate(createdKeychain, certificate, &made)
-            if status == errSecSuccess { found = made }
-            else {
-                Self.logger.error("kubernetes session identity create status=\(status, privacy: .public)")
-            }
-        }
-        guard let found else {
-            discard()
-            return nil
-        }
-        var copied: SecCertificate?
-        guard SecIdentityCopyCertificate(found, &copied) == errSecSuccess, let copied else {
-            discard()
-            return nil
-        }
-        self.identity = found
-        self.leaf = copied
-        self.directory = directory
-        self.keychain = createdKeychain
-    }
-
-    func close() {
-        if closed { return }
-        closed = true
-        if let keychain {
-            _ = SecKeychainDelete(keychain)
-            self.keychain = nil
-        }
-        try? FileManager.default.removeItem(at: directory)
-    }
-
-    deinit {
-        close()
-    }
-
-    /// Deletes `gate425-k8s-*` left in the temporary directory by a crashed process.
-    /// A live client deletes its own directory in `close`. Call only at process start.
-    static func sweepAbandonedFiles() {
-        let root = FileManager.default.temporaryDirectory
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return }
-        for name in names where name.hasPrefix(directoryPrefix) {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
-        }
-    }
-
-    private static func identity(
-        in items: CFArray?,
-        keychain: SecKeychain,
-        certificateDER: Data
-    ) -> SecIdentity? {
-        let list = (items as? [CFTypeRef]) ?? []
-        for item in list where CFGetTypeID(item) == SecIdentityGetTypeID() {
-            return (item as! SecIdentity)
-        }
-        guard let certificate = SecCertificateCreateWithData(nil, certificateDER as CFData) else { return nil }
-        var made: SecIdentity?
-        guard SecIdentityCreateWithCertificate(keychain, certificate, &made) == errSecSuccess else { return nil }
-        return made
-    }
-
-    private static func privateKeyPEM(_ key: KubernetesPrivateKey) -> Data? {
-        switch key {
-        case .rsaPKCS1(let secret):
-            return secret.withUnsafeBytes { raw in pemBlock("RSA PRIVATE KEY", der: Data(raw)) }
-        case .ellipticCurve:
-            // The live admin key is RSA. An EC key stays on the data-protection identity.
-            return nil
-        }
-    }
-
-    private static func pemBlock(_ label: String, der: Data) -> Data? {
-        guard !der.isEmpty else { return nil }
-        let encoded = der.base64EncodedString()
-        var lines: [String] = []
-        var index = encoded.startIndex
-        while index < encoded.endIndex {
-            let end = encoded.index(index, offsetBy: 64, limitedBy: encoded.endIndex) ?? encoded.endIndex
-            lines.append(String(encoded[index..<end]))
-            index = end
-        }
-        return Data("-----BEGIN \(label)-----\n\(lines.joined(separator: "\n"))\n-----END \(label)-----\n".utf8)
     }
 }
 

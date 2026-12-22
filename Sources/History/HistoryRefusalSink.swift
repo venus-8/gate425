@@ -20,7 +20,7 @@ struct HistoryRefusalRecord: Sendable, Equatable {
     /// `denied` / `timedOut` / `failed` (``HistoryOutcome``).
     let outcome: String
     let errorCode: String?
-    let walletOperation: WalletAuditOperation?
+    var infisicalLocations: [InfisicalSecretLocation] = []
 }
 
 /// Broker-facing sink for refusal history rows. Sync like ``AuditSink``; disk work is async inside.
@@ -37,6 +37,9 @@ final class StoreHistoryRefusalSink: HistoryRefusalSink, @unchecked Sendable {
     }
 
     func recordRefusal(_ record: HistoryRefusalRecord) {
+        UnifiedLogAuditSink.recordInfisicalLocations(
+            record.infisicalLocations, identity: record.owner, grantID: record.grantID, outcome: record.outcome
+        )
         Task {
             await store.insertRefusal(record)
         }

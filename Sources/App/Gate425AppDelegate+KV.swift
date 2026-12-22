@@ -6,7 +6,7 @@ import Foundation
 extension Gate425AppDelegate {
     /// Display records for Settings › Sources (KV).
     func kvSources() -> [KVSourceRecord] {
-        KVSourceStore(defaults: .standard).sources()
+        KVSourceStore(defaults: AppDefaults.standard).sources()
     }
 
     /// "Seal & Import": validates, confirms with Touch ID, seals the fields, appends the record.
@@ -69,9 +69,12 @@ extension Gate425AppDelegate {
     }
 
     private func kvImporter(confirmationReason: String = KVSourceImporter.confirmationTitle) -> KVSourceImporter {
-        KVSourceImporter(
+#if DEBUG
+        if UITestStub.isActive { return UITestStub.kvImporter() }
+#endif
+        return KVSourceImporter(
             secretSource: KeychainKVSecretSource(store: KeychainKeyStore()),
-            sourceStore: KVSourceStore(defaults: .standard),
+            sourceStore: KVSourceStore(defaults: AppDefaults.standard),
             biometryAvailable: { Biometry.system() },
             confirmWithBiometry: {
                 await Self.confirmImportWithTouchID(reason: confirmationReason)

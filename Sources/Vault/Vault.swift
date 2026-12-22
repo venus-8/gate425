@@ -44,16 +44,13 @@ enum Biometry {
 ///
 /// No method returns, exports or logs a key or its bytes; `appJWT(for:)` returns only a signed
 /// JWT, and the key metadata it keeps is public (size, public-key fingerprint). No CLI or wire op
-/// reaches an import.
+/// reaches an import. The one export is the owner-made encrypted backup (`BackupService`), which
+/// reads the keychain items itself; `restoreApp` is its way back.
 ///
-/// Each App has its own keychain item, in the at-rest mode chosen at its import: biometric
-/// (`store`, Touch ID ACL) or phone-sealed (`sealedStore` holds AES-GCM(K, DER); K is released by
-/// the paired iPhone). An unlock opens every App of its own kind and never reaches an
-/// item of the other kind: one Touch ID context loads every biometric App (one sheet, not one per
-/// App), one K loads the phone-sealed App. "Configured" means a record whose item exists.
+/// Each App has its own keychain item behind Touch ID (`store`). One Touch ID context loads every
+/// App (one sheet, not one per App). "Configured" means a record whose item exists.
 actor Vault: AppJWTSource {
     private let store: any KeyStore
-    private let sealedStore: any SealedKeyStore
     private let configStore: VaultConfigStore
     private let biometryAvailable: BiometryProbe
     private let clock: @Sendable () -> Date
@@ -62,7 +59,6 @@ actor Vault: AppJWTSource {
 
     init(
         store: any KeyStore = KeychainKeyStore(),
-        sealedStore: any SealedKeyStore = KeychainSealedKeyStore(),
         configStore: VaultConfigStore = VaultConfigStore(),
         biometryAvailable: @escaping BiometryProbe = Biometry.system,
         clock: @escaping @Sendable () -> Date = { Date() }
@@ -70,7 +66,6 @@ actor Vault: AppJWTSource {
         // Once, before anything reads the list: the single App of before becomes App #1.
         configStore.migrateLegacyIfNeeded()
         self.store = store
-        self.sealedStore = sealedStore
         self.configStore = configStore
         self.biometryAvailable = biometryAvailable
         self.clock = clock
@@ -98,8 +93,7 @@ actor Vault: AppJWTSource {
 
     /// Deletes the App's keychain item, drops its key from memory and removes its record. The item
     /// goes first: a failed delete keeps the record, so no item is left without one. The caller
-    /// ends the grants (one may have resolved its owner to this App) and, for a phone-sealed App,
-    /// the phone's records of K.
+    /// ends the grants (one may have resolved its owner to this App).
     @discardableResult
     func removeApp(id: GitHubAppRecord.ID) throws -> GitHubAppRecord {
         guard let app = configStore.apps().first(where: { $0.id == id }) else { throw GitHubAppListError.unknownApp }
@@ -109,22 +103,14 @@ actor Vault: AppJWTSource {
         return app
     }
 
-    /// Whether any App in the list is phone-sealed (its K's records on the phone are still needed).
-    var hasPhoneSealedApp: Bool {
-        configStore.apps().contains { $0.atRestMode == .phoneSealed }
-    }
-
     // MARK: - Import
 
-    /// The checks an import of `mode` would refuse on, run before the owner is asked to confirm:
-    /// App ID and alias, the target (`importKey`), and the one-seal rule for a phone-sealed one.
-    /// Reads no key and stores nothing; the import repeats every check.
-    func checkImportTarget(appID: String, alias: String?, replacing: GitHubAppRecord.ID?, mode: VaultAtRestMode) throws {
+    /// The checks an import would refuse on, run before the owner is asked to confirm: App ID and
+    /// alias, and the target (`importKey`). Reads no key and stores nothing; the import repeats
+    /// every check.
+    func checkImportTarget(appID: String, alias: String?, replacing: GitHubAppRecord.ID?) throws {
         let config = try VaultConfig(appID: appID, alias: alias)
-        let target = try importTarget(config: config, replacing: replacing)
-        if mode == .phoneSealed {
-            try checkOneSeal(target: target.id)
-        }
+        _ = try importTarget(config: config, replacing: replacing)
     }
 
     /// Imports a PEM (PKCS#1 or PKCS#8 RSA) for one App, stored behind Touch ID.
@@ -163,7 +149,7 @@ actor Vault: AppJWTSource {
         dropAll()
         // Never overwrite the active item before verifying its replacement. A rotation
         // gets a fresh account and ACL while preserving the record id and list position.
-        let account = GitHubAppRecord.keychainAccount(for: target.previous == nil ? target.id : UUID(), mode: .biometric)
+        let account = GitHubAppRecord.keychainAccount(for: target.previous == nil ? target.id : UUID())
         try store.store(pkcs1DER: der, account: account, authorization: nil)
         do {
             let readBack = try store.load(account: account, authorization: authorization)
@@ -182,112 +168,58 @@ actor Vault: AppJWTSource {
         return record
     }
 
-    /// Step 1 of a phone-sealed import (a Mac without biometry). The caller has already confirmed
-    /// the import with the owner on the phone. Validates App ID / alias, the target (as
-    /// `importKey`) and the key fully, generates K, seals the PKCS#1 DER under K, and stores
-    /// nothing. `pem` and the DER are zeroed on return, success or not. The caller enrolls `key`
-    /// with the phone, then calls `commitPhoneSealedImport`, or `discard()`s the result.
-    ///
-    /// At most one App is phone-sealed (`GitHubAppListError.phoneSealedAppExists`): the phone holds
-    /// one K for this Mac.
-    func preparePhoneSealedImport(
-        pem: SecretBytes,
-        appID: String,
-        alias: String?,
-        replacing: GitHubAppRecord.ID? = nil
-    ) throws -> PhoneSealedImport {
-        defer { pem.wipe() }
-        let config = try VaultConfig(appID: appID, alias: alias)
-        let target = try importTarget(config: config, replacing: replacing)
-        try checkOneSeal(target: target.id)
-        let der = try PrivateKeyPEM.pkcs1DER(fromPEM: pem)
-        defer { der.wipe() }
-        pem.wipe()
-        let metadata = try Self.metadata(of: der)
-        let record = GitHubAppRecord(
-            id: target.id, appID: config.appID, alias: config.alias, atRestMode: .phoneSealed,
-            keychainAccount: GitHubAppRecord.keychainAccount(for: target.id, mode: .phoneSealed),
-            keyFingerprintSHA256: metadata.fingerprint, keyBits: metadata.bits, keyImportedAt: clock()
-        )
-        let key = try PhoneSealedKey.generateKey()
-        do {
-            let sealed = try PhoneSealedKey.seal(der, key: key)
-            return PhoneSealedImport(key: key, sealed: sealed, record: record, previous: target.previous)
-        } catch {
-            key.wipe()
-            throw error
-        }
-    }
+    // MARK: - Restore
 
-    /// Step 2: K is enrolled with the phone. Drops every loaded key, stores the sealed box under
-    /// the App's account, reads it back and opens it with K (proving the stored box and K belong
-    /// together), then deletes the replaced item and saves the record. K is zeroed on return,
-    /// success or not. A failed read-back deletes the box just written and saves nothing.
-    @discardableResult
-    func commitPhoneSealedImport(_ prepared: PhoneSealedImport) throws -> GitHubAppRecord {
-        defer { prepared.discard() }
-        let record = prepared.record
-        dropAll()
-        try sealedStore.store(sealed: prepared.sealed, account: record.keychainAccount)
+    /// Puts one App of an owner-made backup back under its record id, stored behind Touch ID like
+    /// an import. Only for an App that is not listed, or is listed without its keychain item: an
+    /// existing item is never replaced or deleted. `authorization` reads the new item back and is
+    /// left valid for the caller's next entry.
+    func restoreApp(_ backup: GitHubAppRecord, pkcs1DER der: SecretBytes, authorization: VaultAuthorization) throws {
+        guard biometryAvailable() else { throw VaultError.noBiometry }
+        let list = configStore.apps()
+        if let listed = list.first(where: { $0.id == backup.id }), try store.exists(account: listed.keychainAccount) {
+            throw GitHubAppListError.duplicateAppID
+        }
+        let clashes = list.contains { app in
+            app.id != backup.id
+                && (app.matches(selector: backup.appID) || (backup.alias.map(app.matches(selector:)) ?? false))
+        }
+        guard !clashes else { throw GitHubAppListError.ambiguousSelector }
+        try PrivateKeyPEM.validatePKCS1(der)
+        let metadata = try Self.metadata(of: der)
+
+        var account = GitHubAppRecord.keychainAccount(for: backup.id)
+        if try store.exists(account: account) { account = GitHubAppRecord.keychainAccount(for: UUID()) }
+        try store.store(pkcs1DER: der, account: account, authorization: nil)
         do {
-            let readBack = try sealedStore.load(account: record.keychainAccount)
-            guard readBack == prepared.sealed else { throw VaultError.keychain(errSecInternalError) }
-            let der = try PhoneSealedKey.open(readBack, key: prepared.key)
-            defer { der.wipe() }
-            let probe = try VaultKey(pkcs1DER: der)
-            probe.drop()
+            let readBack = try store.load(account: account, authorization: authorization)
+            defer { readBack.wipe() }
+            guard readBack.hasSameBytes(as: der) else { throw VaultError.keychain(errSecInternalError) }
         } catch {
-            try? sealedStore.delete(account: record.keychainAccount)
+            try? store.delete(account: account)
             throw error
         }
-        if let previous = prepared.previous, previous.keychainAccount != record.keychainAccount {
-            try? deleteItem(of: previous)
-        }
-        configStore.upsert(record)
-        return record
+        configStore.upsert(GitHubAppRecord(
+            id: backup.id, appID: backup.appID, alias: backup.alias, atRestMode: .biometric,
+            keychainAccount: account, keyFingerprintSHA256: metadata.fingerprint, keyBits: metadata.bits,
+            keyImportedAt: backup.keyImportedAt
+        ))
     }
 
     // MARK: - Unlock
 
-    /// Loads every configured phone-sealed App's key with K released by the paired phone (by the
-    /// one-seal rule there is one such App). All or nothing: a box K does not open leaves nothing
-    /// new loaded. `phoneKey` is zeroed on return, success or not; so is each opened DER once its
-    /// `SecKey` exists. No phone-sealed App → `unlockMismatch`.
-    func load(phoneKey: SecretBytes) throws {
-        defer { phoneKey.wipe() }
-        let configured = configuredApps()
-        guard !configured.isEmpty else { throw VaultError.notConfigured }
-        let sealedApps = configured.filter { $0.atRestMode == .phoneSealed }
-        guard !sealedApps.isEmpty else { throw VaultError.unlockMismatch }
-        var loaded: [GitHubAppRecord.ID: VaultKey] = [:]
-        do {
-            for app in sealedApps {
-                let sealed = try sealedStore.load(account: app.keychainAccount)
-                let der = try PhoneSealedKey.open(sealed, key: phoneKey)
-                defer { der.wipe() }
-                loaded[app.id] = try VaultKey(pkcs1DER: der)
-            }
-        } catch {
-            loaded.values.forEach { $0.drop() }
-            throw error
-        }
-        install(loaded)
-    }
-
-    /// Loads every configured biometric App's key with one authorization (the Broker calls this
+    /// Loads every configured App's key with one authorization (the Broker calls this
     /// after the `Authorizer` verified a grant): one Touch ID sheet, then each App's item is read
     /// with the same evaluated context, no further sheet. All or nothing. Replaces keys already
     /// loaded. The authorization is invalidated on return; each DER read from the keychain is
-    /// zeroed once its `SecKey` exists. No biometric App → `unlockMismatch`.
+    /// zeroed once its `SecKey` exists.
     func load(authorization: VaultAuthorization) throws {
         defer { authorization.invalidate() }
         let configured = configuredApps()
         guard !configured.isEmpty else { throw VaultError.notConfigured }
-        let biometricApps = configured.filter { $0.atRestMode == .biometric }
-        guard !biometricApps.isEmpty else { throw VaultError.unlockMismatch }
         var loaded: [GitHubAppRecord.ID: VaultKey] = [:]
         do {
-            for app in biometricApps {
+            for app in configured {
                 let der = try store.load(account: app.keychainAccount, authorization: authorization)
                 defer { der.wipe() }
                 loaded[app.id] = try VaultKey(pkcs1DER: der)
@@ -314,16 +246,6 @@ actor Vault: AppJWTSource {
     /// At least one App has a record and a stored item. Reads no key bytes and shows no UI.
     func isConfigured() -> Bool {
         !configuredApps().isEmpty
-    }
-
-    /// What it takes to have every App's key in memory now. A missing phone-sealed key wins over a
-    /// missing biometric one: the phone leg can open only the former. No UI.
-    func keyState() -> VaultKeyState {
-        let configured = configuredApps()
-        guard !configured.isEmpty else { return .notConfigured }
-        let missing = configured.filter { keys[$0.id]?.isLoaded != true }
-        if missing.isEmpty { return .loaded }
-        return missing.contains { $0.atRestMode == .phoneSealed } ? .phoneSealedLocked : .biometricLocked
     }
 
     // MARK: - AppJWTSource
@@ -359,18 +281,12 @@ actor Vault: AppJWTSource {
     /// Records whose keychain item exists, in list order. Reads attributes only, no key bytes.
     private func configuredApps() -> [GitHubAppRecord] {
         configStore.apps().filter { app in
-            switch app.atRestMode {
-            case .biometric: (try? store.exists(account: app.keychainAccount)) ?? false
-            case .phoneSealed: (try? sealedStore.exists(account: app.keychainAccount)) ?? false
-            }
+            (try? store.exists(account: app.keychainAccount)) ?? false
         }
     }
 
     private func deleteItem(of app: GitHubAppRecord) throws {
-        switch app.atRestMode {
-        case .biometric: try store.delete(account: app.keychainAccount)
-        case .phoneSealed: try sealedStore.delete(account: app.keychainAccount)
-        }
+        try store.delete(account: app.keychainAccount)
     }
 
     private func dropAll() {
@@ -425,13 +341,6 @@ actor Vault: AppJWTSource {
             if introduced.contains(where: app.matches(selector:)) {
                 throw GitHubAppListError.ambiguousSelector
             }
-        }
-    }
-
-    /// The phone holds one K for this Mac: no App but `target` may be phone-sealed.
-    private func checkOneSeal(target: GitHubAppRecord.ID) throws {
-        guard !configStore.apps().contains(where: { $0.atRestMode == .phoneSealed && $0.id != target }) else {
-            throw GitHubAppListError.phoneSealedAppExists
         }
     }
 

@@ -4,7 +4,7 @@ import Foundation
 /// renumbered. Usage is 64 (`EX_USAGE`); an error string this build does not know is 1.
 ///
 /// Numbers left unused, from codes that were not ported: 3 (`db_not_open`), 10 (`locked`),
-/// 17 (`phone_not_delivered`), 18 (`write_not_granted`), 19 (`read_only`), 20
+/// 17 (retired), 18 (`write_not_granted`), 19 (`read_only`), 20
 /// (`ssh_agent_disabled`), 22 (`ssh_socket_unavailable`), 23 (`ssh_no_marked_keys`). 21 was
 /// already unused.
 enum GateExit {

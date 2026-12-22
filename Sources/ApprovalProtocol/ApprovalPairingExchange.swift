@@ -1,13 +1,11 @@
 import CryptoKit
 import Foundation
 
-// What the numeric-comparison pairing (`ApprovalPairingSAS.swift`) shares with
-// rest of the pairing code: the key and agreement primitives, the window's deadline and budget,
-// and the two sealed payloads. The PIN pairing (the typed 6 digits, `K_pin`,
-// `MacPairingExchange` / `PhonePairingExchange` state machines and their proofs) is removed; the
-// wire kind names `pairHello`, `pairOffer`, `pairConfirm`, `pairGrant` and `pairFailure` stay in
-// `ApprovalWire.swift`, because a device on the old pairing is still answered in `pairFailure`
-// (`SASPairingListener.refusal(for:olderPeerText:)`).
+// What the numeric-comparison pairing (`ApprovalPairingSAS.swift`) shares with the rest of the
+// pairing code: the key and agreement primitives, the window's deadline and budget, and the two
+// sealed payloads. The PIN pairing is removed; the wire kind names `pairHello`, `pairOffer`,
+// `pairConfirm`, `pairGrant` and `pairFailure` stay in `ApprovalWire.swift`, because a device on
+// the old pairing is still answered in `pairFailure` (`SASPairingListener.refusal(for:olderPeerText:)`).
 //
 
 /// Why a key could not be used.
@@ -121,28 +119,26 @@ enum ApprovalPairingCrypto {
     }
 }
 
-/// What the phone tells the Mac about itself, sealed in `confirm` under the identity key.
+/// What the connecting Mac tells the gate about itself, sealed in `confirm` under the identity key.
 ///
 /// Sealed rather than in clear: the confirm's proof covers the transcript, not the body, and the
-/// Mac stores these keys as the phone's. A plaintext key could be swapped by a relay.
-struct PairingPhoneIdentity: Codable, Equatable, Sendable {
+/// gate stores these values as the peer's. A plaintext field could be swapped by a relay. The key
+/// fields are part of the sealed JSON the gate decodes; a Mac client sends them empty.
+struct PairingPeerIdentity: Codable, Equatable, Sendable {
     var approverID: UUID
     var deviceName: String
-    /// The Secure Enclave signing key (x963): verdict signatures stay an end-to-end check.
     var signingPublicKeyX963: Data
-    /// The unlock key-agreement key (x963).
     var agreementPublicKeyX963: Data
-    /// Wi-Fi sync: a ``PairingPeerKind`` raw value. Absent (every phone, every Release
-    /// peer) means `approver`. A Mac client sends `mac-client` and empty key fields.
+    /// A ``PairingPeerKind`` raw value: `mac-client`.
     var peerKind: String?
 }
 
-/// What the Mac seals in `grant`: the long-term trust key and who granted it. The phone files the key under `macID`, which survives a rename.
+/// What the gate seals in `grant`: the long-term trust key and who granted it.
 struct PairingGrantPayload: Codable, Equatable, Sendable {
     var trustKey: Data
     var macID: String
     var macName: String
-    /// Wi-Fi sync: the kind the Mac admitted, echoed so a Mac client can refuse a
-    /// grant that does not say `mac-client` (a Release Mac, or a phone window).
+    /// The kind the gate admitted, echoed so a Mac client can refuse a grant that does not say
+    /// `mac-client`.
     var peerKind: String?
 }

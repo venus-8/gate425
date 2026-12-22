@@ -8,6 +8,20 @@ extension Gate425AppDelegate {
         InfisicalIdentityStore(defaults: .standard).identities()
     }
 
+    /// Reads the saved client secret only after an explicit Touch ID confirmation.
+    func revealInfisicalClientSecret(_ id: InfisicalIdentityRecord.ID) async throws -> String {
+        let importer = InfisicalIdentityImporter(
+            secretSource: KeychainInfisicalSecretSource(store: KeychainKeyStore()),
+            identityStore: InfisicalIdentityStore(defaults: .standard),
+            biometryAvailable: { Biometry.system() },
+            confirmWithBiometry: {
+                await Self.confirmImportWithTouchID(reason: InfisicalIdentityImporter.revealConfirmationTitle)
+            },
+            endIdentityGrants: {}
+        )
+        return try await importer.revealClientSecret(id: id)
+    }
+
     /// Imports (or replaces) an Infisical machine identity. Confirmed with Touch ID.
     /// `clientSecret` is wiped by the importer on every path.
     @discardableResult
@@ -17,6 +31,7 @@ extension Gate425AppDelegate {
         clientSecret: SecretBytes,
         organizationSlug: String?,
         alias: String?,
+        allowedSecretsJSON: String = "",
         replacing: InfisicalIdentityRecord.ID? = nil
     ) async throws -> InfisicalIdentityRecord {
         let identityStore = InfisicalIdentityStore(defaults: .standard)
@@ -41,6 +56,7 @@ extension Gate425AppDelegate {
             clientSecret: clientSecret,
             organizationSlug: organizationSlug,
             alias: alias,
+            allowedSecretsJSON: allowedSecretsJSON,
             replacing: replacing
         )
     }

@@ -113,8 +113,6 @@ struct GrantDetailContent: View {
                         Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.kubernetesClusterLabel(grant.owner))")
                     case .r2:
                         Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.r2ProfileLabel(grant.owner))")
-                    case .wallet:
-                        Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.walletLabel(grant.owner))")
                     case .kv:
                         Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.kvGrantLabel(grant.owner))")
                     case .github:
@@ -180,7 +178,7 @@ struct GrantDetailContent: View {
             case .r2:
                 Text(
                     UIFormatting.r2GrantScopeLine(
-                        ttlMinutes: grant.ttlMinutes
+                        ttlSeconds: grant.ttlSeconds
                     )
                 )
                 .font(Theme.Typography.bodySM)
@@ -188,15 +186,13 @@ struct GrantDetailContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Theme.Spacing.gutterLG)
                 .padding(.vertical, Theme.Spacing.gutterMD)
-            case .wallet:
-                Text(UIFormatting.walletGrantScopeLine(ttlHours: grant.ttlHours))
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurface)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Spacing.gutterLG)
                     .padding(.vertical, Theme.Spacing.gutterMD)
             case .kv:
-                Text(UIFormatting.kvGrantScopeLine(ttlHours: grant.ttlHours))
+                Text(UIFormatting.kvGrantScopeLine(ttlSeconds: grant.ttlSeconds))
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurface)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,8 +233,7 @@ struct GrantDetailContent: View {
                 value: UIFormatting.grantApprovedViaText(
                     via: grant.approvedVia,
                     issuedAt: grant.issuedAt,
-                    ttlHours: grant.ttlHours,
-                    ttlMinutes: grant.ttlMinutes
+                    ttlSeconds: grant.ttlSeconds
                 ),
                 mono: false
             )

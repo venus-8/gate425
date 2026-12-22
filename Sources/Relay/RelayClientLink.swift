@@ -43,7 +43,7 @@ final class LiveRelayClientLinkFactory: RelayClientLinkFactory {
     func makeSessionLink(endpoint: NWEndpoint, relayID: UUID, trustKey: Data) -> any RelayClientLink {
         ApprovalFramedConnection(
             endpoint: endpoint,
-            parameters: ApprovalTLS.phoneParameters(approverID: relayID, trustKey: trustKey)
+            parameters: ApprovalTLS.sessionClientParameters(approverID: relayID, trustKey: trustKey)
         )
     }
 }

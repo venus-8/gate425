@@ -16,7 +16,6 @@ struct Gate425App: App {
                 } else {
                     GrantsWindowView(
                         grantsModel: appDelegate.grantsModel,
-                        phoneHost: appDelegate.phoneHost,
                         vault: appDelegate.vault,
                         relayHost: appDelegate.relayHost,
                         historyStore: appDelegate.historyStore,
@@ -25,7 +24,6 @@ struct Gate425App: App {
                                 + appDelegate.infisicalIdentities().count
                                 + appDelegate.r2Profiles().count
                                 + appDelegate.kvSources().count
-                                + appDelegate.wallets().count
                         }
                     )
                 }

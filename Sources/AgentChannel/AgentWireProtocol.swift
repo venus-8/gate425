@@ -215,9 +215,19 @@ enum AgentOp {
         "version": .number(Double(AgentProtocol.version)),
     ])
 
-    /// `true` only when `result` is exactly `pingResult`.
+    /// `true` for `pingResult`, alone or with the relay's `gate: {reachable, name?}`.
     static func isPingResult(_ result: AgentJSON) -> Bool {
-        result == pingResult
+        guard case .object(var root) = result else { return false }
+        if let gate = root.removeValue(forKey: "gate") {
+            guard case .object(var fields) = gate,
+                  case .bool? = fields.removeValue(forKey: "reachable")
+            else { return false }
+            if let name = fields.removeValue(forKey: "name") {
+                guard case .string = name else { return false }
+            }
+            guard fields.isEmpty else { return false }
+        }
+        return AgentJSON.object(root) == pingResult
     }
 
     /// The single owner of the unknown-op rule. The server's request processor calls this once,

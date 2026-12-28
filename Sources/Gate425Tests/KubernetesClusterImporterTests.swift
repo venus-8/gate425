@@ -247,14 +247,14 @@ struct KubernetesClusterImporterTests {
         #expect(rig.endGrantsIDs.isEmpty)
     }
 
-    @Test func defaultAliasFromContextName() async throws {
+    @Test func blankAliasDefaultsToContextName() async throws {
         let rig = KubernetesImportRig()
         let text = KubernetesImportRig.document(user: "    token: t\n")
         let record = try await rig.importer().importCluster(
             kubeconfigText: text,
             namespace: "agents",
             serviceAccount: "gate",
-            alias: nil
+            alias: ""
         )
         #expect(record.alias == "agents")
     }
@@ -289,34 +289,6 @@ struct KubernetesClusterImporterTests {
             try KubernetesKubeconfig.parse(draft.text, contextName: snapshot.selectedContext)
         }
 
-        let sheet = ImportKubernetesClusterSheetContent(
-            title: "Test import",
-            kubeconfigStatusLine: snapshot.statusLine,
-            parsedServer: nil,
-            parsedIdentity: nil,
-            identityModePill: nil,
-            contextNames: snapshot.contextNames,
-            selectedContext: .constant(snapshot.selectedContext),
-            onChooseFile: {},
-            onPaste: {},
-            tokenTarget: .idle,
-            namespace: .constant(""),
-            serviceAccount: .constant(""),
-            onNamespaceChange: { _ in },
-            onServiceAccountChange: { _ in },
-            onCreatePreferredAgent: {},
-            onCopyKubectlLine: {},
-            isCreatingAgent: false,
-            alias: .constant(""),
-            parseError: nil,
-            errorMessage: KubernetesSettingsFormatting.errorSentence(KubernetesKubeconfigError.exec),
-            isImporting: false,
-            canSubmit: false,
-            onCancel: {},
-            onImport: {}
-        )
-        #expect(sheet.showsDetectedClusterCard)
-
         draft.selectContext("other-ok")
         let rig = KubernetesImportRig()
         let record = try await rig.importer().importCluster(
@@ -329,6 +301,53 @@ struct KubernetesClusterImporterTests {
         #expect(record.serverHost == "other.example:6443")
         #expect(rig.verifyCalls == 1)
         #expect(rig.verifyBeforeBiometry)
+    }
+
+    @Test func importOnAMacWithoutTouchIDUsesThePasswordWhenAllowed() async throws {
+        let rig = KubernetesImportRig(biometry: false)
+        let keys = MemoryKeyStore()
+        let text = KubernetesImportRig.document(user: "    token: synthetic\n")
+        rig.passwordApproval = true
+        let record = try await rig.importer(store: keys).importCluster(
+            kubeconfigText: text, namespace: "agents", serviceAccount: "gate", alias: "mini-k8s"
+        )
+
+        #expect(record.atRestMode == .password)
+        #expect(rig.clusterStore.clusters() == [record])
+        #expect(keys.passwordAccounts == [record.keychainAccount])
+        #expect(rig.passwordConfirmations == 1)
+        #expect(rig.biometricConfirmations == 0)
+
+        let renamed = try await rig.importer(store: keys).rename(id: record.id, alias: "mini-k8s-ai")
+        #expect(renamed.atRestMode == .password)
+        #expect(rig.passwordConfirmations == 2)
+    }
+
+    @Test func aBiometricClusterIsNeverRewrittenWithThePassword() async throws {
+        let rig = KubernetesImportRig()
+        let keys = MemoryKeyStore()
+        let text = KubernetesImportRig.document(user: "    token: synthetic\n")
+        let record = try await rig.importer(store: keys).importCluster(
+            kubeconfigText: text, namespace: "agents", serviceAccount: "gate", alias: "laptop"
+        )
+        let blob = keys.stored(account: record.keychainAccount)
+        rig.biometry = false
+        rig.passwordApproval = true
+
+        await #expect(throws: VaultError.noBiometry) {
+            try await rig.importer(store: keys).importCluster(
+                kubeconfigText: text, namespace: "other", serviceAccount: "gate", alias: "laptop",
+                replacing: record.id
+            )
+        }
+        await #expect(throws: VaultError.noBiometry) {
+            try await rig.importer(store: keys).rename(id: record.id, alias: "mini")
+        }
+
+        #expect(rig.passwordConfirmations == 0)
+        #expect(rig.clusterStore.clusters() == [record])
+        #expect(keys.stored(account: record.keychainAccount) == blob)
+        #expect(keys.passwordAccounts.isEmpty)
     }
 
     @Test func replaceKeepsIdOverwritesKeychainAndEndsGrants() async throws {
@@ -495,6 +514,8 @@ private final class KubernetesImportRig {
     var biometry: Bool
     var approveBiometry: Bool
     var verifyError: (any Error)?
+    var passwordApproval = false
+    private(set) var passwordConfirmations = 0
     private(set) var biometricConfirmations = 0
     private(set) var verifyCalls = 0
     private(set) var verifyBeforeBiometry = false
@@ -519,9 +540,9 @@ private final class KubernetesImportRig {
         UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
     }
 
-    func importer() -> KubernetesClusterImporter {
-        KubernetesClusterImporter(
-            secretSource: KeychainKubernetesSecretSource(store: keyStore),
+    func importer(store: (any KeyStore)? = nil) -> KubernetesClusterImporter {
+        var importer = KubernetesClusterImporter(
+            secretSource: KeychainKubernetesSecretSource(store: store ?? keyStore),
             clusterStore: clusterStore,
             biometryAvailable: { [weak self] in self?.biometry ?? false },
             confirmWithBiometry: { [weak self] in
@@ -543,6 +564,12 @@ private final class KubernetesImportRig {
             },
             now: { [fixedNow] in fixedNow }
         )
+        importer.passwordApproval = { [weak self] in self?.passwordApproval ?? false }
+        importer.confirmWithPassword = { [weak self] in
+            self?.passwordConfirmations += 1
+            return VaultAuthorization(context: LAContext(), factor: .password)
+        }
+        return importer
     }
 
     static func document(

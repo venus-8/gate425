@@ -138,12 +138,15 @@ final class CoordinatorRelayGateway: RelayGateway, @unchecked Sendable {
     }
 }
 
-/// Mode-aware handler: gate uses the broker; relay forwards. Mode is re-read each request so a
-/// Settings change takes effect without rebuilding the channel.
+/// Mode-aware handler: gate uses the broker; relay forwards; mixed splits between the two
+/// (``MixedRequestHandler``). Mode is re-read each request so a Settings change takes effect
+/// without rebuilding the channel.
 struct ModeAwareRequestHandler: AgentRequestHandling {
     let gateHandler: any AgentRequestHandling
     let relayHandler: any AgentRequestHandling
     let mode: @Sendable () -> AppMode
+    /// Records held on this Mac; read per request in mixed mode.
+    var localRecords = MixedLocalRecords()
 
     func handle(_ request: AgentRequest, from peer: AgentPeer) async -> AgentResponse {
         switch mode() {
@@ -151,6 +154,12 @@ struct ModeAwareRequestHandler: AgentRequestHandling {
             return await gateHandler.handle(request, from: peer)
         case .relay:
             return await relayHandler.handle(request, from: peer)
+        case .mixed:
+            return await MixedRequestHandler(
+                local: gateHandler,
+                relay: relayHandler,
+                records: localRecords
+            ).handle(request, from: peer)
         }
     }
 }

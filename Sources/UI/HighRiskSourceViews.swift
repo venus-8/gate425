@@ -7,52 +7,31 @@ enum HighRiskAccessibility {
     static let caution = "approval-high-risk-caution"
 }
 
-/// Add and Edit sheets: one compact amber row, a checkbox on the left and the consequence on
-/// the right (Stitch "High-risk / Broad-grant Caution Option"). Same for every source type.
-struct HighRiskSourceField: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        HStack(spacing: Theme.Spacing.gutterXS) {
-            Toggle(isOn: $isOn) {
-                HStack(spacing: Theme.Spacing.gutterXS) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(Theme.Typography.labelSM)
-                        .accessibilityHidden(true)
-                    Text("High-risk secret")
-                        .font(Theme.Typography.labelSM)
-                }
-            }
-            .toggleStyle(.checkbox)
-            .accessibilityIdentifier(HighRiskAccessibility.field)
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text("Requires explicit approval")
-                .font(Theme.Typography.bodySM)
-        }
-        .foregroundStyle(Theme.Colors.onWarningContainer)
-        .padding(.horizontal, Theme.Spacing.gutterSM)
-        .padding(.vertical, Theme.Spacing.gutterXS)
-        .background(Theme.Colors.warningContainer.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Colors.warning, lineWidth: Theme.Layout.hairline)
-        )
-    }
-}
-
 /// Settings → Sources: the pill after the provider pill on a high-risk row.
 struct HighRiskSourceBadge: View {
     var body: some View {
-        Text("High-risk")
+        SettingsRiskPill(risk: .highRisk)
+            .accessibilityIdentifier(HighRiskAccessibility.sourceBadge)
+    }
+}
+
+struct SettingsRiskPill: View {
+    let risk: SourceGroupRisk
+
+    var body: some View {
+        let highRisk = risk == .highRisk
+        Text(highRisk ? "High-risk" : "Ordinary")
             .font(Theme.Typography.labelSM)
-            .foregroundStyle(Theme.Colors.onWarningContainer)
+            .foregroundStyle(highRisk ? Theme.Colors.onWarningContainer : Theme.Colors.onSurfaceVariant)
             .padding(.horizontal, Theme.Spacing.gutterSM)
             .padding(.vertical, Theme.Spacing.gutterXXS)
-            .background(Theme.Colors.warningContainer)
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Theme.Colors.warning, lineWidth: Theme.Layout.hairline))
-            .accessibilityIdentifier(HighRiskAccessibility.sourceBadge)
+            .background(highRisk ? Theme.Colors.warningContainer : Theme.Colors.surfaceContainer, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(
+                    highRisk ? Theme.Colors.warning : Theme.Colors.outlineVariant,
+                    lineWidth: Theme.Layout.hairline
+                )
+            }
     }
 }
 

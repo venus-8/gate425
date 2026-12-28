@@ -340,8 +340,8 @@ struct BrokerTests {
         #expect(Set(snap.grants.map(\.owner)) == Set(["acme", "other"]))
     }
 
-    /// Live login + no-repo request → elevation; same elevated again → no new auth;
-    /// wider elevated (adds workflows) → a new one and union on the elevation grant.
+    /// Live login + elevated owner-wide request → elevation; same elevated again → no new auth;
+    /// wider elevated (adds administration) → a new one and union on the elevation grant.
     @Test func liveLoginThenElevationAndUnion() async throws {
         let h = BrokerHarness()
         _ = try await h.token(
@@ -357,19 +357,20 @@ struct BrokerTests {
 
         let elevated = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(h.authorizer.callCount == 2)
         #expect(elevated.repositories == ["*"])
-        #expect(elevated.permissions == ["contents": "write"])
+        #expect(elevated.permissions == ["workflows": "write"])
         #expect(elevated.grantExpiresAt == h.clock.start.addingTimeInterval(3600))
         #expect(h.authorizer.requests[1].repositories == ["*"])
         #expect(h.authorizer.requests[1].ttlHours == 1)
-        #expect(h.authorizer.requests[1].broadReasons == [.allRepositories])
+        #expect(h.authorizer.requests[1].broadReasons
+            == [.allRepositories, .elevatedPermission(name: "workflows", level: "write")])
 
         let again = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(h.authorizer.callCount == 2)
         #expect(again.grantExpiresAt == elevated.grantExpiresAt)
@@ -377,11 +378,11 @@ struct BrokerTests {
         h.clock.advance(seconds: 10)
         let wider = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write", "workflows": "write"]
+            permissions: ["workflows": "write", "administration": "write"]
         ).get()
         #expect(h.authorizer.callCount == 3)
         #expect(wider.repositories == ["*"])
-        #expect(wider.permissions == ["contents": "write", "workflows": "write"])
+        #expect(wider.permissions == ["workflows": "write", "administration": "write"])
         let later = h.clock.now().addingTimeInterval(3600)
         #expect(wider.grantExpiresAt == later)
 
@@ -389,8 +390,8 @@ struct BrokerTests {
         #expect(snap.grants.count == 2)
         let elevation = try #require(snap.grants.first { $0.ttlHours == 1 })
         #expect(elevation.repositories == ["*"])
-        #expect(elevation.permissions["contents"] == "write")
         #expect(elevation.permissions["workflows"] == "write")
+        #expect(elevation.permissions["administration"] == "write")
         #expect(elevation.expiresAt == later)
         let stillLogin = try #require(snap.grants.first { $0.id == login.id })
         #expect(stillLogin.permissions == Self.normalPermissionStrings)
@@ -472,7 +473,7 @@ struct BrokerTests {
         #expect(first.repositories == ["gate425"])
         #expect(first.grantExpiresAt == h.clock.start.addingTimeInterval(4 * 3600))
 
-        h.clock.advance(seconds: 3600)
+        h.clock.advance(seconds: 600)
         let second = try await h.token(
             Self.claudePeer,
             repo: "gate425",
@@ -482,11 +483,24 @@ struct BrokerTests {
         #expect(second.token == first.token)
         #expect(second.grantExpiresAt == first.grantExpiresAt)
 
+        let refreshed = try await h.token(
+            Self.claudePeer,
+            repo: "gate425",
+            permissions: ["contents": "write"],
+            minRemainingMinutes: 55
+        ).get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(refreshed.token != first.token)
+        #expect(refreshed.cached == false)
+        #expect(refreshed.grantExpiresAt == first.grantExpiresAt)
+
         let records = h.audit.records
-        #expect(records.count == 2)
-        #expect(records.map(\.authorizedNow) == [true, false])
-        #expect(records.map(\.cached) == [false, true])
+        #expect(records.count == 3)
+        #expect(records.map(\.authorizedNow) == [true, false, false])
+        #expect(records.map(\.cached) == [false, true, false])
         #expect(Set(records.map(\.grantID)).count == 1)
+        #expect(first.cached == false)
+        #expect(second.cached == true)
         #expect(h.authorizer.issued.allSatisfy { $0.isInvalidated })
     }
 
@@ -645,32 +659,32 @@ struct BrokerTests {
         let h = BrokerHarness()
         let first = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(first.grantExpiresAt == h.clock.start.addingTimeInterval(3600))
         #expect(h.authorizer.callCount == 1)
         h.clock.advance(seconds: 1800)
         let second = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write", "workflows": "write"],
+            permissions: ["workflows": "write", "administration": "write"],
             ttlHours: 6
         ).get()
         let later = h.clock.now().addingTimeInterval(3600)
         #expect(h.authorizer.callCount == 2)
-        #expect(h.authorizer.requests[1].permissions == ["contents": "write", "workflows": "write"])
+        #expect(h.authorizer.requests[1].permissions == ["workflows": "write", "administration": "write"])
         #expect(h.authorizer.requests[1].ttlHours == 1)
         #expect(second.grantExpiresAt == later)
         #expect(second.repositories == ["*"])
-        #expect(second.permissions == ["contents": "write", "workflows": "write"])
+        #expect(second.permissions == ["workflows": "write", "administration": "write"])
         let calls = try #require(h.minters.all.first?.calls)
         #expect(h.minters.all.count == 1)
         #expect(calls.count == 2)
         #expect(calls[0].repositories == nil)
         #expect(calls[1].repositories == nil)
-        #expect(calls[1].permissions == ["contents": "write", "workflows": "write"])
+        #expect(calls[1].permissions == ["workflows": "write", "administration": "write"])
         let grant = try #require(await h.broker.snapshot().grants.first)
         #expect(grant.repositories == ["*"])
-        #expect(grant.permissions == ["contents": "write", "workflows": "write"])
+        #expect(grant.permissions == ["workflows": "write", "administration": "write"])
         #expect(grant.expiresAt == later)
         #expect(grant.issuedAt == h.clock.start)
         #expect(grant.ttlHours == 1)
@@ -680,7 +694,7 @@ struct BrokerTests {
         h.clock.advance(seconds: 10)
         let covered = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write", "workflows": "write"]
+            permissions: ["workflows": "write", "administration": "write"]
         ).get()
         #expect(h.authorizer.callCount == 2)
         #expect(covered.grantExpiresAt == later)
@@ -688,13 +702,13 @@ struct BrokerTests {
         // Wider elevation: new sheet, union, expiresAt = later of current and now+elevation_ttl.
         let wider = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write", "workflows": "write", "administration": "write"]
+            permissions: ["workflows": "write", "administration": "write", "secrets": "write"]
         ).get()
         let afterWider = max(later, h.clock.now().addingTimeInterval(3600))
         #expect(h.authorizer.callCount == 3)
         #expect(wider.grantExpiresAt == afterWider)
         let widened = try #require(await h.broker.snapshot().grants.first)
-        #expect(widened.permissions["administration"] == "write")
+        #expect(widened.permissions["secrets"] == "write")
         #expect(widened.expiresAt == afterWider)
         #expect(widened.ttlHours == 1)
     }
@@ -703,23 +717,23 @@ struct BrokerTests {
         let h = BrokerHarness(script: .steps([.verify, .deny]))
         let approved = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         let denied = await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write", "workflows": "write"]
+            permissions: ["workflows": "write", "administration": "write"]
         )
         #expect(denied.failure?.code == .denied)
         let again = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(h.authorizer.callCount == 2)
         #expect(again.token == approved.token)
         #expect(again.grantExpiresAt == approved.grantExpiresAt)
         let grant = try #require(await h.broker.snapshot().grants.first)
         #expect(grant.repositories == ["*"])
-        #expect(grant.permissions == ["contents": "write"])
+        #expect(grant.permissions == ["workflows": "write"])
         #expect(h.minters.all.count == 1)
         #expect(h.minters.all[0].calls.count == 2)
     }
@@ -728,13 +742,13 @@ struct BrokerTests {
         let h = BrokerHarness(script: .steps([.verify, .hang]), approvalTimeout: 30)
         _ = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         let before = try #require(await h.broker.snapshot().grants.first)
         let pending = Task {
             await h.token(
                 Self.claudePeer,
-                permissions: ["contents": "write", "workflows": "write"]
+                permissions: ["workflows": "write", "administration": "write"]
             )
         }
         try await eventually { await h.broker.snapshot().pendingAuthorizations.count == 1 }
@@ -744,7 +758,7 @@ struct BrokerTests {
         #expect(await h.broker.snapshot().grants == [before])
         let served = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(h.authorizer.callCount == 2)
         #expect(served.grantExpiresAt == before.expiresAt)
@@ -755,17 +769,17 @@ struct BrokerTests {
         let h = BrokerHarness(script: .steps([.verify, .hang]), approvalTimeout: 0.2)
         _ = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"]
+            permissions: ["workflows": "write"]
         ).get()
         #expect(
             await h.code(
                 Self.claudePeer,
-                permissions: ["contents": "write", "workflows": "write"]
+                permissions: ["workflows": "write", "administration": "write"]
             ) == .timeout
         )
         let grant = try #require(await h.broker.snapshot().grants.first)
         #expect(grant.repositories == ["*"])
-        #expect(grant.permissions == ["contents": "write"])
+        #expect(grant.permissions == ["workflows": "write"])
         #expect(await h.broker.snapshot().pendingAuthorizations.isEmpty)
     }
 
@@ -776,12 +790,12 @@ struct BrokerTests {
             wideBox.set(Task {
                 await h.token(
                     Self.claudePeer,
-                    permissions: ["contents": "write", "workflows": "write"]
+                    permissions: ["workflows": "write", "administration": "write"]
                 )
             })
         }
         let narrow = Task {
-            await h.token(Self.claudePeer, permissions: ["contents": "write"])
+            await h.token(Self.claudePeer, permissions: ["workflows": "write"])
         }
         try await eventually { h.authorizer.callCount == 1 && wideBox.value != nil }
         for _ in 0..<8 {
@@ -802,9 +816,9 @@ struct BrokerTests {
         #expect(h.authorizer.callCount == 2)
         #expect(h.authorizer.maxInFlight == 1)
         #expect(narrowReply.repositories == ["*"])
-        #expect(narrowReply.permissions == ["contents": "write"])
+        #expect(narrowReply.permissions == ["workflows": "write"])
         #expect(wideReply.repositories == ["*"])
-        #expect(wideReply.permissions == ["contents": "write", "workflows": "write"])
+        #expect(wideReply.permissions == ["workflows": "write", "administration": "write"])
         let calls = try #require(h.minters.all.first?.calls)
         #expect(h.minters.all.count == 1)
         #expect(calls.count == 2)
@@ -812,8 +826,8 @@ struct BrokerTests {
         #expect(calls[1].repositories == nil)
         let grant = try #require(await h.broker.snapshot().grants.first)
         #expect(grant.repositories == ["*"])
-        #expect(grant.permissions["contents"] == "write")
         #expect(grant.permissions["workflows"] == "write")
+        #expect(grant.permissions["administration"] == "write")
     }
 
     @Test func grantScopeCoversASubsetAndUnionsTheRest() {
@@ -895,8 +909,29 @@ struct BrokerTests {
         #expect(minted.owner == "acme")
         #expect(minted.repositories == nil)
         #expect(reply.repositories == ["*"])
+        #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(4 * 3600))
+        #expect(h.authorizer.requests.first?.broadReasons.isEmpty == true)
+
+        let named = try await h.token(Self.claudePeer, repo: "gate425").get()
+        #expect(h.authorizer.callCount == 1)
+        #expect(named.grantExpiresAt == reply.grantExpiresAt)
+    }
+
+    @Test func ownerWideRequestWithinNormalTakesTheRequestedLifetime() async throws {
+        let h = BrokerHarness(ttlRange: .stored(minHours: 1, maxHours: 24))
+        let reply = try await h.token(Self.claudePeer, ttlHours: 8).get()
+        #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(8 * 3600))
+        #expect(h.authorizer.requests.first?.ttlHours == 8)
+        #expect(h.authorizer.requests.first?.broadReasons.isEmpty == true)
+        #expect(await h.broker.snapshot().grants.count == 1)
+    }
+
+    @Test func ownerWideRequestAtAdminStaysElevated() async throws {
+        let h = BrokerHarness()
+        let reply = try await h.token(Self.claudePeer, permissions: ["contents": "admin"]).get()
         #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(3600))
-        #expect(h.authorizer.requests.first?.broadReasons == [.allRepositories])
+        #expect(h.authorizer.requests.first?.broadReasons
+            == [.allRepositories, .adminPermission("contents")])
     }
 
     @Test func anExpiredGrantAsksAgain() async throws {
@@ -955,13 +990,13 @@ struct BrokerTests {
 
     @Test func pendingGitHubElevationShowsCombinedScopeAndExistingExpiry() async throws {
         let h = BrokerHarness(script: .steps([.verify, .hang]))
-        let initial = try await h.token(Self.claudePeer, permissions: ["contents": "write"]).get()
-        let call = Task { await h.token(Self.claudePeer, repo: "gate425", permissions: ["workflows": "write"]) }
+        let initial = try await h.token(Self.claudePeer, permissions: ["workflows": "write"]).get()
+        let call = Task { await h.token(Self.claudePeer, repo: "gate425", permissions: ["administration": "write"]) }
         try await eventually { await !h.broker.snapshot().pendingAuthorizations.isEmpty }
         let pending = try #require(await h.broker.snapshot().pendingAuthorizations.first)
         #expect(pending.request.repositories == ["gate425"])
         #expect(pending.githubCoverage?.repositories == ["*"])
-        #expect(pending.githubCoverage?.permissions == ["contents": .write, "workflows": .write])
+        #expect(pending.githubCoverage?.permissions == ["workflows": .write, "administration": .write])
         #expect(pending.existingGitHubGrantExpiry == initial.grantExpiresAt)
         await h.broker.denyAuthorization(id: pending.id)
         #expect(await call.value.failure?.code == .denied)
@@ -1198,6 +1233,7 @@ struct BrokerTests {
         #expect(line.contains(record.tokenFingerprint))
         #expect(!String(describing: record).contains(reply.token))
         #expect(!String(describing: reply).contains(reply.token))
+        #expect(!String(reflecting: reply).contains(reply.token))
         #expect(TokenFingerprint.of("abc") == "ba7816bf8f01")
     }
 
@@ -1278,7 +1314,7 @@ struct BrokerTests {
         let h = BrokerHarness(ttlRange: .stored(minHours: 1, maxHours: 24))
         let reply = try await h.token(
             Self.claudePeer,
-            permissions: ["contents": "write"],
+            permissions: ["workflows": "write"],
             ttlHours: 24
         ).get()
         #expect(h.authorizer.requests.first?.ttlHours == 1)
@@ -1632,7 +1668,8 @@ struct BrokerTests {
             return
         }
         #expect(response.id == "t1")
-        #expect(Set(result.keys) == ["token", "expires_at", "repositories", "permissions", "grant_expires_at"])
+        #expect(Set(result.keys) == ["token", "expires_at", "repositories", "permissions", "grant_expires_at", "cached"])
+        #expect(result["cached"] == .bool(false))
         #expect(result["repositories"] == .array([.string("gate425")]))
         #expect(result["grant_expires_at"] == .string(h.clock.start.addingTimeInterval(2 * 3600).formatted(.iso8601)))
 
@@ -1861,11 +1898,11 @@ struct BrokerTests {
 
         _ = try await h.token(Self.claudePeer, repo: "gate425").get()
         #expect(h.authorizer.callCount == 1)
-        #expect(h.authorizer.requests[0].requiresLocalBiometry == false)
+        #expect(h.authorizer.requests[0].opensOwnCredential == false)
 
         let first = try await h.infisical(identity: "PROD").get()
         #expect(h.authorizer.callCount == 2)
-        #expect(h.authorizer.requests[1].requiresLocalBiometry == true)
+        #expect(h.authorizer.requests[1].opensOwnCredential == true)
         #expect(h.authorizer.requests[1].loginTitleOwner == "Infisical · prod")
         #expect(h.authorizer.requests[1].owner == "prod")
         #expect(h.authorizer.requests[1].repositories.isEmpty)
@@ -1890,6 +1927,77 @@ struct BrokerTests {
         _ = try await h.token(Self.claudePeer, repo: "other").get()
         #expect(h.authorizer.callCount == 3, "the GitHub login still covers a later GitHub request")
         #expect(await h.keys.loads == 1)
+    }
+
+    @Test func leavingMixedModeEndsAnApprovedGrantStillLoadingItsKey() async {
+        let h = BrokerHarness(script: .steps([.verify, .hang]))
+        let load = FakeGate()
+        await h.keys.setLoadGate(load)
+        let approved = Task { await h.token(Self.claudePeer) }
+        while await h.keys.loadWaits == 0 { await Task.yield() }
+        let waiting = Task { await h.token(Self.claudePeer, owner: "globex") }
+        while h.authorizer.callCount < 2 { await Task.yield() }
+
+        let leaving = Task { await h.broker.endAllAndDenyPending() }
+        #expect(await waiting.value.failure?.code == .denied, "the waiting request is denied")
+        load.open()
+        await leaving.value
+
+        #expect(await approved.value.failure?.code == .denied)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+    }
+
+    @Test func leavingMixedModeEndsLiveGrantsBeforeWaitingForALoad() async throws {
+        let h = BrokerHarness(script: .steps([.verify, .verify, .hang]))
+        _ = try await h.token(Self.claudePeer).get()
+        await h.keys.drop()
+        let load = FakeGate()
+        await h.keys.setLoadGate(load)
+        let approved = Task { await h.token(Self.claudePeer, owner: "globex") }
+        while await h.keys.loadWaits == 0 { await Task.yield() }
+        let waiting = Task { await h.token(Self.claudePeer, owner: "initech") }
+        while h.authorizer.callCount < 3 { await Task.yield() }
+
+        let leaving = Task { await h.broker.endAllAndDenyPending() }
+        _ = await waiting.value
+        #expect(await h.broker.snapshot().grants.isEmpty, "gone while the load is still running")
+        load.open()
+        await leaving.value
+
+        #expect(await approved.value.failure?.code == .denied)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+    }
+
+    @Test func aRequestFromBeforeLeavingMixedModeAsksForNothingAfterIt() async {
+        let h = BrokerHarness()
+        let held = FakeGate()
+        await h.keys.setFactorGate(held)
+        let early = Task { await h.token(Self.claudePeer) }
+        while await h.keys.factorAsks == 0 { await Task.yield() }
+
+        await h.broker.endAllAndDenyPending()
+        held.open()
+
+        #expect(await early.value.failure?.code == .denied)
+        #expect(h.authorizer.callCount == 0)
+        #expect(await h.broker.snapshot().grants.isEmpty)
+    }
+
+    @Test func aWiderRequestBehindADeniedOneOpensNoSheetAfterLeavingMixedMode() async {
+        let h = BrokerHarness(script: .steps([.hang, .verify]))
+        let first = Task { await h.token(Self.claudePeer, permissions: ["workflows": "write"]) }
+        while h.authorizer.callCount == 0 { await Task.yield() }
+        let wider = Task {
+            await h.token(Self.claudePeer, permissions: ["workflows": "write", "administration": "write"])
+        }
+        while await h.keys.factorAsks < 2 { await Task.yield() }
+
+        await h.broker.endAllAndDenyPending()
+
+        #expect(await first.value.failure?.code == .denied)
+        #expect(await wider.value.failure?.code == .denied)
+        #expect(h.authorizer.callCount == 1)
+        #expect(await h.broker.snapshot().grants.isEmpty)
     }
 
     @Test func infisicalResolveRefusals() async {
@@ -1921,7 +2029,7 @@ struct BrokerTests {
         #expect(result.failure?.code == .noBiometry)
         #expect(result.failure?.message.contains("no Touch ID") == true)
         #expect(await h.broker.snapshot().grants.isEmpty)
-        #expect(h.authorizer.requests.first?.requiresLocalBiometry == true)
+        #expect(h.authorizer.requests.first?.opensOwnCredential == true)
     }
 
     @Test func infisicalGrantDoesNotLoadOrHoldTheGitHubKey() async throws {
@@ -2318,7 +2426,7 @@ struct BrokerTests {
 
         let first = try await h.kubernetes(cluster: "PROD").get()
         #expect(h.authorizer.callCount == 1)
-        #expect(h.authorizer.requests[0].requiresLocalBiometry == true)
+        #expect(h.authorizer.requests[0].opensOwnCredential == true)
         #expect(h.authorizer.requests[0].loginTitleOwner == "Kubernetes · prod")
         #expect(h.authorizer.requests[0].owner == "prod")
         #expect(h.authorizer.requests[0].repositories.isEmpty)
@@ -2824,11 +2932,16 @@ struct BrokerHarness {
         r2Source: (any R2SecretSource)? = nil,
         r2Minutes: @escaping @Sendable () -> Int = { R2CredentialMinutes.defaultMinutes },
         r2Seconds: (@Sendable () -> Int)? = nil,
+        kvSources: @escaping @Sendable () -> [KVSourceRecord] = { [] },
+        kvSecrets: (any KVSecretSource)? = nil,
         approvalTimeout: TimeInterval = 10,
         historyRefusals: (any HistoryRefusalSink)? = nil,
         extraAuditSinks: [any AuditSink] = [],
         highRiskSources: HighRiskSourceStore = HighRiskSourceStore(),
-        highRiskSeconds: @escaping @Sendable () -> Int = { HighRiskGrantDuration.defaultSeconds }
+        highRiskSeconds: @escaping @Sendable () -> Int = { HighRiskGrantDuration.defaultSeconds },
+        protection: @escaping @Sendable () -> ApprovalProtection = {
+            ApprovalProtection(biometry: true, passwordApproval: false)
+        }
     ) {
         let authorizer = FakeAuthorizer(script)
         let minters = FakeMinterFactory(clock: clock)
@@ -2848,7 +2961,7 @@ struct BrokerHarness {
         self.r2Minters = r2Minters
         // Closures are typed before the call. A ternary of an untyped closure inside Broker's
         // initializer makes the Swift 6 type checker give up ("failed to produce diagnostic").
-        let githubFactory: Broker.MinterFactory = { minters.make() }
+        let githubFactory: Broker.MinterFactory = { factor in minters.make(factor) }
         let range: @Sendable () -> GrantTTLRange = ttlRangeProvider ?? { ttlRange }
         let secrets: (any InfisicalSecretSource)? = infisicalConfigured ? (infisicalSource ?? infisicalSecrets) : nil
         let infisicalFactory: Broker.InfisicalMinterFactory?
@@ -2902,10 +3015,13 @@ struct BrokerHarness {
             makeR2Minter: r2Factory,
             r2Minutes: r2Minutes,
             r2Seconds: r2Seconds,
+            kvSources: kvSources,
+            kvSecrets: kvSecrets,
             approvalTimeout: approvalTimeout,
             historyRefusals: historyRefusals,
             highRiskSources: highRiskSources,
-            highRiskSeconds: highRiskSeconds
+            highRiskSeconds: highRiskSeconds,
+            protection: protection
         )
     }
 
@@ -2918,6 +3034,7 @@ struct BrokerHarness {
         ttlHours: Int? = nil,
         ttlSeconds: Int? = nil,
         app: String? = nil,
+        minRemainingMinutes: Int? = nil,
         reason: String? = "test"
     ) async -> Result<GitHubTokenReply, BrokerFailure> {
         let arguments = ValidatedGitHubTokenArguments(
@@ -2927,7 +3044,8 @@ struct BrokerHarness {
             permissions: permissions?.compactMapValues(PolicyPermissionLevel.init(rawValue:)),
             ttlHours: ttlHours,
             ttlSeconds: ttlSeconds,
-            app: app
+            app: app,
+            minRemainingMinutes: minRemainingMinutes
         )
         return await broker.githubToken(arguments, reason: reason, peer: peer)
     }
@@ -3159,7 +3277,7 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
         defer { lock.withLock { inFlight -= 1 } }
         switch action {
         case .verify:
-            return verified()
+            return verified(request)
         case .deny:
             return .denied
         case .unavailable:
@@ -3175,14 +3293,17 @@ final class FakeAuthorizer: Authorizer, @unchecked Sendable {
                 lock.withLock { cancelled += 1 }
                 return .denied
             }
-            return verified()
+            return verified(request)
         case .steps:
             return .denied
         }
     }
 
-    private func verified() -> AuthorizationOutcome {
-        let authorization = VaultAuthorization(context: LAContext())
+    private func verified(_ request: AuthorizationRequest) -> AuthorizationOutcome {
+        // As `LocalBiometryAuthorizer` does: the unlock carries the factor the request asked for, and
+        // a request no factor can approve is unavailable.
+        guard let factor = request.factor else { return .unavailable }
+        let authorization = VaultAuthorization(context: LAContext(), factor: factor)
         lock.withLock { authorizations.append(authorization) }
         return .verified(authorization)
     }
@@ -3197,6 +3318,20 @@ actor FakeKeySource: BrokerKeySource {
     private(set) var loadWaits = 0
     private var loadError: VaultError?
     private var loadGate: FakeGate?
+    private var factor: VaultAtRestMode? = .biometric
+    /// The factor of every authorization a load consumed.
+    private(set) var loadFactors: [VaultAtRestMode] = []
+
+    func setFactor(_ value: VaultAtRestMode?) { factor = value }
+    /// Counted on entry; a test holds a request here, before it reaches the grant map.
+    private(set) var factorAsks = 0
+    private var factorGate: FakeGate?
+    func setFactorGate(_ gate: FakeGate) { factorGate = gate }
+    func approvalFactor(appID: String?) async -> VaultAtRestMode? {
+        factorAsks += 1
+        if let factorGate { _ = await factorGate.wait() }
+        return factor
+    }
 
     func setConfigured(_ value: Bool) { configured = value }
     func setLoadError(_ error: VaultError?) { loadError = error }
@@ -3215,6 +3350,7 @@ actor FakeKeySource: BrokerKeySource {
         }
         if let loadError { throw loadError }
         loads += 1
+        loadFactors.append(authorization.factor)
         loaded = true
     }
 
@@ -3257,7 +3393,8 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
         repositories: [String]?,
         permissions: [String: String]?,
         preferredApp: GitHubAppRecord.ID?,
-        preferredAppLabel: String?
+        preferredAppLabel: String?,
+        minRemainingMinutes: Int?
     ) async throws -> GitHubInstallationToken {
         let servingApp = preferredApp ?? factory.automaticallyServingApp
         lock.withLock {
@@ -3276,7 +3413,13 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
         if let error = factory.error { throw error }
         let key = "\(owner)|\(repositories ?? [])|\((permissions ?? [:]).sorted { $0.key < $1.key })|\(preferredApp?.uuidString ?? "-")"
         return lock.withLock {
-            if let hit = cache[key] { return hit }
+            if let hit = cache[key] {
+                if hit.hasMinimumRemainingLifetime(minutes: minRemainingMinutes, at: factory.clock.now()) {
+                    var reused = hit
+                    reused.cached = true
+                    return reused
+                }
+            }
             let token = GitHubInstallationToken(
                 token: "ghs_fake_\(factory.nextSerial())",
                 expiresAt: factory.clock.now().addingTimeInterval(3600),
@@ -3310,7 +3453,8 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
             repositories: repositories,
             permissions: permissions,
             preferredApp: preferredApp,
-            preferredAppLabel: preferredAppLabel
+            preferredAppLabel: preferredAppLabel,
+            minRemainingMinutes: nil
         )
         let allNames = factory.listRepositoryNames()
         let capped = Array(allNames.prefix(limit))
@@ -3319,7 +3463,7 @@ final class FakeMinter: GitHubTokenMinting, @unchecked Sendable {
             truncated: allNames.count > limit,
             tokenExpiresAt: minted.expiresAt,
             tokenFingerprint: TokenFingerprint.of(minted.token),
-            cached: false,
+            cached: minted.cached,
             mintedRepositories: minted.repositories,
             mintedPermissions: minted.permissions
         )
@@ -3355,6 +3499,7 @@ final class FakeMinterFactory: @unchecked Sendable {
     private let lock = NSLock()
     private var minters: [FakeMinter] = []
     private var serial = 0
+    private var factorsMade: [VaultAtRestMode] = []
     private var failure: (any Error)?
     private var failureByApp: [GitHubAppRecord.ID: any Error] = [:]
     /// Names returned by `listAccessibleRepositories`. Default two repos.
@@ -3420,9 +3565,15 @@ final class FakeMinterFactory: @unchecked Sendable {
         }
     }
 
-    func make() -> any GitHubTokenMinting {
+    /// The factor each minter was built for, in order.
+    var factors: [VaultAtRestMode] { lock.withLock { factorsMade } }
+
+    func make(_ factor: VaultAtRestMode = .biometric) -> any GitHubTokenMinting {
         let minter = FakeMinter(factory: self)
-        lock.withLock { minters.append(minter) }
+        lock.withLock {
+            minters.append(minter)
+            factorsMade.append(factor)
+        }
         return minter
     }
 }

@@ -6,11 +6,15 @@ import Foundation
 protocol BrokerKeySource: Sendable {
     func isConfigured() async -> Bool
     var isKeyLoaded: Bool { get async }
+    /// The confirmation a grant for `appID` (`nil`: any App) asks for; `nil` when none can be given.
+    func approvalFactor(appID: String?) async -> VaultAtRestMode?
     /// Consumes `authorization` (the vault invalidates it on return).
     func load(authorization: VaultAuthorization) async throws
     func drop() async
 }
 
+// No default for `approvalFactor`: an `await` on the concrete `Vault` would pick an `async` default
+// over the actor's own method.
 extension Vault: BrokerKeySource {}
 
 /// Result of listing installation repositories under a live grant. Never carries the
@@ -37,7 +41,8 @@ protocol GitHubTokenMinting: Sendable {
         repositories: [String]?,
         permissions: [String: String]?,
         preferredApp: GitHubAppRecord.ID?,
-        preferredAppLabel: String?
+        preferredAppLabel: String?,
+        minRemainingMinutes: Int?
     ) async throws -> GitHubInstallationToken
     /// Mint (or reuse cache) inside the given scope, then `GET /installation/repositories`
     /// Never returns the raw token.
@@ -110,17 +115,6 @@ extension GitHubProvider: GitHubTokenMinting {
         preferredAppLabel: String?,
         limit: Int
     ) async throws -> InstallationRepositoriesResult {
-        let installation = try await resolveInstallation(
-            owner: owner,
-            preferredApp: preferredApp,
-            preferredAppLabel: preferredAppLabel
-        )
-        let key = GitHubTokenCache.TokenKey(
-            installationID: installation.installationID,
-            repositories: repositories,
-            permissions: permissions
-        )
-        let cachedBefore = await cache.token(for: key) != nil
         let minted = try await installationToken(
             owner: owner,
             repositories: repositories,
@@ -134,7 +128,7 @@ extension GitHubProvider: GitHubTokenMinting {
             truncated: listed.truncated,
             tokenExpiresAt: minted.expiresAt,
             tokenFingerprint: TokenFingerprint.of(minted.token),
-            cached: cachedBefore,
+            cached: minted.cached,
             mintedRepositories: minted.repositories,
             mintedPermissions: minted.permissions
         )

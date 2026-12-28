@@ -15,12 +15,22 @@ struct RelayMainWindowView: View {
             hostGrants: relayClientHost.hostGrants,
             onOpenSettings: { openSettings() }
         )
-        .task(id: refreshTaskID) {
-            await refreshHostGrantsLoop()
-        }
-        .onChange(of: relayClientHost.recentCalls.map(\.id)) { _, _ in
-            Task { await relayClientHost.refreshHostGrants() }
-        }
+        .modifier(RelayHostGrantsRefresh(relayClientHost: relayClientHost))
+    }
+}
+
+/// Keeps "Logins on the gate for this Mac" current while the window showing it is open.
+struct RelayHostGrantsRefresh: ViewModifier {
+    let relayClientHost: RelayClientHost
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: refreshTaskID) {
+                await refreshHostGrantsLoop()
+            }
+            .onChange(of: relayClientHost.recentCalls.map(\.id)) { _, _ in
+                Task { await relayClientHost.refreshHostGrants() }
+            }
     }
 
     /// Re-run when the paired gate changes or connectivity flips to/from connected.
@@ -63,7 +73,7 @@ struct RelayMainWindowContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             titleChrome
-            statusStrip
+            RelayStatusStrip(gateName: gateName, reachability: reachability)
             content
             footerBar
         }
@@ -133,7 +143,77 @@ struct RelayMainWindowContent: View {
         }
     }
 
-    // MARK: - Relay status strip
+    // MARK: - Body
+
+    @ViewBuilder
+    private var content: some View {
+        if !isPaired {
+            RelayNotPairedEmptyContent(onOpenSettings: onOpenSettings)
+        } else if waiting.isEmpty && recent.isEmpty && hostGrants.isEmpty {
+            RelayNoRequestsEmptyContent()
+        } else if let now {
+            listsBody(now: now)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                listsBody(now: context.date)
+            }
+        }
+    }
+
+    private func listsBody(now: Date) -> some View {
+        ScrollView {
+            RelayRequestLists(
+                gateName: gateName,
+                waiting: waiting,
+                recent: recent,
+                hostGrants: hostGrants,
+                now: now
+            )
+            .padding(Theme.Spacing.pageMargin)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Footer
+
+    private var footerBar: some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.gutterSM) {
+            CopyableVersionText()
+            Spacer(minLength: Theme.Spacing.gutterSM)
+            Text(
+                isPaired
+                    ? String(localized: "Relay mode · Keys stay on \(gateName!)")
+                    : String(localized: "Relay mode")
+            )
+            .font(Theme.Typography.bodySM)
+            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, Theme.Spacing.gutterXL)
+        .padding(.vertical, Theme.Spacing.gutterMD)
+        .background(Theme.Colors.surfaceContainerLow)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Theme.Colors.outlineVariant)
+                .frame(height: Theme.Layout.hairline)
+        }
+    }
+}
+
+// MARK: - Status strip and request lists (also shown by the grants window in mixed mode)
+
+/// Paired gate name and reachability.
+struct RelayStatusStrip: View {
+    let gateName: String?
+    let reachability: RelayClientCoordinator.Reachability
+    var isMixed = false
+
+    private var isPaired: Bool { gateName != nil }
+
+    var body: some View {
+        statusStrip
+    }
 
     private var statusStrip: some View {
         HStack(spacing: Theme.Spacing.gutterMD) {
@@ -141,11 +221,7 @@ struct RelayMainWindowContent: View {
                 Image(systemName: "laptopcomputer")
                     .font(.system(size: Theme.Layout.statusGlyphPointSize))
                     .foregroundStyle(isPaired ? Theme.Colors.primary : Theme.Colors.onSurfaceVariant)
-                Text(
-                    isPaired
-                        ? UIFormatting.relayPairedTitle(gateName: gateName!)
-                        : String(localized: "Relay · No gate paired")
-                )
+                Text(UIFormatting.relayStripTitle(gateName: gateName, mixed: isMixed))
                 .font(Theme.Typography.labelLG)
                 .foregroundStyle(isPaired ? Theme.Colors.onSurface : Theme.Colors.onSurfaceVariant)
                 .lineLimit(1)
@@ -208,41 +284,30 @@ struct RelayMainWindowContent: View {
                 .overlay(Capsule().stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline))
         }
     }
+}
 
-    // MARK: - Body
+/// Waiting calls, this Mac's logins on the gate, and finished forwarded calls.
+struct RelayRequestLists: View {
+    let gateName: String?
+    let waiting: [RelayForwardedCall]
+    let recent: [RelayForwardedCall]
+    let hostGrants: [RelayHostGrantRow]
+    let now: Date
+    /// The mixed-mode window already has its own "Recent requests" for local ones.
+    var recentTitle = String(localized: "Recent requests")
 
-    @ViewBuilder
-    private var content: some View {
-        if !isPaired {
-            RelayNotPairedEmptyContent(onOpenSettings: onOpenSettings)
-        } else if waiting.isEmpty && recent.isEmpty && hostGrants.isEmpty {
-            RelayNoRequestsEmptyContent()
-        } else if let now {
-            listsBody(now: now)
-        } else {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                listsBody(now: context.date)
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            if !waiting.isEmpty {
+                waitingSection(now: now)
+            }
+            if !hostGrants.isEmpty {
+                hostGrantsSection(now: now)
+            }
+            if !recent.isEmpty {
+                recentSection
             }
         }
-    }
-
-    private func listsBody(now: Date) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                if !waiting.isEmpty {
-                    waitingSection(now: now)
-                }
-                if !hostGrants.isEmpty {
-                    hostGrantsSection(now: now)
-                }
-                if !recent.isEmpty {
-                    recentSection
-                }
-            }
-            .padding(Theme.Spacing.pageMargin)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func waitingSection(now: Date) -> some View {
@@ -361,7 +426,7 @@ struct RelayMainWindowContent: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
             HStack {
-                Text(String(localized: "Recent requests").uppercased())
+                Text(recentTitle.uppercased())
                     .font(Theme.Typography.labelSM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .tracking(0.2)
@@ -403,31 +468,6 @@ struct RelayMainWindowContent: View {
             .background(emphasized ? Theme.Colors.primary : Theme.Colors.secondaryContainer)
             .clipShape(Capsule())
     }
-
-    // MARK: - Footer
-
-    private var footerBar: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.gutterSM) {
-            CopyableVersionText()
-            Spacer(minLength: Theme.Spacing.gutterSM)
-            Text(
-                isPaired
-                    ? String(localized: "Relay mode · Keys stay on \(gateName!)")
-                    : String(localized: "Relay mode")
-            )
-            .font(Theme.Typography.bodySM)
-            .foregroundStyle(Theme.Colors.onSurfaceVariant)
-            .lineLimit(1)
-        }
-        .padding(.horizontal, Theme.Spacing.gutterXL)
-        .padding(.vertical, Theme.Spacing.gutterMD)
-        .background(Theme.Colors.surfaceContainerLow)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Theme.Colors.outlineVariant)
-                .frame(height: Theme.Layout.hairline)
-        }
-    }
 }
 
 // MARK: - Empty states (renderable)
@@ -452,7 +492,7 @@ struct RelayNotPairedEmptyContent: View {
                 Text(String(localized: "Not paired with a gate"))
                     .font(Theme.Typography.titleSM)
                     .foregroundStyle(Theme.Colors.onSurface)
-                Text(String(localized: "Settings → Gate → Pair with gate…"))
+                Text(String(localized: "Settings → \(SettingsTab.gate.title) → \(RelayModeSettingsSection.pairActionTitle)"))
                     .font(Theme.Typography.bodyMD)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .multilineTextAlignment(.center)

@@ -22,7 +22,8 @@ import OSLog
 /// follows) and key drops (with the "no GitHub grant left" check that precedes) run one at a
 /// time on the key queue, so a grant issued while the last one ends never finds its key dropped.
 actor Broker {
-    typealias MinterFactory = @Sendable () -> any GitHubTokenMinting
+    /// `password`: the minter of a password-approved grant, which may use only `password` Apps.
+    typealias MinterFactory = @Sendable (VaultAtRestMode) -> any GitHubTokenMinting
     typealias InfisicalMinterFactory = @Sendable (InfisicalCredential) -> any InfisicalGrantMinting
     typealias KubernetesMinterFactory = @Sendable (
         KubernetesCredential,
@@ -65,6 +66,8 @@ actor Broker {
     private let r2Seconds: @Sendable () -> Int
     /// The high-risk duration setting, read at request time (#512).
     private let highRiskSeconds: @Sendable () -> Int
+    /// What this Mac offers and the password switch, read at each decision (D13).
+    private let protection: @Sendable () -> ApprovalProtection
     /// Display records only. Read at call time; never caches and never reads the keychain.
     /// Display records only. Read at call time, on every `kv_env` request, so a replaced or
     /// removed source is seen at once; never caches and never reads the keychain.
@@ -80,6 +83,8 @@ actor Broker {
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
     private var keyQueueTail: Task<Void, Never>?
     private var revision: UInt64 = 0
+    /// Bumped on leaving mixed mode: a request that entered before it gets no grant.
+    private var modeEpoch = 0
     private var observer: Observer?
     /// Finished token ops this app run, newest first. Cap ``recentRequestsCap``.
     private var recentRequests: [RecentGateRequest] = []
@@ -120,7 +125,8 @@ actor Broker {
         historyRefusals: (any HistoryRefusalSink)? = nil,
         highRiskSources: HighRiskSourceStore = HighRiskSourceStore(),
         sourceGroupSettings: SourceGroupSettingsStore = SourceGroupSettingsStore(),
-        highRiskSeconds: @escaping @Sendable () -> Int = { HighRiskGrantDuration.defaultSeconds }
+        highRiskSeconds: @escaping @Sendable () -> Int = { HighRiskGrantDuration.defaultSeconds },
+        protection: @escaping @Sendable () -> ApprovalProtection = ApprovalProtection.system
     ) {
         self.policy = policy
         self.highRiskSources = highRiskSources
@@ -152,6 +158,7 @@ actor Broker {
         self.approvalTimeout = approvalTimeout
         self.historyRefusals = historyRefusals
         self.highRiskSeconds = highRiskSeconds
+        self.protection = protection
     }
 
     // MARK: - github_token
@@ -167,6 +174,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<GitHubTokenReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let owner = arguments.owner.lowercased()
@@ -217,21 +225,6 @@ actor Broker {
             outcomeCode = nil
             return .success(reply)
         }
-        // Settings clamp first; the evaluator then applies the policy ceiling (login) or
-        // replaces with elevation_ttl_hours (elevated).
-        let decision = PolicyEvaluator.evaluate(
-            policy: policy,
-            owner: owner,
-            requestedRepositories: arguments.requestedRepositories,
-            requestedPermissions: arguments.permissions,
-            requestedTTLSeconds: ttlRange().clampSeconds(requested: arguments.ttlSeconds)
-        )
-        guard case .allow(let allowance) = decision else {
-            if case .deny(let reason) = decision {
-                return fail(BrokerFailure(reason))
-            }
-            return fail(BrokerFailure(.policyDenied, "The policy does not allow this request; call catalog."))
-        }
         guard await keySource.isConfigured() else {
             return fail(BrokerFailure(
                 .notConfigured,
@@ -247,6 +240,22 @@ actor Broker {
         await endExpiredGrants()
 
         let highRisk = isHighRiskGitHubApp(preferredApp)
+        // Settings clamp first; the evaluator then applies the policy ceiling (login) or
+        // replaces with elevation_ttl_hours (elevated).
+        let decision = PolicyEvaluator.evaluate(
+            policy: policy,
+            owner: owner,
+            requestedRepositories: arguments.requestedRepositories,
+            requestedPermissions: arguments.permissions,
+            requestedTTLSeconds: ttlRange().clampSeconds(requested: arguments.ttlSeconds),
+            highRiskSource: highRisk
+        )
+        guard case .allow(let allowance) = decision else {
+            if case .deny(let reason) = decision {
+                return fail(BrokerFailure(reason))
+            }
+            return fail(BrokerFailure(.policyDenied, "The policy does not allow this request; call catalog."))
+        }
         let grantTier: GrantTier
         var broadReasons: [BroadReason]
         switch allowance.tier {
@@ -306,7 +315,8 @@ actor Broker {
             broadReasons: broadReasons,
             relayHost: pairedRelayName,
             host: relayHost,
-            highRiskSource: highRisk
+            highRiskSource: highRisk,
+            factor: await keySource.approvalFactor(appID: preferredApp?.appID)
         )
         let grantID: UUID
         let authorizedNow: Bool
@@ -314,7 +324,8 @@ actor Broker {
             key: key,
             scope: scope,
             request: request,
-            explicitLoginTTL: grantTier == .login && arguments.ttlSeconds != nil
+            explicitLoginTTL: grantTier == .login && arguments.ttlSeconds != nil,
+            epoch: epoch
         ) {
         case .success(let resolved):
             grantID = resolved.id
@@ -335,7 +346,8 @@ actor Broker {
                 repositories: allowance.repositories == ["*"] ? nil : allowance.repositories,
                 permissions: permissions,
                 preferredApp: preferredApp?.id,
-                preferredAppLabel: preferredApp.map { $0.alias ?? $0.appID }
+                preferredAppLabel: preferredApp.map { $0.alias ?? $0.appID },
+                minRemainingMinutes: arguments.minRemainingMinutes
             )
         } catch {
             return fail(await failure(forMintError: error))
@@ -358,7 +370,7 @@ actor Broker {
         guard var current = grants[key], current.id == grantID, current.expiresAt > clock.now() else {
             return fail(Self.grantEnded)
         }
-        let cached = current.fingerprints.contains(fingerprint)
+        let cached = minted.cached
         recentCached = cached
         current.recordServed(fingerprint: fingerprint, tokenExpiresAt: minted.expiresAt)
         if current.appID == nil {
@@ -393,7 +405,8 @@ actor Broker {
             expiresAt: minted.expiresAt,
             repositories: repositories,
             permissions: minted.permissions,
-            grantExpiresAt: current.expiresAt
+            grantExpiresAt: current.expiresAt,
+            cached: cached
         ))
     }
 
@@ -591,6 +604,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<InfisicalTokenReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let relayHost = Self.normalizedHost(host)
@@ -644,7 +658,8 @@ actor Broker {
             reason: reason,
             peer: peer,
             host: host,
-            relayName: relayName
+            relayName: relayName,
+            epoch: epoch
         ) {
         case .failure(let failure):
             if let label = failure.identityLabel {
@@ -703,6 +718,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<InfisicalSecretsReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let relayHost = Self.normalizedHost(host)
@@ -763,7 +779,8 @@ actor Broker {
             reason: reason,
             peer: peer,
             host: host,
-            relayName: relayName
+            relayName: relayName,
+            epoch: epoch
         ) {
         case .failure(let failure):
             if let label = failure.identityLabel {
@@ -871,7 +888,8 @@ actor Broker {
         reason: String?,
         peer: AgentPeer,
         host: String?,
-        relayName: String?
+        relayName: String?,
+        epoch: Int
     ) async -> Result<InfisicalLiveAccess, InfisicalAcquireFailure> {
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
@@ -935,7 +953,8 @@ actor Broker {
         }
         let reasonText = AgentReasonText.sanitize(reason)
         let scope = GrantScope(repositories: [], permissions: [:])
-        let batch = sourceBatchAuthorization(for: .infisical(identityID: record.id), highRisk: highRisk)
+        let factor = protection().factor(for: [record.atRestMode])
+        let batch = sourceBatchAuthorization(for: .infisical(identityID: record.id), highRisk: highRisk, factor: factor)
         let request = AuthorizationRequest(
             id: UUID(),
             clientProduct: product,
@@ -955,6 +974,7 @@ actor Broker {
             infisicalAlias: record.alias,
             infisicalDisplayHost: record.displayHost,
             highRiskSource: highRisk,
+            factor: factor,
             batchMembers: batch.members,
             batchGroupID: batch.groupID,
             batchGroupSourceIDs: batch.sourceIDs,
@@ -968,7 +988,8 @@ actor Broker {
             key: key,
             scope: scope,
             request: request,
-            explicitLoginTTL: requestedTTL != nil
+            explicitLoginTTL: requestedTTL != nil,
+            epoch: epoch
         ) {
         case .success(let resolved):
             grantID = resolved.id
@@ -1029,6 +1050,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<KVEnvReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let relayHost = Self.normalizedHost(host)
@@ -1076,7 +1098,8 @@ actor Broker {
             reason: reason,
             peer: peer,
             host: host,
-            relayName: relayName
+            relayName: relayName,
+            epoch: epoch
         ) {
         case .failure(let failure):
             if let label = failure.sourceLabel {
@@ -1148,7 +1171,8 @@ actor Broker {
 
     private func sourceBatchAuthorization(
         for trigger: GrantSubject,
-        highRisk: Bool
+        highRisk: Bool,
+        factor: VaultAtRestMode?
     ) -> (groupID: UUID?, sourceIDs: Set<UUID>, members: [AuthorizationBatchMember], snapshots: [SourceGroup]) {
         let triggerID: UUID
         switch trigger {
@@ -1171,6 +1195,16 @@ actor Broker {
             [records.contains(where: { $0.id == id }), profiles.contains(where: { $0.id == id }),
              identities.contains(where: { $0.id == id }), clusters.contains(where: { $0.id == id })].filter { $0 }.count == 1
         }) else {
+            return (nil, [], [], [])
+        }
+        // One confirmation opens the whole group, or the trigger is asked for alone: a password
+        // approval never takes in a Touch ID source.
+        let modes = records.filter { union.contains($0.id) }.map(\.atRestMode)
+            + profiles.filter { union.contains($0.id) }.map(\.atRestMode)
+            + identities.filter { union.contains($0.id) }.map(\.atRestMode)
+            + clusters.filter { union.contains($0.id) }.map(\.atRestMode)
+        let protection = self.protection()
+        guard let factor, modes.allSatisfy({ protection.opens($0, with: factor) }) else {
             return (nil, [], [], [])
         }
         let members = union.subtracting([triggerID]).compactMap { id -> AuthorizationBatchMember? in
@@ -1227,7 +1261,8 @@ actor Broker {
         reason: String?,
         peer: AgentPeer,
         host: String?,
-        relayName: String?
+        relayName: String?,
+        epoch: Int
     ) async -> Result<KVLiveAccess, KVAcquireFailure> {
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
@@ -1271,7 +1306,8 @@ actor Broker {
         } catch {
             return fail(error, label: record.name)
         }
-        let batch = sourceBatchAuthorization(for: .kv(sourceID: record.id), highRisk: highRisk)
+        let factor = protection().factor(for: [record.atRestMode])
+        let batch = sourceBatchAuthorization(for: .kv(sourceID: record.id), highRisk: highRisk, factor: factor)
         let key = GrantKey.make(
             for: client,
             subject: .kv(sourceID: record.id),
@@ -1300,6 +1336,7 @@ actor Broker {
             kvUID: record.uid,
             kvRequestedKeys: arguments.keys,
             highRiskSource: highRisk,
+            factor: factor,
             batchMembers: batch.members,
             batchGroupID: batch.groupID,
             batchGroupSourceIDs: batch.sourceIDs,
@@ -1309,7 +1346,7 @@ actor Broker {
         )
         let grantID: UUID
         let authorizedNow: Bool
-        switch await resolveGrant(key: key, scope: scope, request: request) {
+        switch await resolveGrant(key: key, scope: scope, request: request, epoch: epoch) {
         case .success(let resolved):
             grantID = resolved.id
             authorizedNow = resolved.authorizedNow
@@ -1364,6 +1401,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<KubernetesTokenReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let relayHost = Self.normalizedHost(host)
@@ -1470,7 +1508,8 @@ actor Broker {
         let reasonText = AgentReasonText.sanitize(reason)
         recentReason = reasonText
         let scope = GrantScope(repositories: [], permissions: [:])
-        let batch = sourceBatchAuthorization(for: .kubernetes(clusterID: record.id), highRisk: highRisk)
+        let factor = protection().factor(for: [record.atRestMode])
+        let batch = sourceBatchAuthorization(for: .kubernetes(clusterID: record.id), highRisk: highRisk, factor: factor)
         let request = AuthorizationRequest(
             id: UUID(),
             clientProduct: product,
@@ -1492,6 +1531,7 @@ actor Broker {
             kubernetesNamespace: record.namespace,
             kubernetesServiceAccount: record.serviceAccount,
             highRiskSource: highRisk,
+            factor: factor,
             batchMembers: batch.members,
             batchGroupID: batch.groupID,
             batchGroupSourceIDs: batch.sourceIDs,
@@ -1505,7 +1545,8 @@ actor Broker {
             key: key,
             scope: scope,
             request: request,
-            explicitLoginTTL: arguments.ttlSeconds != nil
+            explicitLoginTTL: arguments.ttlSeconds != nil,
+            epoch: epoch
         ) {
         case .success(let resolved):
             grantID = resolved.id
@@ -1595,6 +1636,7 @@ actor Broker {
         host: String? = nil,
         relayName: String? = nil
     ) async -> Result<AwsCredentialReply, BrokerFailure> {
+        let epoch = modeEpoch
         let client = peer.client
         let product = ClientProduct.displayKey(for: client)
         let relayHost = Self.normalizedHost(host)
@@ -1688,7 +1730,8 @@ actor Broker {
         let reasonText = AgentReasonText.sanitize(reason)
         recentReason = reasonText
         let scope = GrantScope(repositories: [], permissions: [:])
-        let batch = sourceBatchAuthorization(for: .r2(profileID: record.id), highRisk: highRisk)
+        let factor = protection().factor(for: [record.atRestMode])
+        let batch = sourceBatchAuthorization(for: .r2(profileID: record.id), highRisk: highRisk, factor: factor)
         let request = AuthorizationRequest(
             id: UUID(),
             clientProduct: product,
@@ -1707,6 +1750,7 @@ actor Broker {
             subject: .r2(profileID: record.id),
             r2Alias: record.alias,
             highRiskSource: highRisk,
+            factor: factor,
             batchMembers: batch.members,
             batchGroupID: batch.groupID,
             batchGroupSourceIDs: batch.sourceIDs,
@@ -1716,7 +1760,7 @@ actor Broker {
         )
         let grantID: UUID
         let authorizedNow: Bool
-        switch await resolveGrant(key: key, scope: scope, request: request) {
+        switch await resolveGrant(key: key, scope: scope, request: request, epoch: epoch) {
         case .success(let resolved):
             grantID = resolved.id
             authorizedNow = resolved.authorizedNow
@@ -1930,6 +1974,24 @@ actor Broker {
     /// "End all" use this. GitHub import, App removal and `keyNotLoaded` use `endGitHubGrants`.
     func endAll() async {
         await end(keys: Array(grants.keys))
+    }
+
+    /// Denies every waiting authorization and ends every grant: used when leaving mixed mode, so
+    /// nothing asked for or approved there is served under the next mode.
+    func endAllAndDenyPending() async {
+        modeEpoch += 1
+        let waiting = Array(pending.values)
+        for entry in waiting {
+            denyAuthorization(id: entry.request.id)
+        }
+        // Now, so no grant keeps serving under the next mode.
+        await endAll()
+        // A denial is a no-op on an approval already passed and still loading its secret: let it
+        // finish, then end the grant it added.
+        for entry in waiting {
+            _ = await entry.task.value
+        }
+        await endAll()
     }
 
     /// True when a GitHub grant is in the map. An Infisical grant does not keep the GitHub key
@@ -2197,18 +2259,22 @@ actor Broker {
         key: GrantKey,
         scope: GrantScope,
         request: AuthorizationRequest,
-        explicitLoginTTL: Bool = false
+        explicitLoginTTL: Bool = false,
+        epoch: Int
     ) async -> Result<(id: UUID, authorizedNow: Bool), BrokerFailure> {
         var authorizedNow = false
         let budget = RelayApprovalBudget.current
         while true {
+            guard epoch == modeEpoch else { return .failure(Self.leftMixedMode) }
             guard isHighRisk(request.subject) == key.highRisk else {
                 return .failure(Self.grantEnded)
             }
             if let budget, budget.remaining <= 0 {
                 return .failure(RelayApprovalBudget.expired)
             }
-            if var grant = grants[key], grant.expiresAt > clock.now(), grant.approved.covers(scope) {
+            // A password approval never covers a request that asks for Touch ID.
+            if var grant = grants[key], grant.expiresAt > clock.now(), grant.approved.covers(scope),
+               !(grant.approvedVia == .password && request.factor == .biometric) {
                 if explicitLoginTTLExtends(grant, request: request, explicit: explicitLoginTTL && !key.highRisk) {
                     extendLiveLogin(&grant, key: key, request: request)
                 }
@@ -2304,7 +2370,8 @@ actor Broker {
         request: AuthorizationRequest,
         explicit: Bool
     ) -> Bool {
-        guard explicit else { return false }
+        // No factor: the password switch is off, and a live grant only runs to its end (D13).
+        guard explicit, request.factor != nil else { return false }
         let requestedExpiry = clock.now().addingTimeInterval(TimeInterval(request.ttlSeconds))
         return requestedExpiry > grant.expiresAt
     }
@@ -2345,7 +2412,10 @@ actor Broker {
         case .denied:
             return finishPending(key, .failure(BrokerFailure(.denied, "The owner did not authorize the grant.")))
         case .unavailable:
-            if request.requiresLocalBiometry {
+            if request.factor == nil {
+                return finishPending(key, .failure(BrokerFailure(.noAuthorizer, passwordApprovalOffMessage)))
+            }
+            if request.opensOwnCredential, request.factor == .biometric {
                 let message: String
                 switch request.subject {
                 case .kubernetes:
@@ -2359,10 +2429,7 @@ actor Broker {
                 }
                 return finishPending(key, .failure(BrokerFailure(.noBiometry, message)))
             }
-            return finishPending(key, .failure(BrokerFailure(
-                .noAuthorizer,
-                noAuthorizerMessage
-            )))
+            return finishPending(key, .failure(BrokerFailure(.noAuthorizer, noAuthorizerMessage)))
         case .timeout:
             return finishPending(key, .failure(BrokerFailure(.timeout, "Nobody authorized the grant in time.")))
         }
@@ -2391,7 +2458,7 @@ actor Broker {
     }
 
     /// On the key queue: load what the grant needs, then insert or extend it. GitHub loads the
-    /// App key. Infisical / Kubernetes (`requiresLocalBiometry`) load that subject's credential
+    /// App key. Infisical / Kubernetes (`opensOwnCredential`) load that subject's credential
     /// and never the GitHub key. A live grant grows to `scope` (union). A denial
     /// never reaches here.
     private func issueGrant(
@@ -2405,7 +2472,7 @@ actor Broker {
             authorization.invalidate()
             return finishPending(key, .failure(RelayApprovalBudget.expired))
         }
-        if request.requiresLocalBiometry {
+        if request.opensOwnCredential {
             switch request.subject {
             case .infisical:
                 if !request.batchMembers.isEmpty {
@@ -2434,9 +2501,12 @@ actor Broker {
                 )))
             }
         }
-        let approvedVia = GrantApprovedVia.touchID
+        let factor = authorization.factor
+        let approvedVia = GrantApprovedVia(factor)
         do {
-            if await keySource.isKeyLoaded {
+            // A password unlock always reads the keychain: a key another approval left in memory
+            // is not one the password was shown to open.
+            if factor == .biometric, await keySource.isKeyLoaded {
                 authorization.invalidate()
             } else {
                 try await keySource.load(authorization: authorization)
@@ -2452,7 +2522,7 @@ actor Broker {
             approvedVia: approvedVia,
             subject: .github(owner: request.owner, appID: request.appID),
             now: clock.now(),
-            makeBacking: { .github(self.makeMinter()) }
+            makeBacking: { .github(self.makeMinter(factor)) }
         )
     }
 
@@ -2474,12 +2544,13 @@ actor Broker {
         // One read decides both "still live" and the insert. A second read can see the grant
         // expire, revoke its minter, and then insert that same minter as the new grant.
         let now = clock.now()
-        if let existing = grants[key], existing.expiresAt > now {
+        if let existing = grants[key], existing.expiresAt > now,
+           existing.approvedVia == GrantApprovedVia(authorization.factor) {
             return await storeIssuedGrant(
                 key: key,
                 request: request,
                 scope: scope,
-                approvedVia: .touchID,
+                approvedVia: existing.approvedVia,
                 subject: existing.subject,
                 now: now,
                 makeBacking: { existing.backing }
@@ -2501,6 +2572,9 @@ actor Broker {
                 .notConfigured,
                 "No Infisical identity has been imported. Import one in Gate425 Settings › Sources."
             )))
+        }
+        guard protection().opens(record.atRestMode, with: authorization.factor) else {
+            return finishPending(key, .failure(Self.failure(forInfisicalLoad: VaultError.authorizationRequired)))
         }
         let credential: InfisicalCredential
         do {
@@ -2525,7 +2599,7 @@ actor Broker {
             key: key,
             request: request,
             scope: scope,
-            approvedVia: .touchID,
+            approvedVia: GrantApprovedVia(authorization.factor),
             subject: .infisical(identityID: record.id),
             now: now,
             makeBacking: { backing }
@@ -2549,12 +2623,13 @@ actor Broker {
             )))
         }
         let now = clock.now()
-        if let existing = grants[key], existing.expiresAt > now {
+        if let existing = grants[key], existing.expiresAt > now,
+           existing.approvedVia == GrantApprovedVia(authorization.factor) {
             return await storeIssuedGrant(
                 key: key,
                 request: request,
                 scope: scope,
-                approvedVia: .touchID,
+                approvedVia: existing.approvedVia,
                 subject: existing.subject,
                 now: now,
                 makeBacking: { existing.backing }
@@ -2574,6 +2649,9 @@ actor Broker {
                 .notConfigured,
                 "No Kubernetes cluster has been imported. Import one in Gate425 Settings › Sources."
             )))
+        }
+        guard protection().opens(record.atRestMode, with: authorization.factor) else {
+            return finishPending(key, .failure(Self.failure(forKubernetesLoad: VaultError.authorizationRequired)))
         }
         let credential: KubernetesCredential
         do {
@@ -2605,7 +2683,7 @@ actor Broker {
             key: key,
             request: request,
             scope: scope,
-            approvedVia: .touchID,
+            approvedVia: GrantApprovedVia(authorization.factor),
             subject: .kubernetes(clusterID: record.id),
             now: now,
             makeBacking: { backing }
@@ -2627,12 +2705,13 @@ actor Broker {
             )))
         }
         let now = clock.now()
-        if let existing = grants[key], existing.expiresAt > now {
+        if let existing = grants[key], existing.expiresAt > now,
+           existing.approvedVia == GrantApprovedVia(authorization.factor) {
             return await storeIssuedGrant(
                 key: key,
                 request: request,
                 scope: scope,
-                approvedVia: .touchID,
+                approvedVia: existing.approvedVia,
                 subject: existing.subject,
                 now: now,
                 makeBacking: { existing.backing }
@@ -2652,6 +2731,9 @@ actor Broker {
                 .notConfigured,
                 "No AWS profile has been imported. Import one in Gate425 Settings › Sources."
             )))
+        }
+        guard protection().opens(record.atRestMode, with: authorization.factor) else {
+            return finishPending(key, .failure(Self.failure(forR2Load: VaultError.authorizationRequired)))
         }
         let credential: R2Credential
         do {
@@ -2673,7 +2755,7 @@ actor Broker {
             key: key,
             request: request,
             scope: scope,
-            approvedVia: .touchID,
+            approvedVia: GrantApprovedVia(authorization.factor),
             subject: .r2(profileID: record.id),
             now: now,
             makeBacking: { backing }
@@ -2698,12 +2780,13 @@ actor Broker {
         }
         defer { authorization.invalidate() }
         let now = clock.now()
-        if let existing = grants[key], existing.expiresAt > now {
+        if let existing = grants[key], existing.expiresAt > now,
+           existing.approvedVia == GrantApprovedVia(authorization.factor) {
             return await storeIssuedGrant(
                 key: key,
                 request: request,
                 scope: scope,
-                approvedVia: .touchID,
+                approvedVia: existing.approvedVia,
                 subject: existing.subject,
                 now: now,
                 makeBacking: { existing.backing }
@@ -2731,6 +2814,9 @@ actor Broker {
                 "This KV source changed while the approval was open. Ask again."
             )))
         }
+        guard protection().opens(record.atRestMode, with: authorization.factor) else {
+            return finishPending(key, .failure(Self.failure(forKVLoad: VaultError.authorizationRequired)))
+        }
         let credential: KVCredential
         do {
             credential = try secrets.load(for: record, authorization: authorization)
@@ -2750,7 +2836,7 @@ actor Broker {
             key: key,
             request: request,
             scope: scope,
-            approvedVia: .touchID,
+            approvedVia: GrantApprovedVia(authorization.factor),
             subject: .kv(sourceID: record.id),
             now: now,
             makeBacking: { .kv(hold) }
@@ -2772,6 +2858,15 @@ actor Broker {
         case r2(R2ProfileRecord, expectedImportedAt: Date, expectedKeychainAccount: String, ttlSeconds: Int)
         case infisical(InfisicalIdentityRecord, ttlSeconds: Int)
         case kubernetes(KubernetesClusterRecord, ttlSeconds: Int)
+
+        var atRestMode: VaultAtRestMode {
+            switch self {
+            case .kv(let target): target.record.atRestMode
+            case .r2(let record, _, _, _): record.atRestMode
+            case .infisical(let record, _): record.atRestMode
+            case .kubernetes(let record, _): record.atRestMode
+            }
+        }
 
         var sourceID: UUID {
             switch self {
@@ -2971,6 +3066,11 @@ actor Broker {
                 return finishPending(key, .failure(BrokerFailure(.notFound, "A grouped source was removed or changed while approval was open.")))
             }
         }
+        let protection = self.protection()
+        guard targets.allSatisfy({ protection.opens($0.atRestMode, with: authorization.factor) }) else {
+            return finishPending(key, .failure(BrokerFailure(.denied, "The authorization did not open a grouped source.")))
+        }
+        let approvedVia = GrantApprovedVia(authorization.factor)
         let staged: [StagedGroupCredential]
         do {
             staged = try AuthorizationBatchStager.stage(
@@ -3090,7 +3190,10 @@ actor Broker {
         var primaryID: UUID?
         for (memberSourceID, subject, owner, expiry, ttlSeconds, backing) in prepared {
             let targetKey = GrantKey.makeBatchKey(for: subject, highRisk: key.highRisk)
-            if let existing = grants[targetKey], existing.expiresAt > now {
+            // A live Touch ID grant stays; a password one is replaced by a Touch ID approval, or a
+            // Touch ID request would find it and ask again.
+            if let existing = grants[targetKey], existing.expiresAt > now,
+               !(existing.approvedVia == .password && approvedVia == .touchID) {
                 switch backing {
                 case .kv(let hold): hold.endGrant()
                 case .r2(let minter): Self.revokeR2(minter)
@@ -3107,7 +3210,7 @@ actor Broker {
                 id: UUID(), key: targetKey, clientProduct: request.clientProduct, clientName: request.clientName,
                 owner: owner, issuedAt: now, expiresAt: expiry, subject: subject,
                 backing: backing, processChain: request.processChain, unverifiedReason: request.unverifiedReason,
-                approvedVia: .touchID, ttlSeconds: ttlSeconds, approved: scope,
+                approvedVia: approvedVia, ttlSeconds: ttlSeconds, approved: scope,
                 appID: nil, appAlias: nil, host: request.host, infisicalHost: nil
             )
             grants[targetKey] = grant
@@ -3143,7 +3246,9 @@ actor Broker {
         }
         let requestedExpiry: Date
         requestedExpiry = now.addingTimeInterval(TimeInterval(request.ttlSeconds))
-        if var existing = grants[key], existing.expiresAt > now {
+        // A grant is never widened across factors: its minter is bound to the one it was approved
+        // with, so the new approval replaces it with its own scope only.
+        if var existing = grants[key], existing.expiresAt > now, existing.approvedVia == approvedVia {
             if let budget = RelayApprovalBudget.current, budget.remaining <= 0 {
                 return finishPending(key, .failure(RelayApprovalBudget.expired))
             }
@@ -3159,8 +3264,8 @@ actor Broker {
             return finishPending(key, .success(existing.id))
         }
         if let replaced = grants.removeValue(forKey: key) {
-            // Expired while the owner was approving: the old tokens go, and this approval issues
-            // a new grant instead of extending a dead one.
+            // Expired while the owner was approving (or approved with another factor): the old
+            // tokens go, and this approval issues a new grant.
             expiryTasks.removeValue(forKey: replaced.id)?.cancel()
             switch replaced.backing {
             case .github(let minter):
@@ -3327,6 +3432,7 @@ actor Broker {
     // MARK: - Errors
 
     private static let grantEnded = BrokerFailure(.denied, "The grant ended before the token was served.")
+    private static let leftMixedMode = BrokerFailure(.denied, "This Mac left mixed mode, so the request was dropped. Ask again.")
 
     private func failure(forMintError error: any Error) async -> BrokerFailure {
         if let error = error as? GitHubProviderError {
@@ -3804,3 +3910,5 @@ enum KVImportMismatchLog {
 
 private let noAuthorizerMessage =
     "No authorizer is available to confirm the grant (no enrolled biometry)."
+private let passwordApprovalOffMessage =
+    "This source opens with the Mac password, and password approval is off in Gate425 Settings."

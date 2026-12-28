@@ -22,7 +22,7 @@ struct BrokerFailure: Error, Equatable, Sendable {
 }
 
 /// The validated `args` of `github_token`: `owner`, `repo?` XOR `repos?`, `permissions?`,
-/// `ttl_hours?`, `app?`.
+/// `ttl_hours?`, `app?`, `min_remaining_minutes?`.
 ///
 /// Strict on purpose: owner and repository names reach a system authentication sheet and the
 /// GitHub API, so they are held to GitHub's own character sets; an argument this build does not
@@ -44,6 +44,8 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
     /// Optional App selector: GitHub App id (digits) or the alias `catalog` shows as
     /// `display_name`. The broker resolves it against the live App list; unknown → `bad_request`.
     let app: String?
+    /// Optional minimum remaining token lifetime; independent of grant `ttlSeconds`.
+    let minRemainingMinutes: Int?
 
     init(
         owner: String,
@@ -52,7 +54,8 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         permissions: [String: PolicyPermissionLevel]?,
         ttlHours: Int?,
         ttlSeconds: Int? = nil,
-        app: String? = nil
+        app: String? = nil,
+        minRemainingMinutes: Int? = nil
     ) {
         self.owner = owner
         self.repo = repo
@@ -61,9 +64,10 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         self.ttlHours = ttlHours
         self.ttlSeconds = ttlSeconds ?? ttlHours.map { $0 * 3_600 }
         self.app = app
+        self.minRemainingMinutes = minRemainingMinutes
     }
 
-    static let knownKeys: Set<String> = ["owner", "repo", "repos", "permissions", "ttl_seconds", "ttl_hours", "app"]
+    static let knownKeys: Set<String> = ["owner", "repo", "repos", "permissions", "ttl_seconds", "ttl_hours", "app", "min_remaining_minutes"]
     static let maxTTLHours = 24 * 365
     static let maxPermissionEntries = 64
     static let maxRepos = GitHubTokenArguments.maxRepos
@@ -84,7 +88,7 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
         if args.keys.contains(where: { !knownKeys.contains($0) }) {
             throw BrokerFailure(
                 .badRequest,
-                "Unknown argument; github_token takes owner, repo, repos, permissions, ttl_seconds, app (legacy ttl_hours is accepted)."
+                "Unknown argument; github_token takes owner, repo, repos, permissions, ttl_seconds, app, min_remaining_minutes (legacy ttl_hours is accepted)."
             )
         }
         guard case .string(let owner)? = args["owner"], isValidOwner(owner) else {
@@ -96,6 +100,12 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
             throw BrokerFailure(.badRequest, "github_token takes repo or repos, not both.")
         }
         let duration = try parseDuration(seconds: args["ttl_seconds"], hours: args["ttl_hours"])
+        let minRemainingMinutes: Int?
+        do {
+            minRemainingMinutes = try GitHubTokenArguments.parseMinRemainingMinutes(args["min_remaining_minutes"])
+        } catch {
+            throw BrokerFailure(.badRequest, error.message)
+        }
         return ValidatedGitHubTokenArguments(
             owner: owner,
             repo: repo,
@@ -103,7 +113,8 @@ struct ValidatedGitHubTokenArguments: Sendable, Equatable {
             permissions: try parsePermissions(args["permissions"]),
             ttlHours: duration.legacyHours,
             ttlSeconds: duration.seconds,
-            app: try parseApp(args["app"])
+            app: try parseApp(args["app"]),
+            minRemainingMinutes: minRemainingMinutes
         )
     }
 

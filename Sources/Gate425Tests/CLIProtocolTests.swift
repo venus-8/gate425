@@ -598,6 +598,61 @@ struct CLIProtocolTests {
         #expect(byAlias.args?["app"] == .string("work"))
     }
 
+    @Test func mcpGithubTokenMinRemainingMinutesReachesWireAndSchema() throws {
+        let request = try GitHubTokenArguments.makeRequest(fromMCP: [
+            "owner": .string("globex"),
+            "permissions": .object(["contents": .string("read")]),
+            "ttl_seconds": .number(7_200),
+            "min_remaining_minutes": .number(45),
+            "reason": .string("clone"),
+        ])
+        #expect(request.args?["min_remaining_minutes"] == .number(45))
+        #expect(request.args?["ttl_seconds"] == .number(7_200))
+
+        let token = try #require(Gate425MCPTools.definitions().first { ($0["name"] as? String) == "github_token" })
+        let description = try #require(token["description"] as? String)
+        #expect(description.contains(">45 min left"))
+        #expect(description.contains("cached=true on reuse"))
+        let props = try #require((token["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        let minimum = try #require(props["min_remaining_minutes"] as? [String: Any])
+        #expect(minimum["type"] as? String == "integer")
+        #expect(minimum["minimum"] as? Int == 1)
+        #expect(minimum["maximum"] as? Int == 59)
+        let minimumDescription = try #require(minimum["description"] as? String)
+        #expect(minimumDescription.contains("token expiry"))
+        #expect(minimumDescription.contains("grant may end sooner"))
+        #expect(minimumDescription.contains("ttl_seconds"))
+    }
+
+    @Test func mcpGithubTokenMinRemainingMinutesRejectsInvalidValues() {
+        for value: AgentJSON in [.number(0), .number(60), .number(1.5), .string("45"), .bool(true)] {
+            #expect(throws: AgentCallError.self) {
+                try GitHubTokenArguments.makeRequest(fromMCP: [
+                    "owner": .string("globex"),
+                    "permissions": .object(["contents": .string("read")]),
+                    "min_remaining_minutes": value,
+                    "reason": .string("clone"),
+                ])
+            }
+        }
+    }
+
+    @Test func rawGithubTokenMinRemainingMinutesValidatesWireValues() throws {
+        let parsed = try ValidatedGitHubTokenArguments.parse([
+            "owner": .string("globex"),
+            "min_remaining_minutes": .number(59),
+        ])
+        #expect(parsed.minRemainingMinutes == 59)
+        for value: AgentJSON in [.number(0), .number(60), .number(2.5), .string("45"), .bool(true)] {
+            #expect(throws: BrokerFailure.self) {
+                try ValidatedGitHubTokenArguments.parse([
+                    "owner": .string("globex"),
+                    "min_remaining_minutes": value,
+                ])
+            }
+        }
+    }
+
     @Test func mcpToolsListDocumentsAppAndStatus() throws {
         let response = try Self.json(Self.server { _, _ in .null }.handle(
             #"{"jsonrpc":"2.0","id":13,"method":"tools/list"}"#

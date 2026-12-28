@@ -56,9 +56,10 @@ struct SettingsGroupedCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             content()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.Colors.card)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         .overlay(
@@ -106,7 +107,10 @@ struct SettingsPrimaryButton: View {
     var isEnabled: Bool = true
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isParentEnabled
+
     var body: some View {
+        let enabled = isEnabled && isParentEnabled
         Button(action: action) {
             HStack(spacing: Theme.Spacing.gutterXS) {
                 if let systemImage {
@@ -116,15 +120,23 @@ struct SettingsPrimaryButton: View {
                 Text(title)
                     .font(Theme.Typography.labelSM)
             }
-            .foregroundStyle(Theme.Colors.onPrimary)
+            .foregroundStyle(enabled ? Theme.Colors.onPrimary : Theme.Colors.onDisabledPrimary)
             .padding(.horizontal, Theme.Spacing.gutterMD)
             .padding(.vertical, Theme.Spacing.gutterXS)
-            .background(Theme.Colors.primary)
+            .background(enabled ? Theme.Colors.primary : Theme.Colors.disabledPrimary)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsPrimaryButtonStyle())
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+private struct SettingsPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        // PlainButtonStyle also dims disabled controls, reducing the theme's text contrast.
+        configuration.label
+            .opacity(configuration.isPressed ? Theme.Opacity.pressedPrimary : 1)
+            .contentShape(Rectangle())
     }
 }
 

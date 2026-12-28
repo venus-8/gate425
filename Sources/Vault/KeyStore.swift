@@ -8,6 +8,10 @@ import Security
 protocol KeyStore: Sendable {
     /// Inserts a new item. Replacing an existing item requires the caller’s evaluated context. Never prompts.
     func store(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization?) throws
+    /// Inserts a new item behind the ACL of `protection`; never replaces one. Never prompts.
+    func store(pkcs1DER: SecretBytes, account: String, protection: VaultAtRestMode) throws
+    /// Replaces the bytes of an existing item under `authorization`, keeping its ACL.
+    func update(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization) throws
     /// Reads the key with `authorization`'s already-evaluated `LAContext`. Never prompts: a
     /// context that does not satisfy the item's ACL fails with `authorizationRequired`.
     /// `notConfigured` when no key is stored under `account`.
@@ -18,9 +22,43 @@ protocol KeyStore: Sendable {
     func exists(account: String) throws -> Bool
 }
 
-/// The data-protection keychain items that hold the keys, one per App: service
-/// `app.gate425.vault`, the account from the App's record (`GitHubAppRecord.keychainAccount`).
-/// Every item has the same attributes and ACL. Each App's item carries its own ACL; one
+extension KeyStore {
+    /// A store with no ACL of its own for `password` refuses it, so no key lands behind another one.
+    func store(pkcs1DER: SecretBytes, account: String, protection: VaultAtRestMode) throws {
+        guard protection == .biometric else { throw VaultError.noBiometry }
+        try store(pkcs1DER: pkcs1DER, account: account, authorization: nil)
+    }
+
+    func update(pkcs1DER: SecretBytes, account: String, authorization: VaultAuthorization) throws {
+        try store(pkcs1DER: pkcs1DER, account: account, authorization: authorization)
+    }
+
+    /// The write of a source's item: inserts it behind the ACL of `protection`, or replaces the
+    /// bytes of an existing one under `authorization`. A password item is never first tried as a
+    /// biometric insert.
+    func write(
+        _ secret: SecretBytes,
+        account: String,
+        protection: VaultAtRestMode,
+        authorization: VaultAuthorization?
+    ) throws {
+        guard protection == .password else {
+            try store(pkcs1DER: secret, account: account, authorization: authorization)
+            return
+        }
+        guard try exists(account: account) else {
+            try store(pkcs1DER: secret, account: account, protection: protection)
+            return
+        }
+        guard let authorization else { throw VaultError.authorizationRequired }
+        try update(pkcs1DER: secret, account: account, authorization: authorization)
+    }
+}
+
+/// The data-protection keychain items that hold the secrets, one per source: service
+/// `app.gate425.vault`, the account from the source's record (`keychainAccount`).
+/// Every item has the same attributes and ACL, except a `password` one, whose ACL is
+/// `.userPresence`. Each App's item carries its own ACL; one
 /// Touch-ID-evaluated context passed to `load` for several accounts opens each of them without a
 /// further sheet (from Apple's `kSecUseAuthenticationContext` documentation, not yet checked on a
 /// signed build).
@@ -31,8 +69,12 @@ protocol KeyStore: Sendable {
 ///   unreadable while the Mac is locked, excluded from backups and migration, and readable only
 ///   with biometry from the set enrolled at import. `.biometryCurrentSet`, not `.biometryAny`:
 ///   enrolling a new finger needs only the login password, and `.biometryAny` would let that
-///   finger open the item. Not `.userPresence`: the login password is not an authorizer
-/// (owner, 2026-11-27).
+///   finger open the item. Not `.userPresence` here: the login password is not an authorizer of
+///   a biometric item (owner, 2026-11-27).
+/// - A `password` item (a Mac without biometry, owner 2026-12-22) has the same
+///   accessibility and `.userPresence` instead. The ACL is set when the item is added and never
+///   changed, so rewriting a record's mode in UserDefaults does not let a password open a
+///   biometric item.
 /// - `kSecAttrSynchronizable: false`, spelled out rather than left to a default.
 /// - Access group `<team>.app.gate425`, read from this binary's own `keychain-access-groups`
 ///   entitlement, so the item is scoped to binaries signed by the team with that entitlement.
@@ -100,12 +142,19 @@ struct KeychainKeyStore: KeyStore {
         ]
     }
 
-    static func makeAccessControl() throws -> SecAccessControl {
+    static func accessControlFlags(_ protection: VaultAtRestMode) -> SecAccessControlCreateFlags {
+        switch protection {
+        case .biometric: .biometryCurrentSet
+        case .password: .userPresence
+        }
+    }
+
+    static func makeAccessControl(_ protection: VaultAtRestMode = .biometric) throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
             nil,
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            .biometryCurrentSet,
+            accessControlFlags(protection),
             &error
         ) else {
             error?.release()
@@ -127,17 +176,38 @@ struct KeychainKeyStore: KeyStore {
         // fails with `errSecParam`.
         query[kSecAttrAccessControl as String] = access
         query[kSecValueData as String] = value
-        var status = addItem(query)
+        let status = addItem(query)
         if status == errSecDuplicateItem {
             // Keep the existing ACL and bytes together on failure. Never delete and re-add
             // an inaccessible item, even if the enrolled biometric set has changed.
-            guard let authorization, !authorization.isInvalidated else { throw VaultError.authorizationRequired }
-            let context = authorization.context
-            context.interactionNotAllowed = true
-            var match = Self.baseQuery(accessGroup: group, account: account)
-            match[kSecUseAuthenticationContext as String] = context
-            status = updateItem(match, [kSecValueData as String: value])
+            guard let authorization else { throw VaultError.authorizationRequired }
+            try update(pkcs1DER: der, account: account, authorization: authorization)
+            return
         }
+        guard status == errSecSuccess else { throw Self.mapped(status: status) }
+    }
+
+    func update(pkcs1DER der: SecretBytes, account: String, authorization: VaultAuthorization) throws {
+        guard !authorization.isInvalidated else { throw VaultError.authorizationRequired }
+        let context = authorization.context
+        context.interactionNotAllowed = true
+        var match = Self.baseQuery(accessGroup: try resolvedAccessGroup(), account: account)
+        match[kSecUseAuthenticationContext as String] = context
+        let value = der.makeCFData()
+        defer { SecretBytes.wipe(value) }
+        let status = updateItem(match, [kSecValueData as String: value])
+        guard status == errSecSuccess else { throw Self.mapped(status: status) }
+    }
+
+    func store(pkcs1DER der: SecretBytes, account: String, protection: VaultAtRestMode) throws {
+        let group = try resolvedAccessGroup()
+        let access = try Self.makeAccessControl(protection)
+        let value = der.makeCFData()
+        defer { SecretBytes.wipe(value) }
+        var query = Self.baseQuery(accessGroup: group, account: account)
+        query[kSecAttrAccessControl as String] = access
+        query[kSecValueData as String] = value
+        let status = addItem(query)
         guard status == errSecSuccess else { throw Self.mapped(status: status) }
     }
 

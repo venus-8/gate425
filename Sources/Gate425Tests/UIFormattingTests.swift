@@ -270,7 +270,6 @@ struct UIFormattingTests {
                 == "3 active grants (1 GitHub, 1 Infisical, 1 Kubernetes)"
         )
         #expect(UIFormatting.grantProviderBadge(.kubernetes) == "Kubernetes")
-        #expect(UIFormatting.kubernetesClusterLabel("prod") == "Kubernetes · prod")
         #expect(
             UIFormatting.kubernetesGrantScopeLine(namespace: "agents", serviceAccount: "gate425")
                 == "RBAC of ServiceAccount gate425 in agents"
@@ -464,52 +463,15 @@ struct UIFormattingTests {
                 remaining: "8280 s"
             ) == "End Claude Code · globex-org — 8280 s"
         )
-        #expect(
-            UIFormatting.grantTTLPolicyCaption(policyCeilingSeconds: 28_800, defaultSeconds: 14_400)
-                == "Policy ceiling 28800 s; default request TTL 14400 s clamped to this range."
-        )
         #expect(UIFormatting.mcpToolsCountCaption(2) == "2 tools")
     }
 
-    @Test func checkedWhenTextTodayAndOtherDayWithFixedCalendar() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let locale = Locale(identifier: "en_US")
-        let today = calendar.date(from: DateComponents(
-            timeZone: calendar.timeZone, year: 2026, month: 12, day: 2, hour: 14, minute: 32
-        ))!
-        let now = calendar.date(from: DateComponents(
-            timeZone: calendar.timeZone, year: 2026, month: 12, day: 2, hour: 18, minute: 0
-        ))!
-        #expect(
-            UIFormatting.checkedWhenText(at: today, now: now, calendar: calendar, locale: locale)
-                == "today, 14:32"
-        )
-        let earlier = calendar.date(from: DateComponents(
-            timeZone: calendar.timeZone, year: 2026, month: 11, day: 30, hour: 18, minute: 5
-        ))!
-        #expect(
-            UIFormatting.checkedWhenText(at: earlier, now: now, calendar: calendar, locale: locale)
-                == "Nov 30, 18:05"
-        )
-        let nbsp = "\u{00A0}"
-        #expect(
-            UIFormatting.checkedReportCaption(at: today, now: now, calendar: calendar, locale: locale)
-                == "Checked\(nbsp)today,\(nbsp)14:32 · No\(nbsp)token\(nbsp)values\(nbsp)shown"
-        )
-        let line = UIFormatting.keyMetadataLine(
-            bits: 2048,
-            fingerprint: "abc=",
-            importedAt: earlier,
-            checkedAt: today,
-            now: now,
-            calendar: calendar,
-            locale: locale
-        )
-        #expect(line.hasSuffix(" · Checked\(nbsp)today,\(nbsp)14:32"))
-        for segment in line.components(separatedBy: " · ") {
-            #expect(!segment.contains(" "), "segment should use NBSP only: \(segment)")
-        }
+    @Test func kvRequestedKeysLineDistinguishesAnEmptyRequest() {
+        #expect(UIFormatting.kvRequestedKeysLine([]) == "No keys requested")
+        #expect(UIFormatting.kvRequestedKeysLine(["CF_ACCOUNT_ID", "CF_TOKEN"]) == "CF_ACCOUNT_ID, CF_TOKEN")
+    }
+
+    @Test func sealedKeyLabelsMatchStitchWording() {
         #expect(UIFormatting.sealedAppIDText("948210") == "App 948210")
         #expect(UIFormatting.sealedKeysHeader(count: 3) == "Sealed Keys (3)")
     }
@@ -594,5 +556,31 @@ struct UIFormattingTests {
                 return calendar
             }()
         ) == "13:46")
+    }
+
+    @Test func relayStripTitleNamesMixedMode() {
+        #expect(UIFormatting.relayStripTitle(gateName: nil, mixed: false) == "Relay · No gate paired")
+        #expect(UIFormatting.relayStripTitle(gateName: nil, mixed: true) == "Mixed mode · No gate paired")
+        #expect(UIFormatting.relayStripTitle(gateName: "Mini", mixed: false) == "Relay → Mini")
+        #expect(UIFormatting.relayStripTitle(gateName: "Mini", mixed: true) == "Mixed mode · Relay → Mini")
+    }
+
+    @MainActor
+    @Test func passwordApprovalAppliesOnlyWithoutTouchIDAndWithAPasswordApp() {
+        let app = GitHubAppRecord(
+            id: UUID(), appID: "111", alias: "away", atRestMode: .password,
+            keychainAccount: "github-app-private-key.away"
+        )
+        var biometric = app
+        biometric.atRestMode = .biometric
+        func applies(touchID: Bool = false, apps: [GitHubAppRecord], allowed: Bool = true) -> Bool {
+            GrantsStatusStripContent.passwordApprovalApplies(
+                touchIDAvailable: touchID, apps: apps, allowed: allowed
+            )
+        }
+        #expect(applies(apps: [biometric, app]))
+        #expect(!applies(touchID: true, apps: [app]))
+        #expect(!applies(apps: [biometric]))
+        #expect(!applies(apps: [app], allowed: false))
     }
 }

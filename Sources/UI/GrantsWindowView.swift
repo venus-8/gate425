@@ -45,13 +45,17 @@ struct GrantsWindowView: View {
     let vault: Vault
     let relayHost: GateRelayHost
     let historyStore: HistoryStore
-    let otherSourceCount: () -> Int
+    /// One mode per source of another kind than GitHub.
+    let otherSourceModes: () -> [VaultAtRestMode]
+    /// Set in mixed mode: the window then shows the paired gate and forwarded requests too.
+    var relayClientHost: RelayClientHost? = nil
     @Environment(\.openSettings) private var openSettings
 
     @State private var apps: [GitHubAppRecord] = []
     @State private var avatars: [GitHubAppRecord.ID: Data] = [:]
     @State private var sourceCount = 0
     @State private var touchIDAvailable = false
+    @State private var passwordApprovalApplies = false
     @State private var macFilter: GrantsMacFilter = .all
     @State private var liveGrantProviderFilter: AuditProvider?
     @State private var liveGrantQuery = ""
@@ -77,12 +81,27 @@ struct GrantsWindowView: View {
         return grantsModel.recentRequests.first { $0.id == selectedRequestID }
     }
 
-    private var pairedRelays: [PairedRelay] { relayHost.pairedRelays }
+    /// Mixed mode serves no relay Macs, whatever an earlier gate mode paired.
+    private var pairedRelays: [PairedRelay] { relayClientHost == nil ? relayHost.pairedRelays : [] }
+
+    private var hasForwardedContent: Bool {
+        guard let relayClientHost else { return false }
+        return !relayClientHost.waitingCalls.isEmpty || !relayClientHost.recentCalls.isEmpty
+            || !relayClientHost.hostGrants.isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             titleChrome
             statusStrip
+            if let relayClientHost {
+                RelayStatusStrip(
+                    gateName: relayClientHost.pairedGate?.gateName,
+                    reachability: relayClientHost.reachability,
+                    isMixed: true
+                )
+                .modifier(RelayHostGrantsRefresh(relayClientHost: relayClientHost))
+            }
             if let grant = selectedGrant {
                 GrantDetailView(
                     grant: grant,
@@ -259,7 +278,8 @@ struct GrantsWindowView: View {
             GrantsStatusStripContent(
                 sourceCount: sourceCount,
                 pairedRelayCount: pairedRelays.count,
-                touchIDAvailable: touchIDAvailable
+                touchIDAvailable: touchIDAvailable,
+                passwordApprovalApplies: passwordApprovalApplies
             )
         }
     }
@@ -277,9 +297,10 @@ struct GrantsWindowView: View {
             && pending.isEmpty
             && pairedRelays.isEmpty
             && recent.isEmpty
+            && !hasForwardedContent
 
         if !hasSources && grants.isEmpty && pending.isEmpty
-            && pairedRelays.isEmpty && recent.isEmpty
+            && pairedRelays.isEmpty && recent.isEmpty && !hasForwardedContent
         {
             emptyNoKey
         } else if idleReady {
@@ -320,11 +341,28 @@ struct GrantsWindowView: View {
                         onSelect: { selectedRequestID = $0 },
                         onOpenHistory: { showingHistory = true }
                     )
+                    if let relayClientHost {
+                        forwardedSection(relayClientHost)
+                    }
                 }
                 .padding(Theme.Spacing.gutterXL)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func forwardedSection(_ host: RelayClientHost) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let gateName = host.pairedGate?.gateName
+            RelayRequestLists(
+                gateName: gateName,
+                waiting: host.waitingCalls,
+                recent: host.recentCalls,
+                hostGrants: host.hostGrants,
+                now: context.date,
+                recentTitle: String(localized: "Forwarded to \(gateName ?? String(localized: "the gate"))")
+            )
         }
     }
 
@@ -414,8 +452,15 @@ struct GrantsWindowView: View {
             apps = currentApps
             refreshAvatars()
         }
-        sourceCount = currentApps.count + otherSourceCount()
+        let otherModes = otherSourceModes()
+        sourceCount = currentApps.count + otherModes.count
         touchIDAvailable = Biometry.system()
+        passwordApprovalApplies = GrantsStatusStripContent.passwordApprovalApplies(
+            touchIDAvailable: touchIDAvailable,
+            apps: currentApps,
+            allowed: PasswordApprovalSetting.load(),
+            otherModes: otherModes
+        )
     }
 
     private func approvalAvatar(for request: AuthorizationRequest) -> Data? {
@@ -443,8 +488,19 @@ struct GrantsStatusStripContent: View {
     let sourceCount: Int
     var pairedRelayCount: Int = 0
     let touchIDAvailable: Bool
+    var passwordApprovalApplies = false
 
     private var hasSources: Bool { sourceCount > 0 }
+
+    /// Without Touch ID, a password source can still be approved while the owner's switch is on (D13).
+    static func passwordApprovalApplies(
+        touchIDAvailable: Bool,
+        apps: [GitHubAppRecord],
+        allowed: Bool,
+        otherModes: [VaultAtRestMode] = []
+    ) -> Bool {
+        !touchIDAvailable && allowed && (apps.map(\.atRestMode) + otherModes).contains(.password)
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -518,12 +574,19 @@ struct GrantsStatusStripContent: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
+    private var approvalLine: String {
+        if passwordApprovalApplies { return String(localized: "Approval: Mac password") }
+        return touchIDAvailable
+            ? String(localized: "Touch ID: Available")
+            : String(localized: "Touch ID: Not available")
+    }
+
     private var touchIDItem: some View {
         HStack(spacing: Theme.Spacing.gutterXS) {
-            Image(systemName: "touchid")
+            Image(systemName: passwordApprovalApplies ? "lock" : "touchid")
                 .font(.system(size: Theme.Layout.statusGlyphPointSize))
                 .foregroundStyle(touchIDAvailable ? Theme.Colors.success : Theme.Colors.onSurfaceVariant)
-            Text(touchIDAvailable ? String(localized: "Touch ID: Available") : String(localized: "Touch ID: Not available"))
+            Text(approvalLine)
                 .font(Theme.Typography.bodySM)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .lineLimit(1)

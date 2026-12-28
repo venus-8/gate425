@@ -4,7 +4,7 @@ import Testing
 @testable import Gate425
 
 /// Hermetic coverage of installation lookup, scoped token mint, and the in-memory caches.
-/// Network is a `URLProtocol` stub; the clock is pinned for the 15-minute reuse edge.
+/// Network is a `URLProtocol` stub; the clock is pinned for token lifetime boundaries.
 @Suite(.serialized)
 struct GitHubProviderTests {
 
@@ -166,7 +166,7 @@ struct GitHubProviderTests {
 
     // MARK: - Cache
 
-    @Test func tokenCacheReusesUntilSkew() async throws {
+    @Test func tokenCacheReusesAboveDefaultMinimum() async throws {
         let clock = TestClock(Date(timeIntervalSince1970: 1_000_000))
         let stub = makeHarness(clock: clock)
         let mintCount = Counter()
@@ -176,7 +176,7 @@ struct GitHubProviderTests {
                 return .json(200, #"{"id":5}"#)
             case "/app/installations/5/access_tokens":
                 let n = mintCount.increment()
-                let expires = Date(timeIntervalSince1970: 1_000_000 + 3600)
+                let expires = clock.instant.addingTimeInterval(3600)
                 return .json(201, Self.tokenJSON(
                     token: "ghs_cached-\(n)",
                     expiresAt: Self.iso(expires),
@@ -207,12 +207,11 @@ struct GitHubProviderTests {
         #expect(mintCount.value == 1)
     }
 
-    @Test func tokenCacheMissesAtFifteenMinuteEdge() async throws {
+    @Test func tokenCacheMissesAtFortyFiveMinuteEdge() async throws {
         let start = Date(timeIntervalSince1970: 2_000_000)
         let clock = TestClock(start)
         let stub = makeHarness(clock: clock)
         let mintCount = Counter()
-        let expiresAt = start.addingTimeInterval(3600)
         StubURLProtocol.setHandler { request in
             switch request.url?.path {
             case "/users/acme/installation":
@@ -221,7 +220,7 @@ struct GitHubProviderTests {
                 let n = mintCount.increment()
                 return .json(201, Self.tokenJSON(
                     token: "ghs_edge-\(n)",
-                    expiresAt: Self.iso(expiresAt),
+                    expiresAt: Self.iso(clock.instant.addingTimeInterval(3600)),
                     permissions: [:],
                     repositories: []
                 ))
@@ -233,16 +232,83 @@ struct GitHubProviderTests {
         _ = try await stub.provider.installationToken(owner: "acme")
         #expect(mintCount.value == 1)
 
-        // Still more than 15 min of life → reuse.
-        clock.instant = expiresAt.addingTimeInterval(-(15 * 60) - 1)
+        // More than 45 min remaining → reuse.
+        clock.instant = start.addingTimeInterval(3600 - (45 * 60) - 1)
         _ = try await stub.provider.installationToken(owner: "acme")
         #expect(mintCount.value == 1)
 
-        // Exactly 15 min remaining → miss (reuse while remaining > skew).
-        clock.instant = expiresAt.addingTimeInterval(-(15 * 60))
+        // Exactly 45 min remaining → default miss (reuse while remaining > 45 min).
+        clock.instant = start.addingTimeInterval(3600 - (45 * 60))
         let refreshed = try await stub.provider.installationToken(owner: "acme")
         #expect(mintCount.value == 2)
         #expect(refreshed.token == "ghs_edge-2")
+    }
+
+    @Test func explicitMinimumOverridesDefaultAndIsInclusive() async throws {
+        let start = Date(timeIntervalSince1970: 2_500_000)
+        let clock = TestClock(start)
+        let stub = makeHarness(clock: clock)
+        let mintCount = Counter()
+        StubURLProtocol.setHandler { request in
+            switch request.url?.path {
+            case "/users/acme/installation":
+                return .json(200, #"{"id":5}"#)
+            case "/app/installations/5/access_tokens":
+                let n = mintCount.increment()
+                return .json(201, Self.tokenJSON(
+                    token: "ghs_minimum-\(n)",
+                    expiresAt: Self.iso(clock.instant.addingTimeInterval(3600)),
+                    permissions: [:],
+                    repositories: []
+                ))
+            default:
+                return .json(500, #"{"message":"unexpected"}"#)
+            }
+        }
+
+        let first = try await stub.provider.installationToken(owner: "acme")
+        clock.instant = first.expiresAt.addingTimeInterval(-60)
+        let atMinimum = try await stub.provider.installationToken(owner: "acme", minRemainingMinutes: 1)
+        #expect(atMinimum.token == first.token)
+        #expect(atMinimum.cached)
+        #expect(mintCount.value == 1)
+
+        let refreshed = try await stub.provider.installationToken(owner: "acme", minRemainingMinutes: 2)
+        #expect(refreshed.token == "ghs_minimum-2")
+        #expect(!refreshed.cached)
+        #expect(mintCount.value == 2)
+    }
+
+    @Test func tooShortFreshTokenFailsWithoutRetry() async throws {
+        let start = Date(timeIntervalSince1970: 2_700_000)
+        let clock = TestClock(start)
+        let stub = makeHarness(clock: clock)
+        let mintCount = Counter()
+        StubURLProtocol.setHandler { request in
+            switch request.url?.path {
+            case "/users/acme/installation":
+                return .json(200, #"{"id":5}"#)
+            case "/app/installations/5/access_tokens":
+                _ = mintCount.increment()
+                return .json(201, Self.tokenJSON(
+                    token: "ghs_too_short",
+                    expiresAt: Self.iso(clock.instant.addingTimeInterval(5 * 60)),
+                    permissions: [:],
+                    repositories: []
+                ))
+            case "/installation/token":
+                return .json(204, "")
+            default:
+                return .json(500, #"{"message":"unexpected"}"#)
+            }
+        }
+
+        await #expect(throws: GitHubProviderError.minimumRemainingLifetimeNotMet(minutes: 6)) {
+            _ = try await stub.provider.installationToken(owner: "acme", minRemainingMinutes: 6)
+        }
+        #expect(mintCount.value == 1)
+        #expect(StubURLProtocol.seenPaths().filter { $0 == "/app/installations/5/access_tokens" }.count == 1)
+        #expect(StubURLProtocol.seenPaths().filter { $0 == "/installation/token" }.count == 1)
     }
 
     @Test func installationIDIsReusedPerOwner() async throws {
@@ -499,6 +565,26 @@ struct GitHubProviderTests {
         #expect(StubURLProtocol.seenPaths().count == 3)
     }
 
+    /// #409: the flag says repositories were left out, so a list of exactly the cap is complete.
+    @Test(arguments: [(999, false), (1000, false), (1001, true)])
+    func listInstallationRepositoriesFlagsOnlyOmittedNames(total: Int, truncated: Bool) async throws {
+        let stub = makeHarness()
+        StubURLProtocol.setHandler { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+            let page = Int(query?.first(where: { $0.name == "page" })?.value ?? "0") ?? 0
+            let perPage = Int(query?.first(where: { $0.name == "per_page" })?.value ?? "0") ?? 0
+            let first = (page - 1) * perPage
+            let names = (first..<max(first, min(total, first + perPage)))
+                .map { "{\"name\":\"r-\($0)\"}" }
+                .joined(separator: ",")
+            return .json(200, "{\"total_count\":\(total),\"repositories\":[\(names)]}")
+        }
+        let listed = try await stub.client.listInstallationRepositories(token: "ghs_edge")
+        #expect(listed.names.count == min(total, 1000))
+        #expect(listed.truncated == truncated)
+        #expect(StubURLProtocol.seenPaths().count == 10)
+    }
+
     @Test func listAccessibleRepositoriesUsesCachedTokenWhenPresent() async throws {
         let clock = TestClock(Date(timeIntervalSince1970: 1_700_000_000))
         let stub = makeHarness(clock: clock)
@@ -548,13 +634,12 @@ struct GitHubProviderTests {
 
     // MARK: - End grant revoke
 
-    /// Drain returns the reuse-skew token and the one replaced by a later mint of the same key;
+    /// Drain returns a live token below the reuse threshold and the later replacement;
     /// `endGrant` DELETE's both before returning.
-    @Test func endGrantRevokesReuseSkewAndReplacedTokens() async throws {
+    @Test func endGrantRevokesLowLifetimeAndReplacedTokens() async throws {
         let start = Date(timeIntervalSince1970: 3_000_000)
         let clock = TestClock(start)
         let stub = makeHarness(clock: clock)
-        let expiresAt = start.addingTimeInterval(3600)
         let mintCount = Counter()
         let revoked = RevokedBearerBag()
         StubURLProtocol.setHandler { request in
@@ -565,7 +650,7 @@ struct GitHubProviderTests {
                 let n = mintCount.increment()
                 return .json(201, Self.tokenJSON(
                     token: "ghs_end-\(n)",
-                    expiresAt: Self.iso(expiresAt),
+                    expiresAt: Self.iso(clock.instant.addingTimeInterval(3600)),
                     permissions: ["contents": "read"],
                     repositories: ["r"]
                 ))
@@ -585,8 +670,8 @@ struct GitHubProviderTests {
             permissions: ["contents": "read"]
         )
         #expect(first.token == "ghs_end-1")
-        // Inside reuse skew: token(for:) returns nil, but expiresAt is still in the future.
-        clock.instant = expiresAt.addingTimeInterval(-(10 * 60))
+        // The first token is still live but below the default reuse lifetime, so refresh it.
+        clock.instant = first.expiresAt.addingTimeInterval(-(10 * 60))
         #expect(await stub.cache.token(for: GitHubTokenCache.TokenKey(
             installationID: 5,
             repositories: ["r"],

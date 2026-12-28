@@ -3,7 +3,7 @@ import Foundation
 /// Display data for one imported cluster in UserDefaults. Never holds a certificate, key,
 /// token, or CA — only `serverHost` for the UI. The keychain account is
 /// `kubernetes-cluster.<uuid lowercase>`.
-struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable {
+struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable, ProtectedRecord {
     let id: UUID
     var alias: String
     /// Host shown in Settings and catalog. Never used as the request URL.
@@ -12,6 +12,7 @@ struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable {
     var serviceAccount: String
     var keychainAccount: String
     var importedAt: Date
+    var atRestMode: VaultAtRestMode
 
     static let keychainAccountPrefix = "kubernetes-cluster."
 
@@ -32,7 +33,8 @@ struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable {
         namespace: String,
         serviceAccount: String,
         keychainAccount: String,
-        importedAt: Date
+        importedAt: Date,
+        atRestMode: VaultAtRestMode = .biometric
     ) {
         self.id = id
         self.alias = alias
@@ -41,10 +43,11 @@ struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable {
         self.serviceAccount = serviceAccount
         self.keychainAccount = keychainAccount
         self.importedAt = importedAt
+        self.atRestMode = atRestMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, alias, serverHost, namespace, serviceAccount, keychainAccount, importedAt
+        case id, alias, serverHost, namespace, serviceAccount, keychainAccount, importedAt, atRestMode
     }
 
     /// Refuses a mismatched keychain account, an empty display host, or a name that is not a
@@ -57,6 +60,7 @@ struct KubernetesClusterRecord: Codable, Equatable, Sendable, Identifiable {
         serviceAccount = try container.decode(String.self, forKey: .serviceAccount)
         keychainAccount = try container.decode(String.self, forKey: .keychainAccount)
         importedAt = try container.decode(Date.self, forKey: .importedAt)
+        atRestMode = try container.decodeIfPresent(VaultAtRestMode.self, forKey: .atRestMode) ?? .biometric
         guard Self.isValidKeychainAccount(keychainAccount, for: id) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .keychainAccount,

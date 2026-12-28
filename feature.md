@@ -5,25 +5,26 @@
 
 | Фича | Что делает | Где найти |
 | --- | --- | --- |
-| GitHub Apps | Выпускает токен установки GitHub App с указанными репозиториями и правами. Для повышенных прав, например записи в workflows, запрашивает отдельное одобрение. Срок grant window для github_token и --ttl-seconds задаётся в секундах. Команды CLI github-token и git-credential (git credential helper) есть только в сборке с флагом GATE425_CLI_COMMANDS. | `github_token`, `repositories`, `gate425 github-token`, `gate425 git-credential` |
+| GitHub Apps | Выпускает токен установки GitHub App с указанными репозиториями и правами. По умолчанию использует кеш, только если до истечения токена больше 45 минут. В MCP github_token параметр min_remaining_minutes задаёт свой минимум от 1 до 59 минут включительно. Поле cached показывает, выдан ли токен из кеша. Срок гранта задаётся отдельно в секундах через ttl_seconds или --ttl-seconds. Для повышенных прав, например записи в workflows, требуется отдельное одобрение. Команды CLI github-token и git-credential (git credential helper) есть только в сборке с флагом GATE425_CLI_COMMANDS. | `github_token`, `repositories`, `gate425 github-token`, `gate425 git-credential` |
 | Infisical | Получает токен импортированной machine identity и выдаёт секреты проекта через CLI. | `infisical_token`, `gate425 infisical-token`, `gate425 infisical-secrets` |
 | Kubernetes | Из импортированного kubeconfig выпускает короткоживущий токен для указанного ServiceAccount и namespace. Поддерживает выдачу kubeconfig файлом. | `kubernetes_token` |
 | AWS и Cloudflare R2 | После одобрения возвращает данные выбранного импортированного профиля. CLI поддерживает credential_process и переменные AWS для shell. | `aws_credential`, `gate425 aws-credential`, `gate425 aws-env` |
 | KV и переменные окружения | Хранит именованные наборы ключей и значений. По запросу возвращает все значения источника или выбранные ключи. | `kv_env`, `gate425 kv-env` |
-| Резервная копия ключей | Владелец выгружает ключи всех источников в один зашифрованный файл под Touch ID и восстанавливает их на этом или другом Mac по ключу восстановления, показанному один раз. Только из интерфейса: команд CLI и инструментов MCP нет. | `Settings → Sources → Export backup…`, `Settings → Sources → Restore from backup…` |
-| Группы источников | Разрешает при одобрении запроса также выдать отдельные гранты для настроенных источников той же группы и уровня риска. | `Settings → Sources → Source labels` |
+| Резервная копия ключей | На вкладке Backup владелец выгружает источники, защищённые Touch ID, с ключами, отметками риска и связанными метками в один зашифрованный файл. После записи файла вкладка показывает время и копирует полный SHA-256 по нажатию на сокращённую сумму. Восстановление по разовому ключу сохраняет существующие источники. В режиме Relay обе операции недоступны. | `Settings → Backup → Export Backup…`, `Settings → Backup → Restore from Backup…` |
+| Группы источников | На вкладке Labels владелец создаёт, изменяет и удаляет метки, выбирает их участников и задаёт предел размера группы. Метки для Kubernetes, Infisical, AWS и KV доступны и при выключенной выдаче групповых грантов. При включённой выдаче одно одобрение даёт отдельные гранты источникам общей метки того же уровня риска. | `Settings → Labels` |
 | Подтверждение и сроки доступа | Запрашивает Touch ID на этом Mac. Показывает ожидающие и действующие гранты и позволяет завершить доступ. | `Gate425`, `status`, `gate425 status`, `Settings → Grants` |
 | Gate: приём запросов с других Mac | Этот Mac, где импортированы источники, принимает входящие подключения сопряжённых Mac: окно сопряжения (Remote Macs), список подключённых Mac и их запросов в главном окне. | `Settings → Gate & Relays → Remote Macs` |
 | Relay: пересылка запросов на другой Mac | В режиме Relay этот Mac находит gate-Mac по Bonjour, сопрягается с ним сам (исходящее подключение) и пересылает ему запросы агента. Состояние связи показано в главном окне и в Settings → Gate & Relays. | `Settings → Gate & Relays → Use gate on another Mac` |
+| Смешанный режим: пересылка и свои источники | Этот Mac пересылает запросы на gate-Mac, но запрос с именем добавленного здесь источника обслуживает сам: окно одобрения и грант остаются здесь. catalog и status дополняют ответ gate локальными источниками и грантами, в том числе когда gate недоступен. | `Settings → Gate & Relays → Use gate on another Mac, plus sources on this Mac` |
 | Сопряжение Mac и защищённый канал | Два Mac сопрягаются сравнением восьмизначного кода на обоих экранах; дальше связь идёт по TLS с общим ключом. | `Settings → Gate & Relays` |
 | Интерфейс для агентов | Предоставляет MCP-каталог источников и инструментов. Для GitHub, Infisical и Kubernetes предлагает выдачу результата в файл. Команда ping (только в сборке с флагом GATE425_CLI_COMMANDS) проверяет связь с приложением. | `gate425 mcp`, `catalog`, `gate425 ping`, `Settings → MCP` |
 | Брокер, гранты и политика | Определяет, какой клиент спрашивает, применяет политику и ведёт гранты: login и elevation. | `policy/gate425.cue` |
 | Хранение ключей и переименование | Мастер-секреты лежат в связке ключей под Touch ID; сбой записи не должен терять старое значение. | `Settings → Sources` |
 | Токены в файлах (delivery=file) | Gate425.app пишет файлы токенов в подпапку gate425-tokens внутри папки, которую человек выбрал в Settings → MCP (доступ сохраняется между запусками), и удаляет просроченные. Если папка не выбрана, при первом запуске приложение один раз показывает окно с объяснением, выбором папки и кнопкой Later. Пока папка не выбрана, запрос отклоняется до одобрения и выпуска токена. Пути в usage экранированы для shell. | `Settings → MCP → Token files`, `Окно первого запуска`, `github_token`, `infisical_token`, `kubernetes_token`, `gate425 infisical-token` |
-| Источники и главное окно | В Sources ищет по имени, UID, хосту и имени ключа. В главном окне показывает гранты с фильтрами, сохранённые аватарки GitHub App и запросы; в обычной сборке также подключённые relay Mac. | `Settings → Sources`, `Open Gate425` |
+| Источники и главное окно | Вкладка Sources ищет по имени, UID, метке, хосту и имени ключа. Единый лист Add Source переключается между пятью видами источников, а редактирование открывает лист конкретного вида. Щелчок по имени источника, UID или имени ключа KV копирует точное значение. В главном окне видны гранты с фильтрами, сохранённые аватарки GitHub App, запросы и подключённые relay Mac. | `Settings → Sources`, `Settings → Sources → Add Source…`, `Open Gate425` |
 | Источники высокого риска | Любой источник (GitHub App, Kubernetes, Infisical, AWS и R2, KV) можно отметить высоким риском при добавлении и при редактировании. Первое обращение требует явного одобрения с предупреждением об источнике; после этого одобрение используется до конца отдельного срока для высокого риска (Settings → Grants, по умолчанию 3600 с, не меньше 720 с); отметка никогда не удлиняет грант по сравнению с обычным. | `Settings → Sources → Add Source → High-risk secret`, `Settings → Sources → Edit → High-risk secret`, `Settings → Grants → High-risk grant duration` |
-| История запросов | Записывает результат запроса, источник, клиента и заявленную причину в локальную историю. Главное окно показывает запросы текущего запуска. | `Recent Requests`, `History` |
-| Оболочка приложения | Заголовок окна, значок в Dock, вкладки настроек, вкладка About со ссылкой на репозиторий с исходным кодом, версия и общие подписи интерфейса. | `Settings → Gate & Relays → Show in Dock`, `Settings → About` |
+| История запросов | Записывает результат запроса, источник, клиента и заявленную причину в локальную историю. Главное окно показывает запросы текущего запуска. В деталях запроса можно скопировать имя источника или владельца, когда они известны. | `Recent Requests`, `History` |
+| Оболочка приложения | Заголовок окна, значок в Dock и семь вкладок настроек. About показывает версию, сборку, способ защиты ключей, предел политики и ссылку на репозиторий. Щелчок копирует показанную версию или строку сборки. | `Settings → Gate & Relays → Show in Dock`, `Settings → About` |
 
 ## GitHub Apps
 
@@ -36,8 +37,10 @@
 - `ownerWideOmitsRepositories`
 - `omittedPermissionsWhenNoneGiven`
 - `non2xxCarriesStatusAndGitHubMessage`
-- `tokenCacheReusesUntilSkew`
-- `tokenCacheMissesAtFifteenMinuteEdge`
+- `tokenCacheReusesAboveDefaultMinimum`
+- `tokenCacheMissesAtFortyFiveMinuteEdge`
+- `explicitMinimumOverridesDefaultAndIsInclusive`
+- `tooShortFreshTokenFailsWithoutRetry`
 - `installationIDIsReusedPerOwner`
 - `firstInstalledAppInListOrderServesTheOwner`
 - `twoInstalledAppsTheFirstInTheListWins`
@@ -49,8 +52,9 @@
 - `tokenDescriptionRedactsTheSecret`
 - `listInstallationRepositoriesPaginatesTwoPages`
 - `listInstallationRepositoriesTruncatesAtCap`
+- `listInstallationRepositoriesFlagsOnlyOmittedNames`
 - `listAccessibleRepositoriesUsesCachedTokenWhenPresent`
-- `endGrantRevokesReuseSkewAndReplacedTokens`
+- `endGrantRevokesLowLifetimeAndReplacedTokens`
 - `endGrantSkipsAlreadyExpiredTokens`
 - `failingRevokeDoesNotThrowFromEndGrant`
 - `mintAfterEndedRevokesAndThrows`
@@ -106,6 +110,36 @@
 - `avatarStoreReplaceSetsChangesAndRemoves`
 - `avatarLoadFromFileAcceptsImagesOnly`
 
+**`PasswordApprovalTests`** — На Mac без биометрии App и все прочие источники (Infisical, Kubernetes, AWS/R2, KV) добавляются и одобряются паролем только при включённой настройке Allow password approval; выключенная настройка отклоняет их; одобрение паролем никогда не открывает секрет под Touch ID.
+
+- `onlyAPasswordRecordGetsUserPresenceAndTheOwnerAuthenticationPolicy`
+- `aPasswordItemIsInsertedAndNeverUpdatesAnExistingOne`
+- `thePasswordSwitchIsOffUntilSet`
+- `aMacWithoutBiometryImportsAPasswordAppOnlyWithTheSwitchOn`
+- `aMacWithBiometryImportsABiometricAppWhateverTheSwitchSays`
+- `aBiometricAppIsNotReplacedByAPasswordOne`
+- `aPasswordUnlockReadsOnlyPasswordItems`
+- `aBiometricKeyInMemoryIsOutOfAPasswordGrantsReach`
+- `rewritingARecordToPasswordOpensNothing`
+- `turningTheSwitchOffRefusesPasswordApps`
+- `withBiometryAPasswordAppIsApprovedByTouchID`
+- `theRuleForEverySecretType`
+- `aSettingsActionNeverAsksThePasswordForABiometricItem`
+- `aNewPasswordItemThatCannotBeReadBackIsRemoved`
+- `aStoredRecordWithoutAModeIsBiometric`
+- `everyImporterStoresAPasswordItemOnAPasswordMacAndNothingWithTheSwitchOff`
+- `kubernetesInfisicalAndAWSAreApprovedByPassword`
+- `withTheSwitchOffAPasswordClusterIsRefused`
+- `aBiometricClusterStaysTouchIDOnAMacWithoutIt`
+- `aPasswordClusterGrantNeverServesATouchIDRequest`
+- `aPasswordApprovalUnlocksAgainAndBindsTheGrantToPasswordApps`
+- `aPasswordGrantNeverServesOrWidensIntoATouchIDOne`
+- `aPasswordAppWithTheSwitchOffIsNoAuthorizer`
+- `aPasswordNeverOpensAnythingOnceBiometryIsThere`
+- `biometryReturningBeforeAllowRefusesThePassword`
+- `withTheSwitchOffALivePasswordGrantIsNotExtended`
+- `aPasswordAppSaysPassword`
+
 **`GitHubAppAvatarTests`** — Аватар App запрашивается только по числовому App ID и сохраняется локально.
 
 - `urlAcceptsDigitsOnly`
@@ -117,6 +151,8 @@
 **`BrokerTests`** — Брокер выбирает нужный App без подмены другим; repositories отвечает только по живому гранту и без токена.
 
 - `ownerWideRequestMintsWithoutRepositories`
+- `ownerWideRequestWithinNormalTakesTheRequestedLifetime`
+- `ownerWideRequestAtAdminStaysElevated`
 - `pendingGitHubApprovalShowsEffectiveLoginCoverage`
 - `pendingGitHubElevationShowsCombinedScopeAndExistingExpiry`
 - `appByIdAndByAliasResolves`
@@ -233,9 +269,10 @@
 - `restrictedGrantChecksEveryLocationAndKeepsTheTokenInternal`
 - `infisicalRulesCompareExactUnicodeBytes`
 
-**`InfisicalSettingsRenderTests`** — Список identity и пустое состояние: рисуется в картинку без ошибки (с эталоном она не сравнивается).
+**`InfisicalSettingsRenderTests`** — Изображения листа Add Source для Infisical в обеих темах содержат видимые элементы; контраст текста отключённой кнопки не ниже 3:1.
 
-- `rendersTwoIdentitiesAndEmptyStateLight`
+- `rendersTheAddSourceSheet`
+- `disabledPrimaryTextHasAtLeastThreeToOneContrast`
 
 **`BrokerTests`** — Грант отдельный на каждую identity и не смешан с GitHub; удалённая или подменённая запись не выдаёт токен.
 
@@ -278,6 +315,10 @@
 - `clampedLifetimeUnderFloorDoesNotCallAPIAndServesCacheInsideGrant`
 - `theShortestHighRiskGrantStillMintsAMinuteAfterItStarts`
 - `minterFollowsBrokerGrantEndAfterExtension`
+- `lifetimeAtTheFloorIsAcceptedOnAFreshGrant`
+- `explicitLifetimeLongerThanTheCacheMintsAgain`
+- `grantLimitedTokenIsReusedForALongerRequest`
+- `longerRequestDoesNotJoinAShorterMint`
 - `expiredFirstMintIsRejectedAndNextMintCanBeCached`
 - `minterRejectsExpiryAtReceiptEvenIfClientAcceptedEarlier`
 - `expiryAfterGrantEndIsNeitherCachedNorReturned`
@@ -315,9 +356,11 @@
 - `chosenContextWithExecRefusedBeforeAnyWrite`
 - `chosenContextWithInsecureSkipTLSRefusedBeforeAnyWrite`
 - `chosenContextWithBothMethodsRefusedBeforeAnyWrite`
-- `defaultAliasFromContextName`
+- `blankAliasDefaultsToContextName`
 - `selectedContextOverridesCurrent`
 - `unsupportedDefaultKeepsAlternateContextAvailableForVerification`
+- `importOnAMacWithoutTouchIDUsesThePasswordWhenAllowed`
+- `aBiometricClusterIsNeverRewrittenWithThePassword`
 - `replaceKeepsIdOverwritesKeychainAndEndsGrants`
 - `replaceUnknownIdRefusesBeforeStore`
 - `removeDeletesRecordAndKeychainAndEndsGrants`
@@ -368,9 +411,8 @@
 - `clusterListResolveAndLenientDrop`
 - `secretSourceRoundTripUsesBlobServer`
 
-**`KubernetesSettingsRenderTests`** — Окна кластеров: рисуется в картинку без ошибки (с эталоном она не сравнивается); черновик kubeconfig не показывает исходный текст.
+**`KubernetesSettingsRenderTests`** — Лист Add Source для Kubernetes рисуется в состояниях обнаружения и проверки ServiceAccount; черновик kubeconfig не показывает исходный текст.
 
-- `rendersTwoClustersAndEmptyStateLight`
 - `rendersImportSheetFreshBannerAndReadyPickersLight`
 - `listCancellationIsNotTokenRequestCancelledSentence`
 - `kubeconfigDraftDisplaySnapshotExposesNoRawText`
@@ -489,6 +531,7 @@
 
 **`KVEnvBrokerTests`** — Значения выдаются после одобрения и все или ни одного; замена или удаление источника завершает грант; в аудите только имена.
 
+- `aPasswordSourceIsApprovedByPasswordOnAMacWithoutTouchID`
 - `highRiskAppliesToAllKeysAndReusesApprovalUntilGrantExpiry`
 - `firstRequestAsksOnceAndTheSecondReusesTheGrant`
 - `aMissingKeyReturnsTheNamesAndNoValue`
@@ -623,9 +666,13 @@
 
 ## Резервная копия ключей
 
-**`BackupServiceTests`** — Выгрузка читает всё под одним Touch ID; восстановление в пустое хранилище даёт те же записи и секреты; неверный ключ и изменённый файл не меняют ничего; существующее не перезаписывается; сбой посередине перечисляет восстановленное и нет; секретов и ключа восстановления в файле нет.
+**`BackupServiceTests`** — Выгрузка читает всё под одним Touch ID; восстановление в пустое хранилище даёт те же записи и секреты; неверный ключ и изменённый файл не меняют ничего; существующее не перезаписывается; сбой посередине перечисляет восстановленное и нет; в файле нет открытых секретов и ключа восстановления; дата и контрольная сумма сохранённой выгрузки читаются из настроек.
 
+- `checksumAndPersistence`
 - `exportReadsEveryItemUnderOneTouchID`
+- `aPasswordAppIsLeftOutAndDoesNotBreakTheExport`
+- `aPasswordSourceOfEveryKindIsLeftOut`
+- `onlyPasswordAppsIsNothingToExportAndAsksForNoTouchID`
 - `restoreIntoAnEmptyMacGivesEqualSourcesThatWork`
 - `fileAndAuditHoldNoSecretNameOrRecoveryKey`
 - `twoExportsShareNoKeyOrSalt`
@@ -669,8 +716,11 @@
 
 ## Группы источников
 
-**`SourceGroupSettingsTests`** — Настройки групп ограничивают размер (не меньше уже сохранённой группы) и не смешивают источники разных уровней риска.
+**`SourceGroupSettingsTests`** — Предел размера группы сохраняется по завершении ввода; причины недоступности совпадают с проверкой выдачи; возврат уровня риска восстанавливает выбор метки.
 
+- `labelEligibilityNamesEachReasonTheStoreRejects`
+- `memberLimitPersistsOnlyWhenAnInRangeDraftIsCommitted`
+- `restoresTheLabelAfterRevertingRiskUnlessItWasClearedOrChanged`
 - `validatesDistinctLabelsSizeAndRiskConsistency`
 - `persistsGroupsAndClampsSettings`
 - `memberLimitFloorIsTheLargestSavedGroup`
@@ -681,6 +731,7 @@
 **`KVEnvBrokerTests`** — Одно одобрение выдаёт отдельные гранты источникам группы; ошибка одного не оставляет частичных грантов.
 
 - `sourceGroupKVApprovalStagesEveryCredentialBeforeCreatingGrants`
+- `aPasswordApprovalTakesInOnlyPasswordGroupMembers`
 - `sourceGroupCombinedLimitIncludesTriggerAndFallsBackToRequestedSource`
 - `concurrentRequestsForDifferentGroupMembersShareOneApproval`
 - `relayedGroupCreatesOneGrantAuditPerMemberWithoutDeliveryForUnusedMember`
@@ -692,12 +743,16 @@
 - `sourceGroupKubernetesTriggerGrantsKVAndKubernetesTogether`
 - `sourceGroupR2AndKVShareOneApprovalAndUsePerProviderTTLs`
 
-**`HighRiskSourceUITests` (UI)** — Флажок групп открывает Manage… и счётчик размера; в окне Manage… источник отмечается мышью, а сохранённая метка видна в списке.
+**`HighRiskSourceUITests` (UI)** — На вкладке Labels меняется предел размера группы; участник назначается при правке метки, а сохранённая метка видна в списке.
 
-- `testEnablingSourceGroupsUnlocksManageAndTheMemberLimit`
 - `testManageSheetSavesALabelWithASource`
 
 ## Подтверждение и сроки доступа
+
+**`GrantsTTLSettingsRenderTests`** — Подписи на вкладке Grants отражают фактические границы политики и сроки по умолчанию с группировкой цифр по локали.
+
+- `captionUsesTheCurrentClampedRequestAndAWSDurations`
+- `captionsUseEffectivePolicyAndDefaultValues`
 
 **`ApprovalWaitTests`** — Ожидание одобрения по умолчанию 180 с (выбор 60–600 с); клиент ждёт дольше самого долгого одобрения.
 
@@ -714,18 +769,20 @@
 - `cancellingTheWaitingTaskReturnsFalsePromptly`
 - `dropCleansOrphanAllowAndWakesWaiter`
 
-**`BroadGrantTests`** — Широкий доступ (все репозитории, admin, права сверх обычных) распознаётся с причиной и тяжестью; тяжёлый требует отметки перед Allow.
+**`BroadGrantTests`** — Широкий доступ (admin, права сверх обычных) распознаётся с причиной и тяжестью; тяжёлый требует отметки перед Allow.
 
 - `normalNarrowRequestHasNoReasons`
 - `fullNormalSetOnNamedReposIsNotElevated`
-- `ownerWideRepositoriesIsElevated`
+- `ownerWideRepositoriesAloneHaveNoReasons`
+- `ownerWideIsListedBesideAnElevatedPermission`
+- `ownerWideOfAHighRiskSourceIsAReason`
 - `adminPermissionIsElevated`
 - `workflowsWriteIsElevated`
 - `administrationWriteIsElevated`
 - `levelAboveNormalIsElevated`
 - `workflowsAdminUsesAdminReasonNotElevated`
-- `ownerWideFullNormalMatchesOwnerScreenshotCase`
-- `emptyRequestPermissionsViaEvaluatorAreElevatedOnOwnerWide`
+- `ownerWideFullNormalHasNoReasons`
+- `emptyRequestViaEvaluatorIsNormalOnOwnerWide`
 - `reasonLinesMatchStitchCopy`
 - `confirmationAllowDisabledUntilChecked`
 - `mildConfirmationAllowsWithoutToggle`
@@ -737,8 +794,9 @@
 - `severityAboveTierPlusOwnerWideIsSevere`
 - `emphasisedKeysCoverAdminAndElevated`
 
-**`AuthorizationRequestPanelRenderTests`** — Варианты окна одобрения: рисуется в картинку без ошибки (с эталоном она не сравнивается).
+**`AuthorizationRequestPanelRenderTests`** — Рисует варианты окна одобрения, в том числе запросы на 1, 6, 12 и 60 KV-ключей при ограниченном размере окна.
 
+- `rendersKVKeyCountsAtMinimumPanelSize`
 - `rendersLoginSheetLightStates`
 - `rendersLoginSheetAsksForCasesLight`
 - `rendersLoginSheetEmptyPermissionsLight`
@@ -876,6 +934,8 @@
 - `pingReportsGateReachabilityLocally`
 - `gateUnreachableReturnedAsWireError`
 - `modeAwareRoutesByMode`
+- `relayPingReplyPassesThePingValidator`
+- `pingValidatorRejectsAMalformedGate`
 - `wireIdentityMapsVerifiedPeerNotRequestClient`
 - `gateUnreachableCodeExists`
 - `processorStillRejectsUnknownOpBeforeHandler`
@@ -896,6 +956,37 @@
 **Вручную**
 
 - Выполнить один локальный и один relay-запрос на связке relay-Mac и gate-Mac, затем отключить gate и проверить состояние соединения.
+
+## Смешанный режим: пересылка и свои источники
+
+**`MixedRequestHandlerTests`** — Локально идут только запросы с именем своей записи (GitHub App, Infisical, Kubernetes, AWS/R2, KV); catalog и status объединяются и отвечают без gate; выход из режима завершает локальные гранты.
+
+- `githubTokenNamingALocalAppIsServedHere`
+- `githubTokenNotNamingALocalAppGoesToTheGate`
+- `repositoriesFollowTheAppName`
+- `otherSourcesIgnoreAnAppName`
+- `aRecordOfThisMacIsServedHere`
+- `anythingElseGoesToTheGate`
+- `aRequestNamingNoRecordGoesToTheGate`
+- `severalRecordsMustLiveOnOneMac`
+- `relayModeSendsALocalAppNameToTheGate`
+- `catalogAppendsLocalAppsToTheGateAnswer`
+- `catalogWithoutTheGateHoldsOnlyTheLocalPart`
+- `withNoPairedGateTheAnswerSaysSo`
+- `catalogAnswersWhenTheGateStaysSilent`
+- `gateDeadlineIsShorterThanTheCallerWaits`
+- `catalogAppendsLocalRecordsOfEveryType`
+- `statusAppendsLocalGrantsToTheGateAnswer`
+- `statusWithoutTheGateHoldsTheLocalGrants`
+- `localGrantsOfEveryTypeAreListedAndEndOnLeaving`
+- `leavingDeniesAWaitingRequestOfAnyType`
+- `onlyLeavingMixedEndsLocalGrants`
+- `mixedModeIsStored`
+- `leavingEndsGrantsAndDeniesWaitingRequests`
+
+**Вручную**
+
+- В смешанном режиме добавить GitHub App, получить по его имени токен при выключенном gate-Mac, затем переключить режим и проверить, что грант завершён.
 
 ## Сопряжение Mac и защищённый канал
 
@@ -1014,6 +1105,9 @@
 - `mcpGithubTokenBuildsRequestWithPermissions`
 - `mcpGithubTokenReposReachWireArgs`
 - `mcpGithubTokenAppReachesWireArgs`
+- `mcpGithubTokenMinRemainingMinutesReachesWireAndSchema`
+- `mcpGithubTokenMinRemainingMinutesRejectsInvalidValues`
+- `rawGithubTokenMinRemainingMinutesValidatesWireValues`
 - `mcpToolsListDocumentsAppAndStatus`
 - `mcpGithubTokenRepoAndReposIsBadRequest`
 - `mcpGithubTokenElevenReposIsBadRequest`
@@ -1194,6 +1288,10 @@
 - `statusOverTheChannelListsSharedAIGrants`
 - `statusCarriesNewFieldsAndNeverAToken`
 - `argumentValidation`
+- `leavingMixedModeEndsAnApprovedGrantStillLoadingItsKey`
+- `leavingMixedModeEndsLiveGrantsBeforeWaitingForALoad`
+- `aRequestFromBeforeLeavingMixedModeAsksForNothingAfterIt`
+- `aWiderRequestBehindADeniedOneOpensNoSheetAfterLeavingMixedMode`
 - `grantEndedDuringRecordServingAppStaysEnded`
 
 **`AgentClientIdentificationTests`** — Клиент определяется по цепочке процессов; разные приложения-хосты получают разные ключи клиента, неопознанный процесс — свой.
@@ -1243,7 +1341,8 @@
 - `secondsPolicyPreservesArbitraryNormalAndElevationDurations`
 - `anyOwnerIsAllowed`
 - `absentPermissionsUseNormalSet`
-- `ownerWideIsElevated`
+- `ownerWideWithinNormalIsANormalLogin`
+- `ownerWideOfAHighRiskSourceStaysElevated`
 - `permissionAboveNormalIsElevated`
 - `permissionOutsideNormalIsElevated`
 - `multipleReposPassThrough`
@@ -1365,8 +1464,9 @@
 
 ## Источники и главное окно
 
-**`SourcesSearchTests`** — Текстовый поиск работает одновременно с фильтром провайдера.
+**`SourcesSearchTests`** — Поиск работает вместе с фильтром вида источника; имена и UID копируются без подписей, несколько имён KV-ключей можно скопировать через пробел.
 
+- `offersCopyAllOnlyForMultipleKVKeys`
 - `matchesSourceMetadataWithinTheSelectedProvider`
 - `matchesProviderHostShownInTheSourceList`
 
@@ -1410,6 +1510,7 @@
 - `aLiveHighRiskGitHubGrantIsNeverExtended`
 - `aSourceMarkedWhileAnExpiredGrantDrainsGetsNoUnmarkedGrant`
 - `aHighRiskElevationTakesTheShorterDuration`
+- `aHighRiskOwnerWideRequestStaysElevated`
 - `infisicalUsesItsOwnDurationAndIsNeverExtended`
 - `kubernetesAndAWSUseTheHighRiskDuration`
 - `aHighRiskAWSGrantTakesTheShorterOfTheWindowAndTheDuration`
@@ -1443,6 +1544,7 @@
 
 **`HighRiskSourceUITests` (UI)** — Строка High-risk secret есть во всех окнах добавления; значок появляется и снимается через Edit; окно одобрения показывает предупреждение и срок.
 
+- `testLabelsGroupGrantsAndMemberLimit`
 - `testEveryProviderAddSheetHasTheHighRiskRow`
 - `testKVSourceImportedHighRiskShowsBadgeAndEditClearsIt`
 - `testApprovalPanelShowsTheCautionForAHighRiskRequest`
@@ -1480,6 +1582,13 @@
 
 ## Оболочка приложения
 
+**`SettingsScreensUITests` (UI)** — Вкладки и листы настроек, копирование и метки проверяются через интерфейс; снимки сохраняются в двух темах.
+
+- `testEverySettingsScreenInLightAndDark`
+- `testTypeSwitchClearsDraftAndEditHasNoTypeSelector`
+- `testCreateLabelDuringKVImport`
+- `testCopiesSourceNameUIDAndKey`
+
 **`UIFormattingTests`** — Сроки, scope, коды сопряжения и тексты ошибок форматируются по заданным образцам.
 
 - `authorizationSummaryUsesCanonicalSecondsForEveryProvider`
@@ -1501,11 +1610,14 @@
 - `relayedFromAndRemoteMacPairedDateLines`
 - `scopeTextJoinsRepositoriesAndPermissions`
 - `menuAndSettingsCaptionHelpersMatchStitchWording`
-- `checkedWhenTextTodayAndOtherDayWithFixedCalendar`
+- `kvRequestedKeysLineDistinguishesAnEmptyRequest`
+- `sealedKeyLabelsMatchStitchWording`
 - `relayGitHubRequestSummaryFormatsReposAndOwnerWide`
 - `relayInfisicalRequestSummaryUsesIdentityOrDefault`
 - `relayKubernetesRequestSummaryUsesClusterOrDefault`
 - `relayClientAndCallerClassLabels`
+- `relayStripTitleNamesMixedMode`
+- `passwordApprovalAppliesOnlyWithoutTouchIDAndWithAPasswordApp`
 
 **`TitleBarDoubleClickTests`** — Системная настройка двойного клика переводится в свернуть, увеличить или ничего.
 
@@ -1520,11 +1632,11 @@
 - `testDoubleClickOnTopStripFollowsAppleActionOnDoubleClick`
 - `testTrafficLightButtonsStillWork`
 
-**`MenuBarSettingsRenderTests`** — Панели настроек: рисуется в картинку без ошибки (с эталоном она не сравнивается).
+**`MenuBarSettingsRenderTests`** — Изображения панелей настроек в светлой и тёмной темах содержат видимые элементы.
 
 - `rendersSettingsPanesLightAndDark`
 
-**`AboutSettingsTests`** — Вкладка About открывается по сохранённому значению; ссылка ведёт на https://github.com/venus-8/gate425; панель рисуется в картинку в светлой и тёмной теме без ошибки (с эталоном она не сравнивается).
+**`AboutSettingsTests`** — Вкладка About открывается по сохранённому значению; ссылка ведёт на https://github.com/venus-8/gate425; изображения панели в светлой и тёмной темах содержат видимые элементы.
 
 - `aboutTabResolves`
 - `linksThePublicRepository`

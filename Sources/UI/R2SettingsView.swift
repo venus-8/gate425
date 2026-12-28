@@ -3,10 +3,6 @@ import SwiftUI
 /// Settings → Sources → AWS: the add and edit sheets. The list row lives in
 /// `SourcesSettingsView`. Saved values can be revealed from the edit sheet after Touch ID.
 
-private enum R2SheetLayout {
-    static let minWidth: CGFloat = 480
-}
-
 // MARK: - Add sheet
 
 struct ImportR2ProfileSheet: View {
@@ -14,64 +10,38 @@ struct ImportR2ProfileSheet: View {
     let onImported: (R2ProfileRecord) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.settingsSourceImportContext) private var context
     @State private var model = R2FormModel()
     @State private var highRisk = false
     @State private var isImporting = false
     @State private var errorMessage: String?
+    @State private var usesPassword = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            KVSheetHeader(title: String(localized: "Add AWS Profile"))
-            SettingsCardDivider()
-
+        SettingsSheetScaffold(title: String(localized: "Add Source")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                R2FormFields(
-                    model: $model,
-                    uidText: String(localized: "Assigned on import"),
+                if let context {
+                    SettingsSourceTypeSelector(selection: context.kind, isEnabled: !isImporting)
+                }
+                R2FormFields(model: $model, uidText: nil,
                     secretPlaceholder: String(localized: "Secret access key"),
                     sessionTokenPlaceholder: String(localized: "Session token (optional)"),
-                    storedSessionToken: false,
-                    revealsSecret: .constant(false),
+                    storedSessionToken: false, revealsSecret: .constant(false),
                     revealsSessionToken: .constant(false),
-                    savedSecretText: nil,
-                    savedSessionTokenText: nil,
-                    canRevealSaved: false,
-                    belowName: { EmptyView() }
-                )
-                HighRiskSourceField(isOn: $highRisk)
-                R2SealNote()
+                    savedSecretText: nil, savedSessionTokenText: nil,
+                    canRevealSaved: false, belowName: { EmptyView() })
+                SettingsRiskAndLabelRow(isHighRisk: $highRisk)
                 if let errorMessage {
-                    Text(errorMessage)
-                        .font(Theme.Typography.bodyMD)
-                        .foregroundStyle(Theme.Colors.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(errorMessage).font(Theme.Typography.bodyMD)
+                        .foregroundStyle(Theme.Colors.error).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(Theme.Spacing.gutterLG)
-
-            SettingsCardDivider()
-
-            HStack {
-                SettingsOutlineButton(title: String(localized: "Cancel")) {
-                    model.wipeTyped()
-                    dismiss()
-                }
-                Spacer()
-                SettingsPrimaryButton(
-                    title: isImporting
-                        ? String(localized: "Sealing…")
-                        : String(localized: "Seal & Import"),
-                    isEnabled: !isImporting && model.canSubmitAdd
-                ) {
-                    Task { await runImport() }
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.gutterLG)
-            .padding(.vertical, Theme.Spacing.gutterMD)
-            .background(Theme.Colors.surfaceContainerLow)
+        } footer: {
+            SettingsSealFooter(usesPassword: usesPassword,
+                primaryTitle: isImporting ? String(localized: "Sealing…") : String(localized: "Seal & Import"), isPrimaryEnabled: !isImporting && model.canSubmitAdd, isCancelEnabled: !isImporting,
+                onCancel: { model.wipeTyped(); dismiss() }, onPrimary: { Task { await runImport() } })
         }
-        .frame(minWidth: R2SheetLayout.minWidth)
-        .background(Theme.Colors.card)
+        .task { usesPassword = ApprovalProtection.system().asksPassword() }
         .onDisappear { model.wipeTyped() }
     }
 
@@ -94,7 +64,9 @@ struct ImportR2ProfileSheet: View {
             dismiss()
         } catch {
             secret.wipe()
-            errorMessage = R2SettingsFormatting.errorSentence(error)
+            errorMessage = UIFormatting.sentence(
+                error, usesPassword: usesPassword, otherwise: R2SettingsFormatting.errorSentence
+            )
         }
     }
 }
@@ -129,6 +101,7 @@ struct EditR2ProfileSheet: View {
     @State private var highRisk = false
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var usesPassword = false
 
     init(
         appDelegate: Gate425AppDelegate,
@@ -142,58 +115,29 @@ struct EditR2ProfileSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            KVSheetHeader(title: String(localized: "Edit AWS Profile"))
-            SettingsCardDivider()
-
+        SettingsSheetScaffold(title: String(localized: "Edit AWS Profile")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                R2FormFields(
-                    model: $model,
-                    uidText: record.uid,
-                    showsFields: phase == .loaded,
+                R2FormFields(model: $model, uidText: record.uid, showsFields: phase == .loaded,
                     secretPlaceholder: String(localized: "Leave empty to keep the stored secret"),
                     sessionTokenPlaceholder: String(localized: "Leave empty to keep the stored token"),
-                    storedSessionToken: storedSessionToken,
-                    revealsSecret: $revealsSecret,
+                    storedSessionToken: storedSessionToken, revealsSecret: $revealsSecret,
                     revealsSessionToken: $revealsSessionToken,
-                    savedSecretText: savedSecretText,
-                    savedSessionTokenText: savedSessionTokenText,
-                    canRevealSaved: phase == .loaded,
-                    belowName: { statusBlock }
-                )
-                HighRiskSourceField(isOn: $highRisk)
-                R2SealNote()
+                    savedSecretText: savedSecretText, savedSessionTokenText: savedSessionTokenText,
+                    canRevealSaved: phase == .loaded, belowName: { statusBlock })
+                SettingsRiskAndLabelRow(isHighRisk: $highRisk)
                 if let errorMessage {
-                    Text(errorMessage)
-                        .font(Theme.Typography.bodyMD)
-                        .foregroundStyle(Theme.Colors.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(errorMessage).font(Theme.Typography.bodyMD)
+                        .foregroundStyle(Theme.Colors.error).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(Theme.Spacing.gutterLG)
-
-            SettingsCardDivider()
-
-            HStack {
-                SettingsOutlineButton(title: String(localized: "Cancel")) {
-                    end()
-                    dismiss()
-                }
-                Spacer()
-                SettingsPrimaryButton(
-                    title: isSaving ? String(localized: "Saving…") : String(localized: "Save"),
-                    isEnabled: canSave
-                ) {
-                    Task { await runSave() }
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.gutterLG)
-            .padding(.vertical, Theme.Spacing.gutterMD)
-            .background(Theme.Colors.surfaceContainerLow)
+        } footer: {
+            SettingsSealFooter(usesPassword: usesPassword,
+                biometricNotice: String(localized: "Touch ID seals in hardware on save"),
+                primaryTitle: isSaving ? String(localized: "Saving…") : String(localized: "Save"), isPrimaryEnabled: canSave, isCancelEnabled: !isSaving,
+                onCancel: { end(); dismiss() }, onPrimary: { Task { await runSave() } })
         }
-        .frame(minWidth: R2SheetLayout.minWidth)
-        .background(Theme.Colors.card)
         .task { highRisk = await appDelegate.isHighRisk(record.id) }
+        .task { usesPassword = ApprovalProtection.system().asksPassword(for: record.atRestMode) }
         .task { await load() }
         .onDisappear { end() }
     }
@@ -204,7 +148,11 @@ struct EditR2ProfileSheet: View {
         case .loading:
             HStack(spacing: Theme.Spacing.gutterSM) {
                 ProgressView().controlSize(.small)
-                Text("Waiting for Touch ID to read the sealed credential…")
+                Text(
+                    usesPassword
+                        ? String(localized: "Waiting for your Mac password to read the sealed credential…")
+                        : String(localized: "Waiting for Touch ID to read the sealed credential…")
+                )
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
             }
@@ -251,7 +199,11 @@ struct EditR2ProfileSheet: View {
             phase = .loaded
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed(R2SettingsFormatting.errorSentence(error))
+            phase = .failed(UIFormatting.sentence(
+                error,
+                usesPassword: ApprovalProtection.system().asksPassword(for: record.atRestMode),
+                otherwise: R2SettingsFormatting.errorSentence
+            ))
         }
     }
 
@@ -280,7 +232,9 @@ struct EditR2ProfileSheet: View {
             dismiss()
         } catch {
             // `saveEdit` wipes the secret on every path.
-            errorMessage = R2SettingsFormatting.errorSentence(error)
+            errorMessage = UIFormatting.sentence(
+                error, usesPassword: usesPassword, otherwise: R2SettingsFormatting.errorSentence
+            )
         }
     }
 
@@ -298,32 +252,12 @@ struct EditR2ProfileSheet: View {
 
 // MARK: - Shared pieces
 
-private struct R2SealNote: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
-            Image(systemName: "touchid")
-                .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                .foregroundStyle(Theme.Colors.primary)
-            Text("Touch ID seals this access key on this Mac. Agents get a temporary credential only through gate425 under a Touch ID grant.")
-                .font(Theme.Typography.bodySM)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Theme.Spacing.gutterMD)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainer)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
-    }
-}
-
 /// UID (read-only), Name, Access key id, Secret access key and Session token.
 private struct R2FormFields<Below: View>: View {
+    @FocusState private var nameFocused: Bool
     @Binding var model: R2FormModel
-    let uidText: String
+    @State private var advancedExpanded = false
+    let uidText: String?
     var showsFields: Bool = true
     let secretPlaceholder: String
     let sessionTokenPlaceholder: String
@@ -338,23 +272,13 @@ private struct R2FormFields<Below: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-            fieldBlock(title: String(localized: "UID")) {
-                HStack {
-                    Text(verbatim: uidText)
-                        .font(Theme.Typography.monoSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .textSelection(.enabled)
-                    Spacer(minLength: Theme.Spacing.gutterSM)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .accessibilityHidden(true)
-                }
+            if let uidText {
+                CopyableText(uidText, display: String(localized: "UID: \(uidText)"), accessibilityID: "source-uid")
             }
-            .accessibilityElement(children: .combine)
 
-            fieldBlock(title: String(localized: "Name")) {
+            SettingsFormField(String(localized: "Profile name")) {
                 TextField("e.g. profile_aaa", text: $model.alias)
+                    .focused($nameFocused)
                     .textFieldStyle(.plain)
                     .font(Theme.Typography.bodyMD)
             }
@@ -362,71 +286,61 @@ private struct R2FormFields<Below: View>: View {
             belowName()
 
             if showsFields {
-                fieldBlock(title: String(localized: "Access key id")) {
-                    TextField("AKIA…", text: $model.accessKeyId)
-                        .textFieldStyle(.plain)
-                        .font(Theme.Typography.monoSM)
-                }
-                fieldBlock(title: String(localized: "Secret access key")) {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                        SecureField(secretPlaceholder, text: $model.secretAccessKey)
-                        .textFieldStyle(.plain)
-                        .font(Theme.Typography.monoSM)
-                        if canRevealSaved {
-                            SettingsOutlineButton(title: String(localized: revealsSecret ? "Hide saved value" : "Reveal saved value")) {
-                                revealsSecret.toggle()
-                            }
-                            if revealsSecret, let savedSecretText {
-                                Text(verbatim: savedSecretText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
+                    SettingsFormField(String(localized: "Access Key ID")) {
+                        TextField("AKIA…", text: $model.accessKeyId)
+                            .textFieldStyle(.plain)
+                            .font(Theme.Typography.monoSM)
+                    }
+                    SettingsFormField(String(localized: "Secret Access Key")) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                            SecureField(secretPlaceholder, text: $model.secretAccessKey)
+                                .textFieldStyle(.plain)
+                                .font(Theme.Typography.monoSM)
+                            if canRevealSaved {
+                                SettingsOutlineButton(title: String(localized: revealsSecret ? "Hide saved value" : "Reveal saved value")) {
+                                    revealsSecret.toggle()
+                                }
+                                if revealsSecret, let savedSecretText {
+                                    Text(verbatim: savedSecretText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                                }
                             }
                         }
                     }
                 }
-                fieldBlock(title: String(localized: "Session token")) {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                        SecureField(sessionTokenPlaceholder, text: $model.sessionToken)
-                        .textFieldStyle(.plain)
-                        .font(Theme.Typography.monoSM)
-                        .disabled(model.clearSessionToken)
-                        if canRevealSaved, savedSessionTokenText != nil {
-                            SettingsOutlineButton(title: String(localized: revealsSessionToken ? "Hide saved value" : "Reveal saved value")) {
-                                revealsSessionToken.toggle()
-                            }
-                            if revealsSessionToken, let savedSessionTokenText {
-                                Text(verbatim: savedSessionTokenText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                DisclosureGroup("Advanced", isExpanded: $advancedExpanded) {
+                    SettingsFormField(String(localized: "Session token (optional)")) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                            SecureField(sessionTokenPlaceholder, text: $model.sessionToken)
+                                .textFieldStyle(.plain)
+                                .font(Theme.Typography.monoSM)
+                                .disabled(model.clearSessionToken)
+                            if canRevealSaved, savedSessionTokenText != nil {
+                                SettingsOutlineButton(title: String(localized: revealsSessionToken ? "Hide saved value" : "Reveal saved value")) {
+                                    revealsSessionToken.toggle()
+                                }
+                                if revealsSessionToken, let savedSessionTokenText {
+                                    Text(verbatim: savedSessionTokenText).font(Theme.Typography.monoSM).textSelection(.enabled)
+                                }
                             }
                         }
                     }
-                }
-                if storedSessionToken {
-                    HStack {
-                        Toggle(String(localized: "Clear session token"), isOn: $model.clearSessionToken)
-                            .toggleStyle(.checkbox)
-                            .font(Theme.Typography.bodySM)
-                            .onChange(of: model.clearSessionToken) { _, cleared in
-                                if cleared { model.sessionToken = "" }
-                            }
-                        Spacer(minLength: Theme.Spacing.gutterSM)
+                    if storedSessionToken {
+                        HStack {
+                            Toggle(String(localized: "Clear session token"), isOn: $model.clearSessionToken)
+                                .toggleStyle(.checkbox)
+                                .font(Theme.Typography.bodySM)
+                                .onChange(of: model.clearSessionToken) { _, cleared in
+                                    if cleared { model.sessionToken = "" }
+                                }
+                            Spacer(minLength: Theme.Spacing.gutterSM)
+                        }
                     }
                 }
             }
         }
-    }
-
-    private func fieldBlock<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-            Text(title)
-                .font(Theme.Typography.labelLG)
-                .foregroundStyle(Theme.Colors.onSurface)
-            content()
-                .padding(.horizontal, Theme.Spacing.gutterMD)
-                .padding(.vertical, Theme.Spacing.gutterXS)
-                .background(Theme.Colors.surfaceContainerLow)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                        .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-                )
-        }
+        .settingsInitialFieldFocus($nameFocused)
+        .onAppear { if storedSessionToken { advancedExpanded = true } }
+        .onChange(of: storedSessionToken) { _, value in if value { advancedExpanded = true } }
     }
 }

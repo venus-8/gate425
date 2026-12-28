@@ -28,11 +28,31 @@ struct BroadGrantTests {
         #expect(reasons.isEmpty)
     }
 
-    @Test func ownerWideRepositoriesIsElevated() {
+    @Test func ownerWideRepositoriesAloneHaveNoReasons() {
         let reasons = BroadGrant.reasons(
             repositories: ["*"],
             permissions: ["contents": .write],
             normal: normal
+        )
+        #expect(reasons.isEmpty)
+    }
+
+    @Test func ownerWideIsListedBesideAnElevatedPermission() {
+        let reasons = BroadGrant.reasons(
+            repositories: ["*"],
+            permissions: ["workflows": .write],
+            normal: normal
+        )
+        #expect(reasons == [.allRepositories, .elevatedPermission(name: "workflows", level: "write")])
+        #expect(BroadGrant.severity(of: reasons) == .severe)
+    }
+
+    @Test func ownerWideOfAHighRiskSourceIsAReason() {
+        let reasons = BroadGrant.reasons(
+            repositories: ["*"],
+            permissions: normal,
+            normal: normal,
+            highRiskSource: true
         )
         #expect(reasons == [.allRepositories])
     }
@@ -82,17 +102,17 @@ struct BroadGrantTests {
         #expect(reasons == [.adminPermission("workflows")])
     }
 
-    @Test func ownerWideFullNormalMatchesOwnerScreenshotCase() {
+    @Test func ownerWideFullNormalHasNoReasons() {
         let reasons = BroadGrant.reasons(
             repositories: ["*"],
             permissions: normal,
             normal: normal
         )
-        #expect(reasons == [.allRepositories])
+        #expect(reasons.isEmpty)
     }
 
-    /// Frozen CLI with no `--permission`: evaluator fills the normal set; owner-wide elevates.
-    @Test func emptyRequestPermissionsViaEvaluatorAreElevatedOnOwnerWide() {
+    /// Frozen CLI with no `--permission` and no repository: the normal set, a normal login.
+    @Test func emptyRequestViaEvaluatorIsNormalOnOwnerWide() {
         let policy = PolicyLoader.load(data: Data("""
         {
           "version": 2,
@@ -116,12 +136,9 @@ struct BroadGrantTests {
             Issue.record("expected allow, got \(decision)")
             return
         }
-        guard case .elevated(let reasons) = allowance.tier else {
-            Issue.record("expected elevated, got \(allowance.tier)")
-            return
-        }
-        #expect(reasons == [.allRepositories])
-        #expect(allowance.ttlHours == 1)
+        #expect(allowance.tier == .normal)
+        #expect(allowance.repositories == ["*"])
+        #expect(allowance.ttlHours == 4)
     }
 
     @Test func reasonLinesMatchStitchCopy() {

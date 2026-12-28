@@ -4,7 +4,7 @@ import SwiftUI
 struct Gate425App: App {
     /// Owns the broker, the agent channel and `grantsModel`; starts the channel at launch.
     @NSApplicationDelegateAdaptor(Gate425AppDelegate.self) private var appDelegate
-    /// Switches the main window between grants (gate) and relay content without relaunch.
+    /// Switches the main window between grants (gate, mixed) and relay content without relaunch.
     @AppStorage(AppModeSetting.defaultsKey) private var modeRaw = AppMode.gate.rawValue
 
     var body: some Scene {
@@ -19,12 +19,13 @@ struct Gate425App: App {
                         vault: appDelegate.vault,
                         relayHost: appDelegate.relayHost,
                         historyStore: appDelegate.historyStore,
-                        otherSourceCount: {
-                            appDelegate.kubernetesClusters().count
-                                + appDelegate.infisicalIdentities().count
-                                + appDelegate.r2Profiles().count
-                                + appDelegate.kvSources().count
-                        }
+                        otherSourceModes: {
+                            appDelegate.kubernetesClusters().map(\.atRestMode)
+                                + appDelegate.infisicalIdentities().map(\.atRestMode)
+                                + appDelegate.r2Profiles().map(\.atRestMode)
+                                + appDelegate.kvSources().map(\.atRestMode)
+                        },
+                        relayClientHost: modeRaw == AppMode.mixed.rawValue ? appDelegate.relayClientHost : nil
                     )
                 }
             }

@@ -61,11 +61,12 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
 #endif
         let broker = Broker(
             policy: PolicyLoader.load(from: .main),
-            // Touch ID only. Local biometry waits for Allow on the shared gate before evaluatePolicy.
+            // Touch ID, or the password for a password App. Local biometry waits for Allow on the shared gate before evaluatePolicy.
             authorizer: localAuthorizer,
             keySource: vault,
-            makeMinter: {
-                GitHubProvider(jwtSource: vault, session: session, cache: GitHubTokenCache(clock: clock))
+            makeMinter: { factor in
+                let jwtSource: any AppJWTSource = factor == .password ? PasswordAppJWTSource(vault: vault) : vault
+                return GitHubProvider(jwtSource: jwtSource, session: session, cache: GitHubTokenCache(clock: clock))
             },
             audit: FanoutAuditSink(sinks: [
                 UnifiedLogAuditSink(),
@@ -194,13 +195,20 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Switches gate vs relay hosts without relaunch. Stops the host that is
     /// not needed and starts the other; persists the mode unless `persist` is false (launch).
+    /// Mixed mode is a relay client and does not listen for relay Macs. Leaving it ends local
+    /// grants and denies waiting requests.
     func applyMode(_ mode: AppMode, persist: Bool = true) {
+        let previous = AppModeSetting.load()
         if persist { AppModeSetting.save(mode) }
+        if AppMode.switchEndsLocalGrants(from: previous, to: mode) {
+            let broker = self.broker
+            Task { await broker.endAllAndDenyPending() }
+        }
         switch mode {
         case .gate:
             relayClientHost.stop()
             relayHost.start()
-        case .relay:
+        case .relay, .mixed:
             relayHost.stop()
             relayClientHost.start()
         }
@@ -211,7 +219,8 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
     /// with this App ID (a key rotation), else a new App at the end of the list.
     ///
     /// The owner confirms with Touch ID (fresh context, biometrics only) and the key goes into the
-    /// biometric keychain item. A Mac without Touch ID throws `VaultError.noBiometry`.
+    /// biometric keychain item. A Mac without Touch ID throws `VaultError.noBiometry`, unless
+    /// password approval is on: then the password confirms and the item is a `password` one.
     ///
     /// Also throws `VaultError.cancelled` (refused), `GitHubAppListError` (unknown App, App ID of
     /// another App) and the vault's validation errors. GitHub grants
@@ -228,7 +237,9 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
             vault: vault,
             biometryAvailable: { Biometry.system() },
             confirmWithBiometry: { await Self.confirmImportWithTouchID() },
-            endAllGrants: { await broker.endGitHubGrants() }
+            endAllGrants: { await broker.endGitHubGrants() },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: { await Self.confirmImportWithPassword() }
         )
         let record = try await importer.importKey(pem: pem, appID: appID, alias: alias, replacing: replacing)
         // New or rotated key: drop any Check tied to the previous fingerprint.
@@ -257,40 +268,32 @@ final class Gate425AppDelegate: NSObject, NSApplicationDelegate {
     func checkGitHubApp(id: GitHubAppRecord.ID) async -> GitHubAppCheckReport? {
         let client = GitHubAPIClient(session: GitHubAPIClient.makeSession())
         let broker = self.broker
+        let vault = self.vault
+        var factor: VaultAtRestMode? = .biometric
+        if let app = await vault.apps().first(where: { $0.id == id }) {
+            factor = await vault.approvalFactor(appID: app.appID)
+        }
+        let confirmed = factor
         guard let report = await GitHubAppCheck.run(
             id: id,
             vault: vault,
             client: client,
-            // Key lives in GitHubAppCheck; wrap here so the Touch ID sheet is localized.
-            confirm: { await Self.confirmWithTouchID(reason: String(localized: "Check GitHub App in gate425")) },
+            factor: factor,
+            // Key lives in GitHubAppCheck; wrap here so the system sheet is localized.
+            confirm: {
+                guard let confirmed else { return nil }
+                return await Self.confirm(reason: String(localized: "Check GitHub App in gate425"), factor: confirmed)
+            },
             hasLiveGrant: { await broker.hasLiveGitHubGrant() }
         ) else { return nil }
         return checkStore.record(report, matching: VaultConfigStore().apps())
     }
 
-    /// A fresh biometrics-only context evaluated for the import; `nil` when refused or unavailable.
     private static func confirmImportWithTouchID() async -> VaultAuthorization? {
-        await confirmWithTouchID(reason: String(localized: "import the GitHub App key into Gate425"))
+        await confirm(reason: String(localized: "import the GitHub App key into Gate425"), factor: .biometric)
     }
 
-    /// Fresh biometrics-only `LAContext`; `nil` when refused or unavailable.
-    private static func confirmWithTouchID(reason: String) async -> VaultAuthorization? {
-        let context = LAContext()
-        context.localizedFallbackTitle = ""
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return nil }
-        let authorization = VaultAuthorization(context: context)
-        let approved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            authorization.context.evaluatePolicy(
-                .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: reason
-            ) { success, _ in
-                continuation.resume(returning: success)
-            }
-        }
-        guard approved else {
-            authorization.invalidate()
-            return nil
-        }
-        return authorization
+    private static func confirmImportWithPassword() async -> VaultAuthorization? {
+        await confirm(reason: String(localized: "import the GitHub App key into Gate425"), factor: .password)
     }
 }

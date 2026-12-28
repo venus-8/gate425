@@ -16,6 +16,23 @@ struct BroadGrantApprovalPanel: View {
 
     @State private var confirmation: BroadGrantConfirmationState
 
+    private var usesPassword: Bool { item.request.factor == .password }
+
+    /// Touch ID on this Mac, or a request that asks for the password.
+    private var canPrompt: Bool { biometryAvailable || usesPassword }
+
+    private var allowTitle: String {
+        if usesPassword {
+            isVerifying
+                ? String(localized: "Password prompt open…")
+                : String(localized: "Allow elevated access with password")
+        } else {
+            isVerifying
+                ? String(localized: "Touch ID listening — rest finger…")
+                : String(localized: "Allow elevated access with Touch ID")
+        }
+    }
+
     private var severity: BroadGrantSeverity {
         BroadGrant.severity(of: item.request.broadReasons)
     }
@@ -349,25 +366,21 @@ struct BroadGrantApprovalPanel: View {
             HStack(spacing: Theme.Spacing.gutterSM) {
                 Button(action: onAllow) {
                     HStack(spacing: Theme.Spacing.gutterXS) {
-                        Image(systemName: "touchid")
+                        Image(systemName: usesPassword ? "key.fill" : "touchid")
                             .font(.system(size: Theme.Layout.approvalPromptGlyphPointSize))
-                        Text(
-                            isVerifying
-                                ? "Touch ID listening — rest finger…"
-                                : "Allow elevated access with Touch ID"
-                        )
+                        Text(allowTitle)
                         .font(Theme.Typography.labelSM)
                         .lineLimit(1)
                     }
                     .foregroundStyle(
-                        confirmation.canAllow && biometryAvailable && !isVerifying
+                        confirmation.canAllow && canPrompt && !isVerifying
                             ? Theme.Colors.onSurface
                             : Theme.Colors.onSurfaceVariant
                     )
                     .padding(.horizontal, Theme.Spacing.gutterMD)
                     .padding(.vertical, Theme.Spacing.gutterXS)
                     .background(
-                        confirmation.canAllow && biometryAvailable && !isVerifying
+                        confirmation.canAllow && canPrompt && !isVerifying
                             ? Theme.Colors.card
                             : Theme.Colors.surfaceContainerHigh
                     )
@@ -383,7 +396,7 @@ struct BroadGrantApprovalPanel: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(!confirmation.canAllow || !biometryAvailable || isVerifying)
+                .disabled(!confirmation.canAllow || !canPrompt || isVerifying)
 
                 Spacer(minLength: Theme.Spacing.gutterSM)
 

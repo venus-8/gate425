@@ -3,7 +3,7 @@ import Foundation
 /// Display data for one KV source in UserDefaults. Holds the name, the generated uid and
 /// the key NAMES (shown in the Settings list); never a value. The keychain account must be
 /// exactly `kv-source.<uuid lowercase>`.
-struct KVSourceRecord: Codable, Equatable, Sendable, Identifiable {
+struct KVSourceRecord: Codable, Equatable, Sendable, Identifiable, ProtectedRecord {
     let id: UUID
     /// Owner-chosen name (`cf-example`): required, trimmed, at most 100 characters, no
     /// control characters (`VaultConfig.normalizedAlias`), unique among KV sources.
@@ -13,6 +13,7 @@ struct KVSourceRecord: Codable, Equatable, Sendable, Identifiable {
     var keychainAccount: String
     var createdAt: Date
     var updatedAt: Date
+    var atRestMode: VaultAtRestMode
 
     static let keychainAccountPrefix = "kv-source."
 
@@ -51,17 +52,21 @@ struct KVSourceRecord: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// `keyNames` is stored sorted and de-duplicated.
-    init(id: UUID, name: String, keyNames: [String], keychainAccount: String, createdAt: Date, updatedAt: Date) {
+    init(
+        id: UUID, name: String, keyNames: [String], keychainAccount: String, createdAt: Date, updatedAt: Date,
+        atRestMode: VaultAtRestMode = .biometric
+    ) {
         self.id = id
         self.name = name
         self.keyNames = Array(Set(keyNames)).sorted()
         self.keychainAccount = keychainAccount
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.atRestMode = atRestMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, keyNames, keychainAccount, createdAt, updatedAt
+        case id, name, keyNames, keychainAccount, createdAt, updatedAt, atRestMode
     }
 
     /// Strict: refuses a mismatched `keychainAccount`, a name that is not already normalized and
@@ -74,6 +79,7 @@ struct KVSourceRecord: Codable, Equatable, Sendable, Identifiable {
         keychainAccount = try container.decode(String.self, forKey: .keychainAccount)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        atRestMode = try container.decodeIfPresent(VaultAtRestMode.self, forKey: .atRestMode) ?? .biometric
         guard Self.isValidKeychainAccount(keychainAccount, for: id) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .keychainAccount,

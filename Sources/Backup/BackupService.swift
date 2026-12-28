@@ -21,6 +21,8 @@ struct BackupOmission: Sendable, Equatable {
         case noKey
         /// The stored item cannot be parsed.
         case damaged
+        /// A password-approved source: left out by design.
+        case passwordApproved
     }
 
     let item: BackupItem
@@ -142,7 +144,9 @@ struct BackupService {
     /// One Touch ID sheet, then every item is read with that context. Nothing is written
     /// anywhere: the caller saves `file`.
     func export() async throws -> BackupExport {
-        guard !(await localRecords()).isEmpty else { throw BackupError.nothingToExport }
+        guard await localRecords().contains(where: { !$0.isPasswordApproved }) else {
+            throw BackupError.nothingToExport
+        }
         guard biometryAvailable() else { throw BackupError.noBiometry }
         guard let authorization = await confirmWithBiometry(Self.exportConfirmationTitle) else {
             throw BackupError.cancelled
@@ -156,6 +160,11 @@ struct BackupService {
         var omitted: [BackupOmission] = []
         defer { entries.forEach { $0.secret.wipe() } }
         for record in records {
+            // A password source is never read for a backup and never stops the export of the rest.
+            if record.isPasswordApproved {
+                omitted.append(BackupOmission(item: BackupItem(record), reason: .passwordApproved))
+                continue
+            }
             let secret: SecretBytes
             do {
                 secret = try keyStore.load(account: record.keychainAccount, authorization: authorization)
@@ -334,12 +343,21 @@ struct BackupService {
                 throw error
             }
         }
+        // A restored item is behind biometry, whatever the file's record says.
         switch entry.record {
         case .github: break
-        case .infisical(let record): identityStore.upsert(record)
-        case .kubernetes(let record): clusterStore.upsert(record)
-        case .aws(let record): profileStore.upsert(record)
-        case .kv(let record): kvStore.upsert(record)
+        case .infisical(var record):
+            record.atRestMode = .biometric
+            identityStore.upsert(record)
+        case .kubernetes(var record):
+            record.atRestMode = .biometric
+            clusterStore.upsert(record)
+        case .aws(var record):
+            record.atRestMode = .biometric
+            profileStore.upsert(record)
+        case .kv(var record):
+            record.atRestMode = .biometric
+            kvStore.upsert(record)
         }
         return nil
     }

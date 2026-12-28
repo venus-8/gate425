@@ -10,16 +10,20 @@ final class CallCounter: @unchecked Sendable {
     func increment() { lock.withLock { count += 1 } }
 }
 
-/// Biometric items by account. Records every read, so a test sees which items an unlock opened.
+/// Items by account. Records every read, so a test sees which items an unlock opened. Stands for
+/// the keychain ACL: a `password` confirmation opens only an item stored behind `password`.
 final class MemoryKeyStore: KeyStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
     private var loads: [String] = []
+    private var passwordItems: Set<String> = []
     /// The one stored item; `nil` when none (or several) are stored.
     var stored: Data? { lock.withLock { items.count == 1 ? items.values.first : nil } }
     var accounts: Set<String> { lock.withLock { Set(items.keys) } }
     var loadCalls: Int { lock.withLock { loads.count } }
     var loadedAccounts: [String] { lock.withLock { loads } }
+    /// The accounts stored behind the password ACL.
+    var passwordAccounts: Set<String> { lock.withLock { passwordItems } }
     func stored(account: String) -> Data? { lock.withLock { items[account] } }
     /// Puts an item in place as an earlier build left it (no vault call).
     func seed(_ data: Data, account: String) { lock.withLock { items[account] = data } }
@@ -29,15 +33,28 @@ final class MemoryKeyStore: KeyStore, @unchecked Sendable {
         lock.withLock { items[account] = copy }
     }
 
+    func store(pkcs1DER: SecretBytes, account: String, protection: VaultAtRestMode) throws {
+        try store(pkcs1DER: pkcs1DER, account: account, authorization: nil)
+        if protection == .password { _ = lock.withLock { passwordItems.insert(account) } }
+    }
+
     func load(account: String, authorization: VaultAuthorization) throws -> SecretBytes {
         try lock.withLock {
             loads.append(account)
             guard let item = items[account] else { throw VaultError.notConfigured }
+            guard authorization.factor == .biometric || passwordItems.contains(account) else {
+                throw VaultError.authorizationRequired
+            }
             return item.withUnsafeBytes { SecretBytes(copying: $0) }
         }
     }
 
-    func delete(account: String) throws { lock.withLock { items[account] = nil } }
+    func delete(account: String) throws {
+        lock.withLock {
+            items[account] = nil
+            passwordItems.remove(account)
+        }
+    }
     func exists(account: String) throws -> Bool { lock.withLock { items[account] != nil } }
 }
 
@@ -48,7 +65,10 @@ struct VaultRig {
     let defaults: UserDefaults
     let configStore: VaultConfigStore
     let vault: Vault
-    let biometry: Bool
+    /// Whether this Mac has biometry right now, and the "Allow password approval" switch.
+    let biometry: MutableBox<Bool>
+    let passwordApproval: MutableBox<Bool>
+    let passwordConfirmations = CallCounter()
     let endAllCount = CallCounter()
     let biometricConfirmations = CallCounter()
 
@@ -56,6 +76,7 @@ struct VaultRig {
     /// state, for the migration).
     init(
         biometry: Bool,
+        passwordApproval: Bool = false,
         clock: @escaping @Sendable () -> Date = { Date() },
         prepare: (UserDefaults, MemoryKeyStore) -> Void = { _, _ in }
     ) {
@@ -67,25 +88,35 @@ struct VaultRig {
         self.biometricStore = biometricStore
         self.defaults = defaults
         configStore = VaultConfigStore(defaults: defaults)
-        self.biometry = biometry
+        let biometrySwitch = MutableBox(biometry)
+        let passwordSwitch = MutableBox(passwordApproval)
+        self.biometry = biometrySwitch
+        self.passwordApproval = passwordSwitch
         vault = Vault(
             store: biometricStore, configStore: configStore,
-            biometryAvailable: { biometry }, clock: clock
+            biometryAvailable: { biometrySwitch.value }, passwordApproval: { passwordSwitch.value }, clock: clock
         )
     }
 
     func importer() -> GitHubKeyImporter {
         let biometry = self.biometry
+        let passwordSwitch = passwordApproval
+        let passwords = passwordConfirmations
         let endAll = endAllCount
         let confirmations = biometricConfirmations
         return GitHubKeyImporter(
             vault: vault,
-            biometryAvailable: { biometry },
+            biometryAvailable: { biometry.value },
             confirmWithBiometry: {
                 confirmations.increment()
                 return VaultAuthorization(context: LAContext())
             },
-            endAllGrants: { endAll.increment() }
+            endAllGrants: { endAll.increment() },
+            passwordApproval: { passwordSwitch.value },
+            confirmWithPassword: {
+                passwords.increment()
+                return VaultAuthorization(context: LAContext(), factor: .password)
+            }
         )
     }
 }

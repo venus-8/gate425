@@ -57,6 +57,20 @@ enum BackupRecord: Sendable, Equatable {
         }
     }
 
+    var atRestMode: VaultAtRestMode {
+        switch self {
+        case .github(let record): record.atRestMode
+        case .infisical(let record): record.atRestMode
+        case .kubernetes(let record): record.atRestMode
+        case .aws(let record): record.atRestMode
+        case .kv(let record): record.atRestMode
+        }
+    }
+
+    /// A source approved with the password. Never exported: a restore would put it back behind
+    /// biometry, on a Mac that may have none.
+    var isPasswordApproved: Bool { atRestMode == .password }
+
     var keychainAccount: String {
         switch self {
         case .github(let record): record.keychainAccount

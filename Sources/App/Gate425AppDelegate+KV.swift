@@ -78,6 +78,10 @@ extension Gate425AppDelegate {
             biometryAvailable: { Biometry.system() },
             confirmWithBiometry: {
                 await Self.confirmImportWithTouchID(reason: confirmationReason)
+            },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: confirmationReason, factor: .password)
             }
         )
     }

@@ -17,6 +17,18 @@ struct InfisicalIdentityImporter {
     /// Called after a successful replace. Part B will narrow this to one identity's grants.
     let endIdentityGrants: () async -> Void
     var now: () -> Date = Date.init
+    /// The "Allow password approval" switch, read only when biometry is unavailable.
+    var passwordApproval: () -> Bool = { false }
+    /// The password sheet; `nil` when cancelled or failed.
+    var confirmWithPassword: () async -> VaultAuthorization? = { nil }
+
+    private var confirmation: SettingsConfirmation {
+        SettingsConfirmation(
+            protection: ApprovalProtection(biometry: biometryAvailable(), passwordApproval: passwordApproval()),
+            confirmWithBiometry: confirmWithBiometry,
+            confirmWithPassword: confirmWithPassword
+        )
+    }
 
     static var confirmationTitle: String {
         String(localized: "Import Infisical identity into gate425")
@@ -32,8 +44,7 @@ struct InfisicalIdentityImporter {
         guard let record = identityStore.identities().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(record.atRestMode)
         defer { authorization.invalidate() }
         let credential = try secretSource.load(for: record, authorization: authorization)
         defer { credential.wipeSecret() }
@@ -87,13 +98,14 @@ struct InfisicalIdentityImporter {
             id = UUID()
         }
 
-        guard biometryAvailable() else {
+        let previous = identityStore.identities().first { $0.id == id }
+        let mode: VaultAtRestMode
+        let authorization: VaultAuthorization
+        do {
+            (mode, authorization) = try await confirmation.forImport(replacing: previous?.atRestMode)
+        } catch {
             credential.wipeSecret()
-            throw VaultError.noBiometry
-        }
-        guard let authorization = await confirmWithBiometry() else {
-            credential.wipeSecret()
-            throw VaultError.cancelled
+            throw error
         }
 
         let record = InfisicalIdentityRecord(
@@ -101,7 +113,8 @@ struct InfisicalIdentityImporter {
             alias: normalizedAlias,
             displayHost: parsedHost.displayString,
             keychainAccount: InfisicalIdentityRecord.keychainAccount(for: id),
-            importedAt: now()
+            importedAt: now(),
+            atRestMode: mode
         )
 
         do {
@@ -124,7 +137,17 @@ struct InfisicalIdentityImporter {
                     }
                 }
             }
-            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
+            if replacing == nil {
+                try confirmation.storeNew(mode) {
+                    try secretSource.store(credential, for: record, authorization: nil)
+                } readBack: {
+                    try secretSource.load(for: record, authorization: authorization).wipeSecret()
+                } remove: {
+                    try secretSource.remove(for: record)
+                }
+            } else {
+                try secretSource.store(credential, for: record, authorization: authorization)
+            }
         }
         identityStore.upsert(record)
 
@@ -161,8 +184,7 @@ struct InfisicalIdentityImporter {
         let normalized = try VaultConfig.normalizedAlias(alias)
         let first = try renameCheck(id: id, alias: normalized)
         if !first.changes { return first.record }
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(first.record.atRestMode)
         defer { authorization.invalidate() }
         // The list may have changed while the sheet was up; check again against the current one.
         let (current, changes) = try renameCheck(id: id, alias: normalized)

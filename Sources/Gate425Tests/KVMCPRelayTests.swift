@@ -198,7 +198,7 @@ private final class CountingKVSource: KVSecretSource, @unchecked Sendable {
             policy: BrokerTests.policy,
             authorizer: FakeAuthorizer(.verify),
             keySource: FakeKeySource(),
-            makeMinter: { minters.make() },
+            makeMinter: { _ in minters.make() },
             audit: FakeAuditSink(),
             clock: clock,
             ttlRange: { GrantTTLRange.standard },

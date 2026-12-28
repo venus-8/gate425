@@ -22,7 +22,9 @@ struct KeychainR2SecretSource: R2SecretSource {
     func store(_ credential: R2Credential, for record: R2ProfileRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
+        try store.write(
+            blob, account: record.keychainAccount, protection: record.atRestMode, authorization: authorization
+        )
     }
 
     func load(for record: R2ProfileRecord, authorization: VaultAuthorization) throws -> R2Credential {

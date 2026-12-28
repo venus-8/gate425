@@ -2,7 +2,7 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// The owner's biometric confirmation as an evaluated `LAContext`, handed to the vault by the
+/// The owner's confirmation (biometry, or the password on a Mac without it) as an evaluated `LAContext`, handed to the vault by the
 /// code that obtained it (the `Authorizer`). The vault never evaluates a policy itself
 /// consumes the authorization: every vault call that takes one invalidates it on return, so an
 /// evaluated context cannot open the key a second time.
@@ -11,11 +11,15 @@ import Security
 /// call at a time and `invalidate()` is thread-safe.
 final class VaultAuthorization: @unchecked Sendable {
     let context: LAContext
+    /// The policy the context was evaluated with. A `password` confirmation opens only
+    /// `password` Apps.
+    let factor: VaultAtRestMode
     private let lock = NSLock()
     private var invalidated = false
 
-    init(context: LAContext) {
+    init(context: LAContext, factor: VaultAtRestMode = .biometric) {
         self.context = context
+        self.factor = factor
     }
 
     var isInvalidated: Bool {
@@ -47,20 +51,27 @@ enum Biometry {
 /// reaches an import. The one export is the owner-made encrypted backup (`BackupService`), which
 /// reads the keychain items itself; `restoreApp` is its way back.
 ///
-/// Each App has its own keychain item behind Touch ID (`store`). One Touch ID context loads every
-/// App (one sheet, not one per App). "Configured" means a record whose item exists.
+/// Each App has its own keychain item behind Touch ID, or behind the password for a `password`
+/// App (`store`). One confirmation context loads every App it may open (one sheet, not one per
+/// App). "Configured" means a record whose item exists.
 actor Vault: AppJWTSource {
     private let store: any KeyStore
     private let configStore: VaultConfigStore
     private let biometryAvailable: BiometryProbe
+    private let passwordApproval: @Sendable () -> Bool
     private let clock: @Sendable () -> Date
     /// The keys in memory, by App record id.
     private var keys: [GitHubAppRecord.ID: VaultKey] = [:]
+    /// The keychain account of each key in memory that the keychain opened to a `password`
+    /// confirmation: the only keys a password-approved grant signs with. The proof is the item's
+    /// ACL, not the record's mode, which lives in UserDefaults.
+    private var passwordOpened: [GitHubAppRecord.ID: String] = [:]
 
     init(
         store: any KeyStore = KeychainKeyStore(),
         configStore: VaultConfigStore = VaultConfigStore(),
         biometryAvailable: @escaping BiometryProbe = Biometry.system,
+        passwordApproval: @escaping @Sendable () -> Bool = { PasswordApprovalSetting.load() },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         // Once, before anything reads the list: the single App of before becomes App #1.
@@ -68,6 +79,7 @@ actor Vault: AppJWTSource {
         self.store = store
         self.configStore = configStore
         self.biometryAvailable = biometryAvailable
+        self.passwordApproval = passwordApproval
         self.clock = clock
     }
 
@@ -99,6 +111,7 @@ actor Vault: AppJWTSource {
         guard let app = configStore.apps().first(where: { $0.id == id }) else { throw GitHubAppListError.unknownApp }
         try deleteItem(of: app)
         keys.removeValue(forKey: id)?.drop()
+        passwordOpened[id] = nil
         configStore.saveApps(configStore.apps().filter { $0.id != id })
         return app
     }
@@ -110,10 +123,13 @@ actor Vault: AppJWTSource {
     /// every check.
     func checkImportTarget(appID: String, alias: String?, replacing: GitHubAppRecord.ID?) throws {
         let config = try VaultConfig(appID: appID, alias: alias)
-        _ = try importTarget(config: config, replacing: replacing)
+        let target = try importTarget(config: config, replacing: replacing)
+        try refuseProtectionDowngrade(of: target.previous, to: try importMode())
     }
 
-    /// Imports a PEM (PKCS#1 or PKCS#8 RSA) for one App, stored behind Touch ID.
+    /// Imports a PEM (PKCS#1 or PKCS#8 RSA) for one App, stored behind Touch ID; on a Mac without
+    /// biometry with password approval on, behind the password (`password` record). A biometric
+    /// App is never replaced by a password one (`noBiometry`).
     ///
     /// Target: `replacing` names an App whose key this replaces (its App ID may change, not to
     /// another App's); without it an App with this App ID gets the new key (a rotation), else a new
@@ -136,10 +152,11 @@ actor Vault: AppJWTSource {
             pem.wipe()
             authorization.invalidate()
         }
-        // Alpha rule: without enrolled biometry the item would have no ACL worth the name.
-        guard biometryAvailable() else { throw VaultError.noBiometry }
+        let mode = try importMode()
+        guard authorization.factor == .biometric || mode == .password else { throw VaultError.authorizationRequired }
         let config = try VaultConfig(appID: appID, alias: alias)
         let target = try importTarget(config: config, replacing: replacing)
+        try refuseProtectionDowngrade(of: target.previous, to: mode)
 
         let der = try PrivateKeyPEM.pkcs1DER(fromPEM: pem)
         defer { der.wipe() }
@@ -150,7 +167,7 @@ actor Vault: AppJWTSource {
         // Never overwrite the active item before verifying its replacement. A rotation
         // gets a fresh account and ACL while preserving the record id and list position.
         let account = GitHubAppRecord.keychainAccount(for: target.previous == nil ? target.id : UUID())
-        try store.store(pkcs1DER: der, account: account, authorization: nil)
+        try store.store(pkcs1DER: der, account: account, protection: mode)
         do {
             let readBack = try store.load(account: account, authorization: authorization)
             defer { readBack.wipe() }
@@ -161,7 +178,7 @@ actor Vault: AppJWTSource {
             throw error
         }
         let record = GitHubAppRecord(
-            id: target.id, appID: config.appID, alias: config.alias, atRestMode: .biometric, keychainAccount: account,
+            id: target.id, appID: config.appID, alias: config.alias, atRestMode: mode, keychainAccount: account,
             keyFingerprintSHA256: metadata.fingerprint, keyBits: metadata.bits, keyImportedAt: clock()
         )
         configStore.upsert(record)
@@ -208,18 +225,33 @@ actor Vault: AppJWTSource {
 
     // MARK: - Unlock
 
-    /// Loads every configured App's key with one authorization (the Broker calls this
-    /// after the `Authorizer` verified a grant): one Touch ID sheet, then each App's item is read
-    /// with the same evaluated context, no further sheet. All or nothing. Replaces keys already
-    /// loaded. The authorization is invalidated on return; each DER read from the keychain is
-    /// zeroed once its `SecKey` exists.
+    /// Which confirmation a GitHub grant for `appID` (`nil`: any App) asks for. `password` only on
+    /// a Mac without biometry, with the setting on, when a `password` App can serve the request.
+    /// `nil`: the setting is off and the App is a `password` one, so nothing can approve it.
+    func approvalFactor(appID: String?) -> VaultAtRestMode? {
+        let candidates = configuredApps().filter { appID == nil || $0.appID == appID }
+        return protection.factor(for: candidates.map(\.atRestMode))
+    }
+
+    private var protection: ApprovalProtection {
+        ApprovalProtection(biometry: biometryAvailable(), passwordApproval: passwordApproval())
+    }
+
+    /// Loads every configured App's key the authorization may open (the Broker calls this
+    /// after the `Authorizer` verified a grant): one sheet, then each App's item is read with the
+    /// same evaluated context, no further sheet. A `password` confirmation reads only `password`
+    /// Apps; a biometric one reads those too while the setting is on. All or nothing. Replaces keys
+    /// already loaded. The authorization is invalidated on return; each DER read from the keychain
+    /// is zeroed once its `SecKey` exists.
     func load(authorization: VaultAuthorization) throws {
         defer { authorization.invalidate() }
         let configured = configuredApps()
         guard !configured.isEmpty else { throw VaultError.notConfigured }
+        let openable = openableApps(configured, by: authorization.factor)
+        guard !openable.isEmpty else { throw VaultError.authorizationRequired }
         var loaded: [GitHubAppRecord.ID: VaultKey] = [:]
         do {
-            for app in configured {
+            for app in openable {
                 let der = try store.load(account: app.keychainAccount, authorization: authorization)
                 defer { der.wipe() }
                 loaded[app.id] = try VaultKey(pkcs1DER: der)
@@ -229,6 +261,13 @@ actor Vault: AppJWTSource {
             throw error
         }
         install(loaded)
+        for app in openable {
+            if authorization.factor == .password {
+                passwordOpened[app.id] = app.keychainAccount
+            } else if passwordOpened[app.id] != app.keychainAccount {
+                passwordOpened[app.id] = nil
+            }
+        }
     }
 
     /// Releases every in-memory `SecKey` (the last grant ended, or the owner ended all).
@@ -236,10 +275,10 @@ actor Vault: AppJWTSource {
         dropAll()
     }
 
-    /// Every configured App's key is in memory (and there is at least one). The Broker skips the
-    /// unlock when this holds and asks for one when it does not.
+    /// Every App a biometric confirmation opens is in memory (and there is at least one). The
+    /// Broker skips a biometric unlock when this holds and asks for one when it does not.
     var isKeyLoaded: Bool {
-        let configured = configuredApps()
+        let configured = openableApps(configuredApps(), by: .biometric)
         return !configured.isEmpty && configured.allSatisfy { keys[$0.id]?.isLoaded == true }
     }
 
@@ -250,9 +289,22 @@ actor Vault: AppJWTSource {
 
     // MARK: - AppJWTSource
 
-    /// The configured Apps' record ids in list order.
+    /// The record ids a biometric grant may use, in list order: the configured Apps, `password`
+    /// ones only while the setting is on.
     func appsInOrder() -> [GitHubAppRecord.ID] {
-        configuredApps().map(\.id)
+        openableApps(configuredApps(), by: .biometric).map(\.id)
+    }
+
+    /// The record ids a password-approved grant may use (`PasswordAppJWTSource`).
+    func passwordAppsInOrder() -> [GitHubAppRecord.ID] {
+        configuredApps().filter { passwordOpened[$0.id] == $0.keychainAccount }.map(\.id)
+    }
+
+    /// `appJWT(for:)` for a password-approved grant: `keyNotLoaded` for a key the keychain did not
+    /// open to a password.
+    func passwordAppJWT(for app: GitHubAppRecord.ID) throws -> String {
+        guard passwordAppsInOrder().contains(app) else { throw VaultError.keyNotLoaded }
+        return try appJWT(for: app)
     }
 
     /// A fresh RS256 app JWT signed with `app`'s key, `iss` its App ID. `notConfigured` for an App
@@ -292,6 +344,23 @@ actor Vault: AppJWTSource {
     private func dropAll() {
         keys.values.forEach { $0.drop() }
         keys.removeAll()
+        passwordOpened.removeAll()
+    }
+
+    private func openableApps(_ apps: [GitHubAppRecord], by factor: VaultAtRestMode) -> [GitHubAppRecord] {
+        let protection = self.protection
+        return apps.filter { protection.opens($0.atRestMode, with: factor) }
+    }
+
+    private func importMode() throws -> VaultAtRestMode {
+        try protection.newItemMode()
+    }
+
+    private func refuseProtectionDowngrade(of previous: GitHubAppRecord?, to mode: VaultAtRestMode) throws {
+        guard mode == .password, let previous, previous.atRestMode == .biometric,
+              try store.exists(account: previous.keychainAccount)
+        else { return }
+        throw VaultError.noBiometry
     }
 
     /// Puts freshly loaded keys in place (replacing those of the same Apps) and fills the size and
@@ -349,5 +418,19 @@ actor Vault: AppJWTSource {
         let probe = try VaultKey(pkcs1DER: der)
         defer { probe.drop() }
         return (try probe.publicKeyFingerprintSHA256(), probe.bits)
+    }
+}
+
+/// What a password-approved grant mints with: only the Apps whose keys the keychain opened to a
+/// password, never a biometric key another grant left in memory.
+struct PasswordAppJWTSource: AppJWTSource {
+    let vault: Vault
+
+    func appsInOrder() async -> [GitHubAppRecord.ID] {
+        await vault.passwordAppsInOrder()
+    }
+
+    func appJWT(for app: GitHubAppRecord.ID) async throws -> String {
+        try await vault.passwordAppJWT(for: app)
     }
 }

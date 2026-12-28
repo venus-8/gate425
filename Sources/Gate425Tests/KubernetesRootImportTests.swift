@@ -53,21 +53,14 @@ struct KubernetesRootImportTests {
         let crMeta = posts[3].body["metadata"] as? [String: Any]
         #expect(crMeta?["name"] as? String == "gate-agent")
         let rules = posts[3].body["rules"] as? [[String: Any]]
-        #expect(rules?.count == 5)
-        let nsRule = rules?[0]
-        #expect(nsRule?["resources"] as? [String] == ["namespaces"])
-        #expect(nsRule?["verbs"] as? [String] == [
-            "get", "list", "watch", "create", "delete", "patch", "update",
-        ])
-        let podRule = rules?[1]
-        #expect(podRule?["resources"] as? [String] == ["pods", "pods/log"])
-        let execRule = rules?[2]
-        #expect(execRule?["resources"] as? [String] == ["pods/exec"])
-        #expect(execRule?["verbs"] as? [String] == ["create"])
-        let coreRule = rules?[3]
-        #expect(coreRule?["resources"] as? [String] == ["services", "configmaps", "secrets"])
-        let eventsRule = rules?[4]
-        #expect(eventsRule?["resources"] as? [String] == ["events"])
+        #expect(rules?.count == 2)
+        let resourceRule = rules?[0]
+        #expect(resourceRule?["apiGroups"] as? [String] == ["*"])
+        #expect(resourceRule?["resources"] as? [String] == ["*"])
+        #expect(resourceRule?["verbs"] as? [String] == ["*"])
+        let urlRule = rules?[1]
+        #expect(urlRule?["nonResourceURLs"] as? [String] == ["*"])
+        #expect(urlRule?["verbs"] as? [String] == ["*"])
 
         #expect(posts[4].body["kind"] as? String == "ClusterRoleBinding")
         let crbMeta = posts[4].body["metadata"] as? [String: Any]
@@ -82,10 +75,8 @@ struct KubernetesRootImportTests {
         #expect(line.contains("rolebinding gate-agent-view"))
         #expect(line.contains("--clusterrole=view"))
         #expect(line.contains("\"kind\":\"ClusterRole\""))
-        #expect(line.contains("\"secrets\""))
-        #expect(line.contains("\"namespaces\""))
-        // JSONSerialization escapes "/" → pods\/exec in the Option B one-liner.
-        #expect(line.contains("pods\\/exec") || line.contains("\"pods/exec\""))
+        #expect(line.contains("\"resources\":[\"*\"]"))
+        #expect(line.contains("\"nonResourceURLs\":[\"*\"]"))
     }
 
     @Test func createIgnoresAlreadyExists409ExceptClusterRoleReconcile() async throws {

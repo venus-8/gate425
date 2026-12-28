@@ -318,6 +318,117 @@ struct KubernetesClientTests {
         #expect(calls.value == 3)
     }
 
+    /// Answers each TokenRequest with the asked-for lifetime from the clock's instant.
+    private func stubHonoringLifetime(_ clock: KubernetesTestClock) {
+        KubernetesStubURLProtocol.setHandler { request in
+            let spec = Self.jsonObject(from: request)?["spec"] as? [String: Any] ?? [:]
+            let seconds = spec["expirationSeconds"] as? Int ?? 0
+            let expiry = KubernetesTimestamp.string(clock.instant.addingTimeInterval(TimeInterval(seconds)))
+            return .json(200, #"{"status":{"token":"tok-\#(seconds)","expirationTimestamp":"\#(expiry)"}}"#)
+        }
+    }
+
+    /// #405: 600...659 is a documented lifetime. The clock-skew margin does not push it under
+    /// the floor while the grant has room for a 600 s token.
+    @Test(arguments: [600, 659, 660])
+    func lifetimeAtTheFloorIsAcceptedOnAFreshGrant(requested: Int) async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        stubHonoringLifetime(clock)
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(7_200)
+        )
+        let minted = try await minter.token(expirationSeconds: requested)
+        #expect(minted.token == "tok-600")
+
+        // 659 s of grant leave no room for the floor plus the margin: only a new login helps.
+        let short = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(659)
+        )
+        await #expect(throws: KubernetesProviderError.badRequest("token lifetime is under 600 seconds; a new login is required")) {
+            _ = try await short.token(expirationSeconds: requested)
+        }
+    }
+
+    /// #341: a cached token that no longer covers the asked-for lifetime is not an answer.
+    @Test func explicitLifetimeLongerThanTheCacheMintsAgain() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        stubHonoringLifetime(clock)
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(7 * 3600)
+        )
+        let first = try await minter.token(expirationSeconds: 3600)
+        // 1140 s left: above the reuse skew, far below the hour asked for.
+        clock.instant = start.addingTimeInterval(2400)
+        let second = try await minter.token(expirationSeconds: 3600)
+        #expect(second.expiresAt == clock.instant.addingTimeInterval(3540))
+        #expect(second.expiresAt > first.expiresAt)
+
+        // The cache covers a shorter request, and a request that names no lifetime.
+        clock.instant = start.addingTimeInterval(4800)
+        #expect(try await minter.token(expirationSeconds: 600) == second)
+        #expect(try await minter.token() == second)
+        #expect(KubernetesStubURLProtocol.seenPaths().count == 2)
+    }
+
+    /// #341: when the grant end is what shortened the cached token, a new mint gains nothing.
+    @Test func grantLimitedTokenIsReusedForALongerRequest() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        stubHonoringLifetime(clock)
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(1800)
+        )
+        let first = try await minter.token(expirationSeconds: 3600)
+        clock.instant = start.addingTimeInterval(600.5)
+        #expect(try await minter.token(expirationSeconds: 3600) == first)
+        #expect(KubernetesStubURLProtocol.seenPaths().count == 1)
+    }
+
+    /// #341: a mint already in flight for a shorter lifetime does not answer a longer request.
+    @Test func longerRequestDoesNotJoinAShorterMint() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = KubernetesTestClock(start)
+        let harness = makeHarness(clock: clock)
+        let release = KubernetesGate()
+        KubernetesStubURLProtocol.setHandler { request in
+            let spec = Self.jsonObject(from: request)?["spec"] as? [String: Any] ?? [:]
+            let seconds = spec["expirationSeconds"] as? Int ?? 0
+            release.wait()
+            let expiry = KubernetesTimestamp.string(start.addingTimeInterval(TimeInterval(seconds)))
+            return .json(200, #"{"status":{"token":"tok-\#(seconds)","expirationTimestamp":"\#(expiry)"}}"#)
+        }
+        let minter = KubernetesTokenMinter(
+            credential: try KubernetesFixtures.bearer(),
+            client: harness.client,
+            clock: clock,
+            grantEndsAt: start.addingTimeInterval(7 * 3600)
+        )
+        async let short = minter.token(expirationSeconds: 1200)
+        try await Task.sleep(for: .milliseconds(50))
+        async let long = minter.token(expirationSeconds: 3600)
+        try await Task.sleep(for: .milliseconds(50))
+        release.open()
+        let tokens = try await [short, long]
+        #expect(tokens.map(\.token) == ["tok-1140", "tok-3540"])
+    }
+
     @Test func expiredFirstMintIsRejectedAndNextMintCanBeCached() async throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let clock = KubernetesTestClock(start)

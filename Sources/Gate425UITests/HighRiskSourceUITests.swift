@@ -21,7 +21,6 @@ final class HighRiskSourceUITests: XCTestCase {
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-gate425-ui-test-stub", "YES",
-            "-settings.selectedTab", "sources",
         ] + extraArguments
         app.launch()
         return app
@@ -33,6 +32,7 @@ final class HighRiskSourceUITests: XCTestCase {
         let settings = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Settings'")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings button not found; tree:\n\(app.debugDescription)")
         settings.click()
+        app.buttons["Sources"].click()
         XCTAssertTrue(
             app.buttons["Add Source…"].firstMatch.waitForExistence(timeout: 15),
             "Settings → Sources did not open; tree:\n\(app.debugDescription)"
@@ -55,35 +55,34 @@ final class HighRiskSourceUITests: XCTestCase {
         "\(box.value ?? "")" == "1"
     }
 
-    /// #522: ticking "Enable source group grants" must redraw the box, unlock "Manage…" and the
-    /// member-limit stepper, and the stepper must show the value it saved.
+    /// #522, #581: the box redraws when ticked, labels stay editable with group grants off, and
+    /// the typed member limit is still there after leaving the tab.
     @MainActor
-    func testEnablingSourceGroupsUnlocksManageAndTheMemberLimit() throws {
+    func testLabelsGroupGrantsAndMemberLimit() {
         let app = launchApp()
         defer { app.terminate() }
         openSources(app)
-
-        let enable = app.checkBoxes["Enable source group grants"]
-        XCTAssertTrue(enable.waitForExistence(timeout: 10), "no source group box; tree:\n\(app.debugDescription)")
-        let manage = app.buttons["Manage…"].firstMatch
-        XCTAssertFalse(isTicked(enable), "source groups are on by default")
-        XCTAssertFalse(manage.isEnabled, "Manage… is enabled while source groups are off")
-
+        app.buttons["Labels"].click()
+        let enable = app.checkBoxes.matching(NSPredicate(format: "label BEGINSWITH %@", "Enable source group grants")).firstMatch
+        XCTAssertTrue(enable.waitForExistence(timeout: 10), "Labels tree: \(app.debugDescription)")
+        XCTAssertFalse(isTicked(enable))
+        XCTAssertTrue(app.buttons["New Label…"].firstMatch.isEnabled)
         enable.click()
-        XCTAssertTrue(wait { manage.isEnabled }, "Manage… stayed disabled after ticking the box; tree:\n\(app.debugDescription)")
-        XCTAssertTrue(isTicked(enable), "the box did not show as ticked")
-
-        let limit = app.staticTexts["source-group-member-limit"]
-        XCTAssertTrue(limit.waitForExistence(timeout: 5), "no member limit value; tree:\n\(app.debugDescription)")
+        XCTAssertTrue(wait { isTicked(enable) })
+        let limit = app.textFields["source-group-member-limit"]
+        XCTAssertTrue(limit.waitForExistence(timeout: 5))
         XCTAssertEqual(limit.value as? String, "10")
-        app.steppers.firstMatch.incrementArrows.firstMatch.click()
-        XCTAssertTrue(wait { limit.value as? String == "11" }, "stepper up: \(limit.value ?? "")")
-        app.steppers.firstMatch.decrementArrows.firstMatch.click()
-        XCTAssertTrue(wait { limit.value as? String == "10" }, "stepper down: \(limit.value ?? "")")
-        attach(app.windows.firstMatch, name: "sources-source-groups-on")
-
+        limit.click()
+        limit.typeKey("a", modifierFlags: .command)
+        limit.typeText("11")
+        app.buttons["Sources"].click()
+        app.buttons["Labels"].click()
+        XCTAssertTrue(wait { limit.value as? String == "11" }, "the limit was not saved: \(limit.value ?? "")")
+        limit.click()
+        limit.typeKey("a", modifierFlags: .command)
+        limit.typeText("10")
+        XCTAssertEqual(limit.value as? String, "10")
         enable.click()
-        XCTAssertTrue(wait { !manage.isEnabled }, "Manage… stayed enabled after unticking the box")
         XCTAssertFalse(isTicked(enable))
     }
 
@@ -108,11 +107,12 @@ final class HighRiskSourceUITests: XCTestCase {
         app.buttons["Seal & Import"].click()
         XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 15), "saved KV source did not appear")
 
-        let manage = app.buttons["Manage…"].firstMatch
-        XCTAssertTrue(wait { manage.isEnabled }, "Manage… is disabled; tree:\n\(app.debugDescription)")
+        app.buttons["Labels"].click()
+        let manage = app.buttons["New Label…"].firstMatch
+        XCTAssertTrue(wait { manage.isEnabled }, "New Label… is disabled; tree:\n\(app.debugDescription)")
         manage.click()
         let sheet = app.sheets.firstMatch
-        XCTAssertTrue(sheet.buttons["Save label"].waitForExistence(timeout: 10), "Manage sheet did not open")
+        XCTAssertTrue(sheet.buttons["Save Label"].waitForExistence(timeout: 10), "Manage sheet did not open")
         attach(sheet, name: "source-groups-manage-sheet")
 
         let member = sheet.checkBoxes["ui-group-source"]
@@ -123,10 +123,10 @@ final class HighRiskSourceUITests: XCTestCase {
         label.typeText("ui-team")
         member.click()
         XCTAssertTrue(isTicked(member), "the source box did not tick")
-        sheet.buttons["Save label"].click()
+        sheet.buttons["Save Label"].click()
 
-        XCTAssertTrue(sheet.buttons["ui-team"].waitForExistence(timeout: 5), "the saved label is not listed; tree:\n\(app.debugDescription)")
-        attach(sheet, name: "source-groups-label-saved")
+        XCTAssertTrue(app.buttons["ui-team"].waitForExistence(timeout: 5), "the saved label is not listed; tree:\n\(app.debugDescription)")
+        attach(app.windows.firstMatch, name: "source-groups-label-saved")
     }
 
     @MainActor

@@ -187,10 +187,21 @@ struct RequestDetailContent: View {
 
     private var scopeCard: some View {
         VStack(spacing: 0) {
-            scopeRow(
-                label: String(localized: "Owner"),
-                value: request.owner.isEmpty ? String(localized: "Unknown") : request.owner
-            )
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.gutterMD) {
+                Text("Owner")
+                    .font(Theme.Typography.labelSM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                Spacer(minLength: Theme.Spacing.gutterSM)
+                if request.owner.isEmpty {
+                    Text("Unknown")
+                        .font(Theme.Typography.monoSM)
+                        .foregroundStyle(Theme.Colors.onSurface)
+                } else {
+                    CopyableText(request.owner)
+                }
+            }
+            .padding(.horizontal, Theme.Spacing.gutterLG)
+            .padding(.vertical, Theme.Spacing.gutterMD)
             if !request.repositories.isEmpty {
                 Divider().overlay(Theme.Colors.outlineVariant)
                 scopeRow(

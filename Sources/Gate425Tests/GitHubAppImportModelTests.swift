@@ -38,6 +38,10 @@ struct GitHubAppImportModelTests {
         model.pickKey(Self.keyFile)
         #expect(calls.count == 0)
         #expect(model.keyFile == Self.keyFile)
+        #expect(!model.canSubmit, "the App needs a name")
+        model.alias = "  "
+        #expect(!model.canSubmit)
+        model.alias = "mini-bot"
         #expect(model.canSubmit)
     }
 
@@ -70,6 +74,7 @@ struct GitHubAppImportModelTests {
         let calls = Calls()
         let model = makeModel(calls: calls, fail: true)
         model.appID = "1"
+        model.alias = "ci"
         model.pickKey(Self.keyFile)
         model.avatarPick = .ready(Self.png)
         #expect(await model.submit(describe: { _ in "boom" }) == nil)

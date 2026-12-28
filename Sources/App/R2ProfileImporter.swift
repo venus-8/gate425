@@ -14,6 +14,18 @@ struct R2ProfileImporter {
     var now: () -> Date = Date.init
     /// New record ids; a test injects colliding ones.
     var makeID: () -> UUID = UUID.init
+    /// The "Allow password approval" switch, read only when biometry is unavailable.
+    var passwordApproval: () -> Bool = { false }
+    /// The password sheet; `nil` when cancelled or failed.
+    var confirmWithPassword: () async -> VaultAuthorization? = { nil }
+
+    private var confirmation: SettingsConfirmation {
+        SettingsConfirmation(
+            protection: ApprovalProtection(biometry: biometryAvailable(), passwordApproval: passwordApproval()),
+            confirmWithBiometry: confirmWithBiometry,
+            confirmWithPassword: confirmWithPassword
+        )
+    }
 
     static var confirmationTitle: String {
         String(localized: "Import AWS profile into gate425")
@@ -71,13 +83,14 @@ struct R2ProfileImporter {
             throw error
         }
 
-        guard biometryAvailable() else {
+        let previous = profileStore.profiles().first { $0.id == replacing }
+        let mode: VaultAtRestMode
+        let authorization: VaultAuthorization
+        do {
+            (mode, authorization) = try await confirmation.forImport(replacing: previous?.atRestMode)
+        } catch {
             credential.wipeSecret()
-            throw VaultError.noBiometry
-        }
-        guard let authorization = await confirmWithBiometry() else {
-            credential.wipeSecret()
-            throw VaultError.cancelled
+            throw error
         }
 
         // The list may have changed while the sheet was up. Six hex digits (24 bits) are not
@@ -98,12 +111,23 @@ struct R2ProfileImporter {
             alias: credential.alias,
             keychainAccount: R2ProfileRecord.keychainAccount(for: id),
             importedAt: now(),
-            accessKeyId: credential.accessKeyId
+            accessKeyId: credential.accessKeyId,
+            atRestMode: mode
         )
 
         do {
             defer { authorization.invalidate() }
-            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
+            if replacing == nil {
+                try confirmation.storeNew(mode) {
+                    try secretSource.store(credential, for: record, authorization: nil)
+                } readBack: {
+                    try secretSource.load(for: record, authorization: authorization).wipeSecret()
+                } remove: {
+                    try secretSource.remove(for: record)
+                }
+            } else {
+                try secretSource.store(credential, for: record, authorization: authorization)
+            }
         } catch {
             credential.wipeSecret()
             throw error
@@ -135,8 +159,7 @@ struct R2ProfileImporter {
         if record.alias == normalized { return record }
         try ensureAliasAvailable(normalized, except: id)
 
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(record.atRestMode)
         defer { authorization.invalidate() }
         let loaded = try secretSource.load(for: record, authorization: authorization)
         let updated: R2Credential
@@ -173,8 +196,7 @@ struct R2ProfileImporter {
         guard let record = profileStore.profiles().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(record.atRestMode)
         do {
             let credential = try secretSource.load(for: record, authorization: authorization)
             if record.accessKeyId != credential.accessKeyId {
@@ -249,7 +271,7 @@ struct R2ProfileImporter {
         }
 
         let touchesCredential = accessKeyId != nil || secretAccessKey != nil || sessionToken != .keep
-        let usable = isUsable(session, for: id)
+        let usable = isUsable(session, for: record)
         // Credential-less rename: the alias is also inside the blob, so it is rewritten too.
         let needsBlobWrite = touchesCredential || record.alias != normalized
         guard needsBlobWrite else { return record }
@@ -261,9 +283,11 @@ struct R2ProfileImporter {
             base = session.credential
             authorization = session.authorization
         } else {
-            guard biometryAvailable() else { throw fail(VaultError.noBiometry) }
-            guard let fresh = await confirmWithBiometry() else { throw fail(VaultError.cancelled) }
-            authorization = fresh
+            do {
+                authorization = try await confirmation.forItem(record.atRestMode)
+            } catch {
+                throw fail(error)
+            }
             do {
                 base = try secretSource.load(for: record, authorization: authorization)
                 ownsBase = true
@@ -315,8 +339,10 @@ struct R2ProfileImporter {
         return current
     }
 
-    private func isUsable(_ session: R2EditSession?, for id: R2ProfileRecord.ID) -> Bool {
-        guard let session, session.recordID == id, !session.authorization.isInvalidated else { return false }
+    private func isUsable(_ session: R2EditSession?, for record: R2ProfileRecord) -> Bool {
+        guard let session, session.recordID == record.id, !session.authorization.isInvalidated,
+              confirmation.protection.opens(record.atRestMode, with: session.authorization.factor)
+        else { return false }
         return now().timeIntervalSince(session.openedAt) <= Self.editSessionLifetime
     }
 

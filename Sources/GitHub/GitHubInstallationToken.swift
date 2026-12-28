@@ -10,6 +10,14 @@ struct GitHubInstallationToken: Sendable, Equatable {
     let permissions: [String: String]
     /// Repository names (not full names) GitHub scoped the token to. Empty when owner-wide.
     let repositories: [String]
+    /// True only when this call returned the token from the provider's cache.
+    var cached = false
+
+    func hasMinimumRemainingLifetime(minutes: Int?, at now: Date) -> Bool {
+        let remaining = expiresAt.timeIntervalSince(now)
+        if let minutes { return remaining >= TimeInterval(minutes * 60) }
+        return remaining > GitHubTokenCache.defaultReuseLifetime
+    }
 }
 
 extension GitHubInstallationToken: CustomStringConvertible, CustomDebugStringConvertible {

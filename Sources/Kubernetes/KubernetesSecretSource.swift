@@ -23,7 +23,9 @@ struct KeychainKubernetesSecretSource: KubernetesSecretSource {
     func store(_ credential: KubernetesCredential, for record: KubernetesClusterRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
+        try store.write(
+            blob, account: record.keychainAccount, protection: record.atRestMode, authorization: authorization
+        )
     }
 
     func load(

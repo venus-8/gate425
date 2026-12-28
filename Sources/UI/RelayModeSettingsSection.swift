@@ -1,19 +1,31 @@
 import SwiftUI
 
-/// Settings section for gate vs relay mode and pairing with a gate.
+/// Settings section for gate, relay or mixed mode and pairing with a gate.
 ///
 /// Presentational: bindings and closures only. Wired from `GateModeSettingsView` in Settings.
 struct RelayModeSettingsSection: View {
+    static var pairActionTitle: String { String(localized: "Pair with gate…") }
+
     enum ModeChoice: String, CaseIterable, Identifiable {
         case gate
         case relay
+        case mixed
 
         var id: String { rawValue }
+
+        var caption: String {
+            switch self {
+            case .gate: String(localized: "This Mac holds sources and handles requests from agents and paired Macs.")
+            case .relay: String(localized: "This Mac forwards agent requests to the paired gate Mac.")
+            case .mixed: String(localized: "Requests naming local sources are handled here; remote-only requests go to the paired gate. Requests mixing local and remote sources are refused.")
+            }
+        }
 
         var title: String {
             switch self {
             case .gate: String(localized: "This Mac holds keys")
             case .relay: String(localized: "Use gate on another Mac")
+            case .mixed: String(localized: "Use gate on another Mac, plus sources on this Mac")
             }
         }
     }
@@ -61,17 +73,17 @@ struct RelayModeSettingsSection: View {
                     .pickerStyle(.radioGroup)
                     .padding(.horizontal, Theme.Spacing.gutterLG)
                     .padding(.vertical, Theme.Spacing.gutterMD)
-
-                    if mode == .relay {
-                        SettingsCardDivider()
-                        relayBody
-                    }
                 }
             }
 
-            SettingsChrome.sectionCaption(
-                String(localized: "In relay mode this Mac forwards agent requests to a paired Mac that holds the vault.")
-            )
+            SettingsChrome.sectionCaption(mode.caption)
+
+            if mode != .gate {
+                VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+                    SettingsChrome.sectionHeader(String(localized: "Paired Gate"))
+                    SettingsGroupedCard { relayBody }
+                }
+            }
         }
     }
 
@@ -87,9 +99,14 @@ struct RelayModeSettingsSection: View {
                         Text(statusText)
                             .font(Theme.Typography.bodySM)
                             .foregroundStyle(statusColor)
+                        Text(mode == .mixed
+                             ? String(localized: "Remote-only requests go to this gate; local sources are handled on this Mac.")
+                             : String(localized: "Agent requests are forwarded to this gate."))
+                            .font(Theme.Typography.bodySM)
+                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     }
                     Spacer(minLength: Theme.Spacing.gutterMD)
-                    SettingsOutlineButton(title: String(localized: "Unpair"), role: .destructive, action: onUnpair)
+                    SettingsOutlineButton(title: String(localized: "Remove"), role: .destructive, action: onUnpair)
                 }
                 .padding(.horizontal, Theme.Spacing.gutterLG)
                 .padding(.vertical, Theme.Spacing.gutterMD)
@@ -107,7 +124,7 @@ struct RelayModeSettingsSection: View {
                 HStack {
                     Spacer(minLength: 0)
                     SettingsPrimaryButton(
-                        title: String(localized: "Pair with gate…"),
+                        title: Self.pairActionTitle,
                         action: onBeginPairing
                     )
                     Spacer(minLength: 0)
@@ -161,7 +178,7 @@ struct RelayModeSettingsSection: View {
                 Text(message)
                     .font(Theme.Typography.bodyMD)
                     .foregroundStyle(Theme.Colors.error)
-                SettingsPrimaryButton(title: String(localized: "Pair with gate…"), action: onBeginPairing)
+                SettingsPrimaryButton(title: Self.pairActionTitle, action: onBeginPairing)
             }
             .padding(.horizontal, Theme.Spacing.gutterLG)
             .padding(.vertical, Theme.Spacing.gutterMD)

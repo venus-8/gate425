@@ -1,15 +1,18 @@
 import SwiftUI
 
 /// One-field sheet for Rename on an Infisical identity or a Kubernetes cluster. The
-/// change needs Touch ID (the alias lives in the sealed blob too), so it cannot be an inline
-/// edit like a GitHub App's. `commit` receives the raw field text and runs the rename; a
-/// cancelled Touch ID leaves the sheet open and silent, any other failure shows `errorSentence`.
+/// change needs Touch ID, or the password for a password source (the alias lives in the sealed
+/// blob too), so it cannot be an inline edit like a GitHub App's. `commit` receives the raw field
+/// text and runs the rename; a cancelled confirmation leaves the sheet open and silent, any other
+/// failure shows `errorSentence`.
 struct RenameAliasSheet: View {
     let title: String
     let fieldTitle: String
     let placeholder: String
     let touchIDNote: String
-    /// Infisical may clear its alias (the host is shown instead); a cluster needs one.
+    /// The rename asks for the Mac password, so the note says so instead of `touchIDNote`.
+    let usesPassword: Bool
+    /// Every source keeps a name; only an older record may have none until it is renamed.
     let allowsEmpty: Bool
     let errorSentence: (Error) -> String
     let commit: (String) async throws -> Void
@@ -24,6 +27,7 @@ struct RenameAliasSheet: View {
         fieldTitle: String,
         placeholder: String,
         touchIDNote: String,
+        usesPassword: Bool = false,
         initialAlias: String,
         allowsEmpty: Bool,
         errorSentence: @escaping (Error) -> String,
@@ -33,6 +37,7 @@ struct RenameAliasSheet: View {
         self.fieldTitle = fieldTitle
         self.placeholder = placeholder
         self.touchIDNote = touchIDNote
+        self.usesPassword = usesPassword
         self.allowsEmpty = allowsEmpty
         self.errorSentence = errorSentence
         self.commit = commit
@@ -76,10 +81,14 @@ struct RenameAliasSheet: View {
                 }
 
                 HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
-                    Image(systemName: "touchid")
+                    Image(systemName: usesPassword ? "key.fill" : "touchid")
                         .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
                         .foregroundStyle(Theme.Colors.primary)
-                    Text(touchIDNote)
+                    Text(
+                        usesPassword
+                            ? String(localized: "Your Mac password will confirm the new name. Live grants keep running.")
+                            : touchIDNote
+                    )
                         .font(Theme.Typography.bodySM)
                         .foregroundStyle(Theme.Colors.onSurface)
                         .fixedSize(horizontal: false, vertical: true)
@@ -134,9 +143,9 @@ struct RenameAliasSheet: View {
             try await commit(alias)
             dismiss()
         } catch VaultError.cancelled {
-            // Touch ID refused: nothing changed, nothing to say.
+            // Confirmation refused: nothing changed, nothing to say.
         } catch {
-            errorMessage = errorSentence(error)
+            errorMessage = UIFormatting.sentence(error, usesPassword: usesPassword, otherwise: errorSentence)
         }
     }
 }

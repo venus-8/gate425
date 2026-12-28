@@ -34,6 +34,10 @@ extension Gate425AppDelegate {
             },
             verifyTokenTarget: { credential in
                 try await KubernetesImportTargetVerifier.verify(credential)
+            },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: KubernetesClusterImporter.confirmationTitle, factor: .password)
             }
         )
         return try await importer.importCluster(
@@ -61,7 +65,11 @@ extension Gate425AppDelegate {
                 await Self.confirmImportWithTouchID(reason: KubernetesClusterImporter.renameConfirmationTitle)
             },
             endClusterGrants: { _ in },
-            verifyTokenTarget: { _ in }
+            verifyTokenTarget: { _ in },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: KubernetesClusterImporter.renameConfirmationTitle, factor: .password)
+            }
         )
         return try await importer.rename(id: id, alias: alias)
     }

@@ -259,6 +259,65 @@ struct BackupServiceTests {
         #expect(backup.origin.keyStore.writes.isEmpty)
     }
 
+    @Test func aPasswordAppIsLeftOutAndDoesNotBreakTheExport() async throws {
+        let mac = Machine()
+        let fixture = try await Fixture.install(on: mac)
+        let id = UUID()
+        let password = GitHubAppRecord(
+            id: id, appID: "999", alias: "mini-bot", atRestMode: .password,
+            keychainAccount: GitHubAppRecord.keychainAccount(for: id)
+        )
+        VaultConfigStore(defaults: mac.defaults).upsert(password)
+        mac.keyStore.seed(KeyFixture.rsa2048, account: password.keychainAccount)
+        mac.keyStore.unreadable = [password.keychainAccount]
+        mac.keyStore.resetCounters()
+
+        let export = try await mac.service.export()
+
+        #expect(export.included.map(\.id) == fixture.ids)
+        #expect(export.omitted.map(\.item.id) == [password.id])
+        #expect(export.omitted.map(\.reason) == [.passwordApproved])
+        #expect(mac.keyStore.loadContexts.count == 6, "the password item is never read")
+    }
+
+    @Test func aPasswordSourceOfEveryKindIsLeftOut() async throws {
+        let mac = Machine()
+        let fixture = try await Fixture.install(on: mac)
+        var identity = fixture.identity
+        identity.atRestMode = .password
+        mac.identities.upsert(identity)
+        var cluster = fixture.tokenCluster
+        cluster.atRestMode = .password
+        mac.clusters.upsert(cluster)
+        var profile = fixture.profile
+        profile.atRestMode = .password
+        mac.profiles.upsert(profile)
+        var source = fixture.source
+        source.atRestMode = .password
+        mac.sources.upsert(source)
+        let left = [identity.id, cluster.id, profile.id, source.id]
+        mac.keyStore.unreadable = [
+            identity.keychainAccount, cluster.keychainAccount, profile.keychainAccount, source.keychainAccount,
+        ]
+
+        let export = try await mac.service.export()
+
+        #expect(export.included.map(\.id) == [fixture.app.id, fixture.certificateCluster.id])
+        #expect(Set(export.omitted.map(\.item.id)) == Set(left))
+        #expect(export.omitted.allSatisfy { $0.reason == .passwordApproved })
+    }
+
+    @Test func onlyPasswordAppsIsNothingToExportAndAsksForNoTouchID() async {
+        let mac = Machine()
+        let id = UUID()
+        VaultConfigStore(defaults: mac.defaults).upsert(GitHubAppRecord(
+            id: id, appID: "999", alias: nil, atRestMode: .password,
+            keychainAccount: GitHubAppRecord.keychainAccount(for: id)
+        ))
+        await #expect(throws: BackupError.nothingToExport) { try await mac.service.export() }
+        #expect(mac.confirmations.isEmpty)
+    }
+
     @Test func restoreIntoAnEmptyMacGivesEqualSourcesThatWork() async throws {
         let backup = try await exported()
         let fixture = backup.fixture

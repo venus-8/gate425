@@ -42,7 +42,11 @@ final class GitHubAppImportModel: ObservableObject {
 
     var trimmedAppID: String { appID.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var canSubmit: Bool { !isImporting && !trimmedAppID.isEmpty && keyFile != nil }
+    /// The App needs a name of the owner's, so it can be told apart from another Mac's.
+    var canSubmit: Bool {
+        !isImporting && !trimmedAppID.isEmpty && keyFile != nil
+            && !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     /// Remembers the chosen file. Does not read it and does not import.
     func pickKey(_ url: URL) {

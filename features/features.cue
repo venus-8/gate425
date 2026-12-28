@@ -28,7 +28,7 @@ features: [...#Feature] & [
 	{
 		id:          "github"
 		name:        "GitHub Apps"
-		description: "Выпускает токен установки GitHub App с указанными репозиториями и правами. Для повышенных прав, например записи в workflows, запрашивает отдельное одобрение. Срок grant window для github_token и --ttl-seconds задаётся в секундах. Команды CLI github-token и git-credential (git credential helper) есть только в сборке с флагом GATE425_CLI_COMMANDS."
+		description: "Выпускает токен установки GitHub App с указанными репозиториями и правами. По умолчанию использует кеш, только если до истечения токена больше 45 минут. В MCP github_token параметр min_remaining_minutes задаёт свой минимум от 1 до 59 минут включительно. Поле cached показывает, выдан ли токен из кеша. Срок гранта задаётся отдельно в секундах через ttl_seconds или --ttl-seconds. Для повышенных прав, например записи в workflows, требуется отдельное одобрение. Команды CLI github-token и git-credential (git credential helper) есть только в сборке с флагом GATE425_CLI_COMMANDS."
 		entryPoints: ["github_token", "repositories", "gate425 github-token", "gate425 git-credential"]
 		checks: [
 			{kind: "automated", target: "Gate425Tests/GitHubProviderTests", expect: "Установка ищется у пользователя, затем у организации; выпуск токена передаёт заданные репозитории и права; токен переиспользуется из кеша, отзывается при завершении гранта и не попадает в описания объектов."},
@@ -36,6 +36,7 @@ features: [...#Feature] & [
 			{kind: "automated", target: "Gate425Tests/GitHubAppCheckTests", expect: "Проверка App выпускает тестовый токен и отзывает его; чужой App ID, отсутствие установок и ошибка выпуска дают неуспешный отчёт."},
 			{kind: "automated", target: "Gate425Tests/GitHubAppCheckStoreTests", expect: "Отчёт проверки сохраняется и отбрасывается при смене ключа или App ID; токенов в нём нет."},
 			{kind: "automated", target: "Gate425Tests/GitHubAppImportModelTests", expect: "Выбор файла ключа ничего не импортирует; импорт идёт один раз по подтверждению, при ошибке форма сохраняется."},
+			{kind: "automated", target: "Gate425Tests/PasswordApprovalTests", expect: "На Mac без биометрии App и все прочие источники (Infisical, Kubernetes, AWS/R2, KV) добавляются и одобряются паролем только при включённой настройке Allow password approval; выключенная настройка отклоняет их; одобрение паролем никогда не открывает секрет под Touch ID."},
 			{kind: "automated", target: "Gate425Tests/GitHubAppAvatarTests", expect: "Аватар App запрашивается только по числовому App ID и сохраняется локально."},
 			{kind: "automated", target: "Gate425Tests/BrokerTests", match: "^(github|hasLiveGitHub|endGitHub|pendingGitHub|repositories|namedApp|unknownApp|appNotInstalled|appById|appIDAndAlias|ambiguousApp|reposList|ownerWideRequest|statusListsAutomatic)", expect: "Брокер выбирает нужный App без подмены другим; repositories отвечает только по живому гранту и без токена."},
 			{kind: "automated", target: "Gate425Tests/CLIProtocolTests", match: "^(credential|githubToken)", expect: "Команды github-token и git credential разбирают аргументы и атрибуты; неподдерживаемые запросы отклоняются."},
@@ -53,7 +54,7 @@ features: [...#Feature] & [
 			{kind: "automated", target: "Gate425Tests/InfisicalIdentityImporterTests", expect: "Неверный ввод отклоняется до Touch ID; отмена ничего не сохраняет; замена завершает гранты."},
 			{kind: "automated", target: "Gate425Tests/InfisicalSecretsArgumentsTests", expect: "Запрос секретов разбирается строго; отсутствующие значения дают ошибку без значений; export для shell квотируется."},
 			{kind: "automated", target: "Gate425Tests/InfisicalSecretsBrokerTests", expect: "Секреты выдаются все или ни одного; ограниченная identity проверяет каждое расположение и не отдаёт токен наружу."},
-			{kind: "automated", target: "Gate425Tests/InfisicalSettingsRenderTests", expect: "Список identity и пустое состояние: рисуется в картинку без ошибки (с эталоном она не сравнивается)."},
+			{kind: "automated", target: "Gate425Tests/InfisicalSettingsRenderTests", expect: "Изображения листа Add Source для Infisical в обеих темах содержат видимые элементы; контраст текста отключённой кнопки не ниже 3:1."},
 			{kind: "automated", target: "Gate425Tests/BrokerTests", match: "^(infisical|tamperedInfisical|catalogListsInfisical|statusListsInfisical)", expect: "Грант отдельный на каждую identity и не смешан с GitHub; удалённая или подменённая запись не выдаёт токен."},
 		]
 	},
@@ -71,7 +72,7 @@ features: [...#Feature] & [
 			{kind: "automated", target: "Gate425Tests/KubernetesIdentityTests", expect: "Ключи RSA и EC из PEM читаются; доверие привязано к импортированному CA."},
 			{kind: "automated", target: "Gate425Tests/KubernetesHostTests", expect: "Адрес кластера принимается только по HTTPS, без логина и query."},
 			{kind: "automated", target: "Gate425Tests/KubernetesStoreTests", expect: "Запись кластера читается обратно, ключи и токены не попадают в описания."},
-			{kind: "automated", target: "Gate425Tests/KubernetesSettingsRenderTests", expect: "Окна кластеров: рисуется в картинку без ошибки (с эталоном она не сравнивается); черновик kubeconfig не показывает исходный текст."},
+			{kind: "automated", target: "Gate425Tests/KubernetesSettingsRenderTests", expect: "Лист Add Source для Kubernetes рисуется в состояниях обнаружения и проверки ServiceAccount; черновик kubeconfig не показывает исходный текст."},
 			{kind: "automated", target: "Gate425Tests/BrokerTests", match: "^(kubernetes|tamperedKubernetes|catalogListsKubernetes|statusListsKubernetes|brokerRejectsExpiredKubernetes)", expect: "Грант отдельный на каждый кластер; изменённая запись или конец гранта во время выпуска отменяют выдачу."},
 			{kind: "manual", expect: "На согласованном кластере выданный kubeconfig открывает ресурсы в пределах RBAC этого ServiceAccount."},
 		]
@@ -119,10 +120,10 @@ features: [...#Feature] & [
 	{
 		id:          "backup"
 		name:        "Резервная копия ключей"
-		description: "Владелец выгружает ключи всех источников в один зашифрованный файл под Touch ID и восстанавливает их на этом или другом Mac по ключу восстановления, показанному один раз. Только из интерфейса: команд CLI и инструментов MCP нет."
-		entryPoints: ["Settings → Sources → Export backup…", "Settings → Sources → Restore from backup…"]
+		description: "На вкладке Backup владелец выгружает источники, защищённые Touch ID, с ключами, отметками риска и связанными метками в один зашифрованный файл. После записи файла вкладка показывает время и копирует полный SHA-256 по нажатию на сокращённую сумму. Восстановление по разовому ключу сохраняет существующие источники. В режиме Relay обе операции недоступны."
+		entryPoints: ["Settings → Backup → Export Backup…", "Settings → Backup → Restore from Backup…"]
 		checks: [
-			{kind: "automated", target: "Gate425Tests/BackupServiceTests", expect: "Выгрузка читает всё под одним Touch ID; восстановление в пустое хранилище даёт те же записи и секреты; неверный ключ и изменённый файл не меняют ничего; существующее не перезаписывается; сбой посередине перечисляет восстановленное и нет; секретов и ключа восстановления в файле нет."},
+			{kind: "automated", target: "Gate425Tests/BackupServiceTests", expect: "Выгрузка читает всё под одним Touch ID; восстановление в пустое хранилище даёт те же записи и секреты; неверный ключ и изменённый файл не меняют ничего; существующее не перезаписывается; сбой посередине перечисляет восстановленное и нет; в файле нет открытых секретов и ключа восстановления; дата и контрольная сумма сохранённой выгрузки читаются из настроек."},
 			{kind: "automated", target: "Gate425Tests/RecoveryKeyTests", expect: "Ключ восстановления читается без учёта регистра, пробелов и дефисов; опечатка отличается от чужого ключа; копия в буфере помечена скрытой и очищается."},
 			{kind: "automated", target: "Gate425UITests/BackupUITests", expect: "Из настроек: выгрузка, сохранение файла, удаление источника, восстановление из файла по ключу; значение источника на месте."},
 			{kind: "manual", expect: "На подписанной сборке: один лист Touch ID на выгрузку и один на восстановление, файл сохраняется и открывается через системные панели, восстановленный источник выдаёт доступ."},
@@ -131,12 +132,12 @@ features: [...#Feature] & [
 	{
 		id:          "source-groups"
 		name:        "Группы источников"
-		description: "Разрешает при одобрении запроса также выдать отдельные гранты для настроенных источников той же группы и уровня риска."
-		entryPoints: ["Settings → Sources → Source labels"]
+		description: "На вкладке Labels владелец создаёт, изменяет и удаляет метки, выбирает их участников и задаёт предел размера группы. Метки для Kubernetes, Infisical, AWS и KV доступны и при выключенной выдаче групповых грантов. При включённой выдаче одно одобрение даёт отдельные гранты источникам общей метки того же уровня риска."
+		entryPoints: ["Settings → Labels"]
 		checks: [
-			{kind: "automated", target: "Gate425Tests/SourceGroupSettingsTests", expect: "Настройки групп ограничивают размер (не меньше уже сохранённой группы) и не смешивают источники разных уровней риска."},
+			{kind: "automated", target: "Gate425Tests/SourceGroupSettingsTests", expect: "Предел размера группы сохраняется по завершении ввода; причины недоступности совпадают с проверкой выдачи; возврат уровня риска восстанавливает выбор метки."},
 			{kind: "automated", target: "Gate425Tests/KVEnvBrokerTests", match: "[Gg]roup", expect: "Одно одобрение выдаёт отдельные гранты источникам группы; ошибка одного не оставляет частичных грантов."},
-			{kind: "automated", target: "Gate425UITests/HighRiskSourceUITests", match: "SourceGroups|ManageSheet", expect: "Флажок групп открывает Manage… и счётчик размера; в окне Manage… источник отмечается мышью, а сохранённая метка видна в списке."},
+			{kind: "automated", target: "Gate425UITests/HighRiskSourceUITests", match: "SourceGroups|ManageSheet", expect: "На вкладке Labels меняется предел размера группы; участник назначается при правке метки, а сохранённая метка видна в списке."},
 		]
 	},
 	{
@@ -145,10 +146,11 @@ features: [...#Feature] & [
 		description: "Запрашивает Touch ID на этом Mac. Показывает ожидающие и действующие гранты и позволяет завершить доступ."
 		entryPoints: ["Gate425", "status", "gate425 status", "Settings → Grants"]
 		checks: [
+			{kind: "automated", target: "Gate425Tests/GrantsTTLSettingsRenderTests", expect: "Подписи на вкладке Grants отражают фактические границы политики и сроки по умолчанию с группировкой цифр по локали."},
 			{kind: "automated", target: "Gate425Tests/ApprovalWaitTests", expect: "Ожидание одобрения по умолчанию 180 с (выбор 60–600 с); клиент ждёт дольше самого долгого одобрения."},
 			{kind: "automated", target: "Gate425Tests/ApprovalStartGateTests", expect: "Ожидание начинается только по разрешению своего запроса; отмена снимает его сразу."},
-			{kind: "automated", target: "Gate425Tests/BroadGrantTests", expect: "Широкий доступ (все репозитории, admin, права сверх обычных) распознаётся с причиной и тяжестью; тяжёлый требует отметки перед Allow."},
-			{kind: "automated", target: "Gate425Tests/AuthorizationRequestPanelRenderTests", expect: "Варианты окна одобрения: рисуется в картинку без ошибки (с эталоном она не сравнивается)."},
+			{kind: "automated", target: "Gate425Tests/BroadGrantTests", expect: "Широкий доступ (admin, права сверх обычных) распознаётся с причиной и тяжестью; тяжёлый требует отметки перед Allow."},
+			{kind: "automated", target: "Gate425Tests/AuthorizationRequestPanelRenderTests", expect: "Рисует варианты окна одобрения, в том числе запросы на 1, 6, 12 и 60 KV-ключей при ограниченном размере окна."},
 			{kind: "automated", target: "Gate425Tests/GateOnlyAuthorizerTests", expect: "Тестовая подмена Touch ID выключена без своего флага запуска."},
 			{kind: "automated", target: "Gate425Tests/BrokerTests", match: "^(ownerDeny(Issues|Cancels|Unknown|After|Denies)|denyIssues|noAnswer|unavailableIs)", expect: "Отказ и таймаут не выдают грант; Deny в приложении отклоняет всех, кто ждёт это одобрение."},
 			{kind: "automated", target: "Gate425Tests/BrokerTests", match: "^(ttlRange|grantLifetime|brokerUsesExact|explicitSeconds|elevationLifetime|catalogTTL|catalogRereads|catalogPreserves|aLiveLoginExtends|aLongerLogin|grantExtensionLog|anExpiredGrant|expiredGrants)", expect: "Срок гранта берётся из настроек и ограничен политикой; живой грант продлевается большим ttl без нового одобрения, истёкший спрашивает заново."},
@@ -181,6 +183,16 @@ features: [...#Feature] & [
 			{kind: "automated", target: "Gate425Tests/AwsRelayHandlerTests", expect: "Пересылка aws_credential возвращает ответ gate."},
 			{kind: "automated", target: "Gate425Tests/RelayMainWindowRenderTests", expect: "Состояния главного окна в режиме Relay: рисуется в картинку без ошибки (с эталоном она не сравнивается)."},
 			{kind: "manual", expect: "Выполнить один локальный и один relay-запрос на связке relay-Mac и gate-Mac, затем отключить gate и проверить состояние соединения."},
+		]
+	},
+	{
+		id:          "relay-mixed"
+		name:        "Смешанный режим: пересылка и свои источники"
+		description: "Этот Mac пересылает запросы на gate-Mac, но запрос с именем добавленного здесь источника обслуживает сам: окно одобрения и грант остаются здесь. catalog и status дополняют ответ gate локальными источниками и грантами, в том числе когда gate недоступен."
+		entryPoints: ["Settings → Gate & Relays → Use gate on another Mac, plus sources on this Mac"]
+		checks: [
+			{kind: "automated", target: "Gate425Tests/MixedRequestHandlerTests", expect: "Локально идут только запросы с именем своей записи (GitHub App, Infisical, Kubernetes, AWS/R2, KV); catalog и status объединяются и отвечают без gate; выход из режима завершает локальные гранты."},
+			{kind: "manual", expect: "В смешанном режиме добавить GitHub App, получить по его имени токен при выключенном gate-Mac, затем переключить режим и проверить, что грант завершён."},
 		]
 	},
 	{
@@ -251,10 +263,10 @@ features: [...#Feature] & [
 	{
 		id:          "main-window"
 		name:        "Источники и главное окно"
-		description: "В Sources ищет по имени, UID, хосту и имени ключа. В главном окне показывает гранты с фильтрами, сохранённые аватарки GitHub App и запросы; в обычной сборке также подключённые relay Mac."
-		entryPoints: ["Settings → Sources", "Open Gate425"]
+		description: "Вкладка Sources ищет по имени, UID, метке, хосту и имени ключа. Единый лист Add Source переключается между пятью видами источников, а редактирование открывает лист конкретного вида. Щелчок по имени источника, UID или имени ключа KV копирует точное значение. В главном окне видны гранты с фильтрами, сохранённые аватарки GitHub App, запросы и подключённые relay Mac."
+		entryPoints: ["Settings → Sources", "Settings → Sources → Add Source…", "Open Gate425"]
 		checks: [
-			{kind: "automated", target: "Gate425Tests/SourcesSearchTests", expect: "Текстовый поиск работает одновременно с фильтром провайдера."},
+			{kind: "automated", target: "Gate425Tests/SourcesSearchTests", expect: "Поиск работает вместе с фильтром вида источника; имена и UID копируются без подписей, несколько имён KV-ключей можно скопировать через пробел."},
 			{kind: "automated", target: "Gate425Tests/GrantsWindowRenderTests", expect: "Аватар соответствует ID выдавшего грант GitHub App; главное окно рисуется в картинку."},
 			{kind: "automated", target: "Gate425Tests/GrantDetailViewRenderTests", expect: "Карточка гранта: рисуется в картинку без ошибки (с эталоном она не сравнивается)."},
 			{kind: "automated", target: "Gate425Tests/GrantsModelAttentionTests", expect: "Внимание привлекается один раз на каждый новый запрос."},
@@ -278,7 +290,7 @@ features: [...#Feature] & [
 	{
 		id:          "history"
 		name:        "История запросов"
-		description: "Записывает результат запроса, источник, клиента и заявленную причину в локальную историю. Главное окно показывает запросы текущего запуска."
+		description: "Записывает результат запроса, источник, клиента и заявленную причину в локальную историю. Главное окно показывает запросы текущего запуска. В деталях запроса можно скопировать имя источника или владельца, когда они известны."
 		entryPoints: ["Recent Requests", "History"]
 		checks: [
 			{kind: "automated", target: "Gate425Tests/HistoryStoreTests", expect: "Записи сохраняются и удаляются по сроку хранения; старые файлы базы мигрируют; сбой базы не ломает выдачу."},
@@ -290,14 +302,15 @@ features: [...#Feature] & [
 	{
 		id:          "app-ui"
 		name:        "Оболочка приложения"
-		description: "Заголовок окна, значок в Dock, вкладки настроек, вкладка About со ссылкой на репозиторий с исходным кодом, версия и общие подписи интерфейса."
+		description: "Заголовок окна, значок в Dock и семь вкладок настроек. About показывает версию, сборку, способ защиты ключей, предел политики и ссылку на репозиторий. Щелчок копирует показанную версию или строку сборки."
 		entryPoints: ["Settings → Gate & Relays → Show in Dock", "Settings → About"]
 		checks: [
+			{kind: "automated", target: "Gate425UITests/SettingsScreensUITests", expect: "Вкладки и листы настроек, копирование и метки проверяются через интерфейс; снимки сохраняются в двух темах."},
 			{kind: "automated", target: "Gate425Tests/UIFormattingTests", expect: "Сроки, scope, коды сопряжения и тексты ошибок форматируются по заданным образцам."},
 			{kind: "automated", target: "Gate425Tests/TitleBarDoubleClickTests", expect: "Системная настройка двойного клика переводится в свернуть, увеличить или ничего."},
 			{kind: "automated", target: "Gate425UITests/TitleBarDoubleClickUITests", expect: "Двойной клик по заголовку следует системной настройке; кнопки окна остаются доступны."},
-			{kind: "automated", target: "Gate425Tests/MenuBarSettingsRenderTests", expect: "Панели настроек: рисуется в картинку без ошибки (с эталоном она не сравнивается)."},
-			{kind: "automated", target: "Gate425Tests/AboutSettingsTests", expect: "Вкладка About открывается по сохранённому значению; ссылка ведёт на https://github.com/venus-8/gate425; панель рисуется в картинку в светлой и тёмной теме без ошибки (с эталоном она не сравнивается)."},
+			{kind: "automated", target: "Gate425Tests/MenuBarSettingsRenderTests", expect: "Изображения панелей настроек в светлой и тёмной темах содержат видимые элементы."},
+			{kind: "automated", target: "Gate425Tests/AboutSettingsTests", expect: "Вкладка About открывается по сохранённому значению; ссылка ведёт на https://github.com/venus-8/gate425; изображения панели в светлой и тёмной темах содержат видимые элементы."},
 			{kind: "automated", target: "Gate425Tests/ShowInDockSettingTests", expect: "Show in Dock по умолчанию выключен и сохраняется."},
 			{kind: "automated", target: "Gate425Tests/VersionLineTests", expect: "Строка версии собирается из номера, сборки и ревизии."},
 			{kind: "automated", target: "Gate425Tests/VersionClipboardTests", expect: "Копирование версии пишет точную строку в буфер обмена."},

@@ -19,6 +19,18 @@ struct KVSourceImporter {
     var now: () -> Date = Date.init
     /// New record ids; a test injects colliding ones.
     var makeID: () -> UUID = UUID.init
+    /// The "Allow password approval" switch, read only when biometry is unavailable.
+    var passwordApproval: () -> Bool = { false }
+    /// The password sheet; `nil` when cancelled or failed.
+    var confirmWithPassword: () async -> VaultAuthorization? = { nil }
+
+    private var confirmation: SettingsConfirmation {
+        SettingsConfirmation(
+            protection: ApprovalProtection(biometry: biometryAvailable(), passwordApproval: passwordApproval()),
+            confirmWithBiometry: confirmWithBiometry,
+            confirmWithPassword: confirmWithPassword
+        )
+    }
 
     static var confirmationTitle: String {
         String(localized: "Seal KV secrets into gate425")
@@ -41,10 +53,9 @@ struct KVSourceImporter {
         let credential = try KVCredential(pairs: fields)
         guard !sourceStore.isNameTaken(normalizedName) else { throw KVSourceError.nameInUse }
 
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-        // Store writes its own ACL; the evaluated context is confirmation only.
-        authorization.invalidate()
+        // Store writes its own ACL; the evaluated context confirms, and reads a password item back.
+        let (mode, authorization) = try await confirmation.forImport(replacing: nil)
+        defer { authorization.invalidate() }
 
         // The list may have changed while the sheet was up; check again against the current one.
         let list = sourceStore.sources()
@@ -63,9 +74,16 @@ struct KVSourceImporter {
             keyNames: credential.keyNames,
             keychainAccount: KVSourceRecord.keychainAccount(for: id),
             createdAt: timestamp,
-            updatedAt: timestamp
+            updatedAt: timestamp,
+            atRestMode: mode
         )
-        try secretSource.store(credential, for: record, authorization: nil)
+        try confirmation.storeNew(mode) {
+            try secretSource.store(credential, for: record, authorization: nil)
+        } readBack: {
+            _ = try secretSource.load(for: record, authorization: authorization)
+        } remove: {
+            try secretSource.remove(for: record)
+        }
         sourceStore.upsert(record)
         return record
     }
@@ -79,10 +97,11 @@ struct KVSourceImporter {
         fields: [(key: String, value: String)]
     ) async throws -> KVSourceRecord {
         let credential = try KVCredential(pairs: fields)
-        guard sourceStore.sources().contains(where: { $0.id == id }) else { throw VaultError.notConfigured }
+        guard let existing = sourceStore.sources().first(where: { $0.id == id }) else {
+            throw VaultError.notConfigured
+        }
 
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(existing.atRestMode)
         defer { authorization.invalidate() }
 
         // Re-read: the source may have been removed while the sheet was up.
@@ -136,8 +155,7 @@ struct KVSourceImporter {
         guard let record = sourceStore.sources().first(where: { $0.id == id }) else {
             throw VaultError.notConfigured
         }
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(record.atRestMode)
         do {
             let credential = try secretSource.load(for: record, authorization: authorization)
             return KVEditSession(
@@ -177,14 +195,12 @@ struct KVSourceImporter {
         let normalizedName = try KVSourceRecord.normalizedName(name)
         let newCredential = try fields.map { try KVCredential(pairs: $0) }
         let changed = newCredential.flatMap { $0 == session?.credential ? nil : $0 }
-        _ = try currentRecord(id: id, nameToUse: normalizedName)
+        let existing = try currentRecord(id: id, nameToUse: normalizedName)
 
         var fresh: VaultAuthorization?
         defer { fresh?.invalidate() }
-        if changed != nil, !isUsable(session, for: id) {
-            guard biometryAvailable() else { throw VaultError.noBiometry }
-            guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
-            fresh = authorization
+        if changed != nil, !isUsable(session, for: existing) {
+            fresh = try await confirmation.forItem(existing.atRestMode)
         }
 
         // The list may have changed while a prompt or the sheet was up.
@@ -207,8 +223,10 @@ struct KVSourceImporter {
         return record
     }
 
-    private func isUsable(_ session: KVEditSession?, for id: KVSourceRecord.ID) -> Bool {
-        guard let session, session.recordID == id, !session.authorization.isInvalidated else { return false }
+    private func isUsable(_ session: KVEditSession?, for record: KVSourceRecord) -> Bool {
+        guard let session, session.recordID == record.id, !session.authorization.isInvalidated,
+              confirmation.protection.opens(record.atRestMode, with: session.authorization.factor)
+        else { return false }
         return now().timeIntervalSince(session.openedAt) <= Self.editSessionLifetime
     }
 

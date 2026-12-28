@@ -141,8 +141,8 @@ struct GitHubAPIClient: Sendable {
         }
     }
 
-    /// Soft cap for `GET /installation/repositories` under a live grant. Past this the
-    /// reply sets `truncated: true` and stops paging.
+    /// Soft cap for `GET /installation/repositories` under a live grant. Paging stops here, and
+    /// the reply sets `truncated: true` when GitHub's `total_count` is above it.
     static let installationRepositoriesCap = 1000
     /// GitHub's max `per_page` for that endpoint.
     static let installationRepositoriesPageSize = 100
@@ -157,6 +157,7 @@ struct GitHubAPIClient: Sendable {
         let cap = max(0, limit)
         guard cap > 0 else { return ([], false) }
         var names: [String] = []
+        var total: Int?
         var page = 1
         while names.count < cap {
             let remaining = cap - names.count
@@ -179,19 +180,20 @@ struct GitHubAPIClient: Sendable {
                     message: githubMessage(response.data)
                 )
             }
-            let pageNames = try parseInstallationRepositoryNames(response.data)
+            let (pageNames, pageTotal) = try parseInstallationRepositoryPage(response.data)
+            total = pageTotal ?? total
             names.append(contentsOf: pageNames)
             if pageNames.count < perPage {
                 return (names, false)
             }
             page += 1
         }
-        // A full page at the cap means there may be more; one more probe would spend another
-        // round-trip. Treat reaching the hard cap as truncated.
-        return (Array(names.prefix(cap)), true)
+        // A full page at the cap is not evidence of more; `total_count` is. A reply without it
+        // counts as truncated.
+        return (Array(names.prefix(cap)), total.map { $0 > cap } ?? true)
     }
 
-    private func parseInstallationRepositoryNames(_ data: Data) throws -> [String] {
+    private func parseInstallationRepositoryPage(_ data: Data) throws -> (names: [String], total: Int?) {
         let root: Any
         if data.isEmpty {
             root = [String: Any]()
@@ -204,10 +206,11 @@ struct GitHubAPIClient: Sendable {
         guard let repos = object["repositories"] as? [[String: Any]] else {
             throw GitHubProviderError.malformedResponse("installation/repositories missing repositories")
         }
-        return repos.compactMap { item in
+        let names = repos.compactMap { item -> String? in
             guard let name = item["name"] as? String, !name.isEmpty else { return nil }
             return name
         }
+        return (names, object["total_count"] as? Int)
     }
 
     // MARK: - HTTP

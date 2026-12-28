@@ -10,6 +10,44 @@ import Testing
 /// Light theme only.
 @MainActor
 struct AuthorizationRequestPanelRenderTests {
+    @Test(arguments: [1, 6, 12, 60])
+    func rendersKVKeyCountsAtMinimumPanelSize(count: Int) throws {
+        let started = Date()
+        let names = ["ACCESS_TOKEN", "API_ENDPOINT", "BUILD_REGION", "CLIENT_ID", "DATA_BUCKET", "SESSION_NAME"]
+        let keys = (0..<count).map { "\(names[$0 % names.count])_\($0 + 1)" }
+        let storageID = UUID()
+        let batchMembers = count == 60
+            ? [AuthorizationBatchMember(subject: .r2(profileID: storageID), sourceID: storageID, label: "Build storage", highRisk: true)]
+            : []
+        let item = PendingAuthorizationSummary(
+            request: AuthorizationRequest(
+                id: UUID(), clientProduct: "claude", clientName: "Claude Code", processChain: "claude",
+                agentPID: 1, owner: "Build environment", repositories: [], permissions: [:], ttlHours: 1,
+                unverifiedReason: "Read the environment for the staging build.",
+                subject: .kv(sourceID: UUID()), kvUID: "kv_7f3a9c", kvRequestedKeys: keys,
+                highRiskSource: count == 60, batchMembers: batchMembers
+            ),
+            startedAt: started, deadline: started.addingTimeInterval(180), waiters: 1
+        )
+        let size = CGSize(width: Theme.Layout.approvalWindowMinWidth, height: Theme.Layout.approvalWindowMinHeight)
+        let view = AuthorizationRequestPanel(item: item, biometryAvailable: true, onAllow: {}, onDeny: {})
+            .environment(\.colorScheme, .light)
+            .frame(width: size.width, height: size.height)
+            .background(Theme.Colors.surface)
+        let host = NSHostingView(rootView: view)
+        host.frame.size = size
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("gate425-approval-kv-keys", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("keys-\(count).png")
+        try png.write(to: url)
+        print("gate425-approval-kv-keys png: \(url.path)")
+    }
+
     private var sampleAvatar: Data? {
         ImageRenderer(content: Image(systemName: "bolt.shield.fill")
             .font(Theme.Typography.headlineMD)

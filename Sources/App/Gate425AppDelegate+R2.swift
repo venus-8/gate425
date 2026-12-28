@@ -32,6 +32,10 @@ extension Gate425AppDelegate {
                 if let replacing {
                     await broker.endGrants(forR2Profile: replacing)
                 }
+            },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: R2ProfileImporter.confirmationTitle, factor: .password)
             }
         )
         return try await importer.importProfile(
@@ -94,6 +98,10 @@ extension Gate425AppDelegate {
             },
             endProfileGrants: {
                 if let profileID { await broker.endGrants(forR2Profile: profileID) }
+            },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: confirmationReason, factor: .password)
             }
         )
     }
@@ -108,7 +116,11 @@ extension Gate425AppDelegate {
             confirmWithBiometry: {
                 await Self.confirmImportWithTouchID(reason: R2ProfileImporter.renameConfirmationTitle)
             },
-            endProfileGrants: {}
+            endProfileGrants: {},
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: R2ProfileImporter.renameConfirmationTitle, factor: .password)
+            }
         )
         return try await importer.renameProfile(id: id, alias: alias)
     }

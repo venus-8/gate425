@@ -215,10 +215,10 @@ enum Gate425MCPTools {
             ),
             tool(
                 "github_token",
-                "Returns a GitHub App installation token. File delivery: GH_TOKEN=\"$(cat <token_file>)\" gh …",
+                "GitHub App token. Reuse by default with >45 min left. cached=true on reuse. GH_TOKEN=\"$(cat <token_file>)\" gh …",
                 properties: [
                     "owner": stringProperty("GitHub user or org."),
-                    "repo": stringProperty("Bare name; not with repos. Neither: all repos (elevated)."),
+                    "repo": stringProperty("Bare name; not with repos. Neither: all repos of the installation."),
                     "repos": [
                         "type": "array",
                         "items": ["type": "string"],
@@ -233,6 +233,12 @@ enum Gate425MCPTools {
                     ],
                     "preset": stringProperty("read_repo|open_pr|manage_issues. This or permissions."),
                     "ttl_seconds": integerProperty("Grant lifetime."),
+                    "min_remaining_minutes": [
+                        "type": "integer",
+                        "minimum": GitHubTokenArguments.minRemainingMinutesRange.lowerBound,
+                        "maximum": GitHubTokenArguments.minRemainingMinutesRange.upperBound,
+                        "description": "Require at least this many minutes until token expiry (1-59). The grant may end sooner (ttl_seconds).",
+                    ],
                     "app": stringProperty("App id or catalog alias."),
                     "delivery": stringProperty(
                         "inline|file. file: git -c include.path=<git_config_file> … or curl -H @<curl_header_file> …"

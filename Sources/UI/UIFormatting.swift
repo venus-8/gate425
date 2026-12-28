@@ -11,6 +11,44 @@ enum UIFormatting {
         return String(localized: "\(String(seconds)) s")
     }
 
+    /// `vaultErrorSentence` for an import confirmed with `factor`.
+    static func vaultErrorSentence(_ error: Error, factor: VaultAtRestMode) -> String {
+        if factor == .password, error as? VaultError == .authorizationRequired {
+            return String(localized: "Password authorization failed.")
+        }
+        return vaultErrorSentence(error)
+    }
+
+    /// A refused confirmation around a password item, in the password's words; `nil` for every
+    /// other error, which keeps its own sentence.
+    static func passwordSentence(_ error: Error) -> String? {
+        switch error as? VaultError {
+        case .noBiometry:
+            String(localized: "Password approval is off: turn on Allow password approval in Sources.")
+        case .cancelled:
+            String(localized: "Password approval was cancelled.")
+        case .authorizationRequired:
+            String(localized: "Password authorization failed.")
+        default:
+            nil
+        }
+    }
+
+    /// `otherwise`'s sentence, or the password's where the item asks for the password.
+    static func sentence(_ error: Error, usesPassword: Bool, otherwise: (Error) -> String) -> String {
+        (usesPassword ? passwordSentence(error) : nil) ?? otherwise(error)
+    }
+
+    /// The seal notice of every source kind but GitHub on a Mac without Touch ID.
+    static var passwordSealNotice: String {
+        String(localized: "This Mac has no Touch ID: your Mac password will approve every use of this source. Anyone who knows the password can approve. Backups leave it out.")
+    }
+
+    /// Sources list subtitle with the mode named for a password source.
+    static func sourceSubtitle(_ base: String, mode: VaultAtRestMode) -> String {
+        mode == .password ? "\(base) · \(atRestModeLabel(mode))" : base
+    }
+
     /// Owner-facing sentence for a vault / import failure. Never includes key bytes.
     static func vaultErrorSentence(_ error: Error) -> String {
         switch error {
@@ -148,14 +186,9 @@ enum UIFormatting {
         String(localized: "a temporary AWS credential")
     }
 
-    /// KV login sheet: what the grant covers once approved.
-    static func loginApprovingTitleKV(ttlSeconds: Int) -> String {
-        String(localized: "Approving opens a \(String(ttlSeconds)) s login for this KV source")
-    }
-
     /// KV sheet "Keys" row: the requested env var names, comma separated. Names are data.
     static func kvRequestedKeysLine(_ keys: [String]) -> String {
-        keys.joined(separator: ", ")
+        keys.isEmpty ? String(localized: "No keys requested") : keys.joined(separator: ", ")
     }
 
     /// Grant row / detail: KV login window line.
@@ -265,6 +298,7 @@ enum UIFormatting {
         let leg: String
         switch via {
         case .touchID: leg = String(localized: "Touch ID")
+        case .password: leg = String(localized: "Password")
         }
         let hour = calendar.component(.hour, from: issuedAt)
         let minute = calendar.component(.minute, from: issuedAt)
@@ -470,6 +504,7 @@ enum UIFormatting {
     static func atRestModeLabel(_ mode: VaultAtRestMode) -> String {
         switch mode {
         case .biometric: return String(localized: "Touch ID")
+        case .password: return String(localized: "Password")
         }
     }
 
@@ -483,29 +518,12 @@ enum UIFormatting {
         return String(localized: "Imported \(record.displayName). \(meta)")
     }
 
-    /// Sheet title and grant row for an Infisical identity: "Infisical · <display name>".
-    static func infisicalIdentityLabel(_ displayName: String) -> String {
-        "Infisical · \(displayName)"
-    }
-
-    /// Grant detail / sheet title for a Kubernetes cluster: "Kubernetes · <alias>".
-    static func kubernetesClusterLabel(_ alias: String) -> String {
-        "Kubernetes · \(alias)"
-    }
-
-    /// Grant detail / sheet title for an AWS profile: "AWS · <alias>".
-    static func r2ProfileLabel(_ alias: String) -> String {
-        "AWS · \(alias)"
-    }
-
-    /// Grant detail headline for a KV grant; `name` is the source name.
-    static func kvGrantLabel(_ name: String) -> String {
-        "KV · \(name)"
-    }
-
     /// Sources list subtitle for a GitHub App: App ID and optional key bits.
     static func githubSourceSubtitle(app: GitHubAppRecord, checkedAt: Date?) -> String {
         var parts: [String] = [String(localized: "App ID \(app.appID)")]
+        if app.atRestMode == .password {
+            parts.append(atRestModeLabel(app.atRestMode))
+        }
         if let bits = app.keyBits {
             parts.append(String(localized: "RSA \(String(bits))"))
         }
@@ -525,12 +543,6 @@ enum UIFormatting {
     /// Scope line on an Infisical login sheet and grant detail. One catalog key.
     static func infisicalFullAccessScope() -> String {
         String(localized: "Full access of this machine identity")
-    }
-
-    /// Settings › Infisical: import date under the host.
-    static func infisicalImportedLine(at date: Date) -> String {
-        let importedText = date.formatted(date: .abbreviated, time: .omitted)
-        return String(localized: "Imported \(importedText)")
     }
 
     /// One-line status after a successful Infisical identity import.
@@ -620,11 +632,6 @@ enum UIFormatting {
         String(localized: "End \(clientName) · \(owner) — \(remaining)")
     }
 
-    /// Grants Settings policy caption, with all displayed lifetime values in seconds.
-    static func grantTTLPolicyCaption(policyCeilingSeconds: Int, defaultSeconds: Int) -> String {
-        String(localized: "Policy ceiling \(String(policyCeilingSeconds)) s; default request TTL \(String(defaultSeconds)) s clamped to this range.")
-    }
-
     /// Remote Macs row caption: "Paired Dec 3, 2026".
     static func remoteMacPairedDateLine(_ pairedAt: Date) -> String {
         let date = pairedAt.formatted(date: .abbreviated, time: .omitted)
@@ -664,58 +671,6 @@ enum UIFormatting {
     /// Sealed Keys section title: "Sealed Keys (3)".
     static func sealedKeysHeader(count: Int) -> String {
         String(localized: "Sealed Keys (\(String(count)))")
-    }
-
-    /// Relative check clock for Settings: "today, 14:32" same calendar day, else "Nov 30, 18:05".
-    /// Pass a fixed `calendar`, `timeZone` via that calendar, and `en_US` locale in tests.
-    static func checkedWhenText(
-        at date: Date,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        locale: Locale = Locale(identifier: "en_US")
-    ) -> String {
-        let time = Self.checkedClockFormatter(calendar: calendar, locale: locale).string(from: date)
-        if calendar.isDate(date, inSameDayAs: now) {
-            return String(localized: "today, \(time)")
-        }
-        let day = Self.checkedDayFormatter(calendar: calendar, locale: locale).string(from: date)
-        // Day and clock already come from locale-aware DateFormatters; join is punctuation only.
-        return "\(day), \(time)"
-    }
-
-    /// Check report caption: "Checked today, 14:32 · No token values shown".
-    /// NBSP inside each `·` segment so "Checked <when>" stays on one line.
-    static func checkedReportCaption(
-        at date: Date,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        locale: Locale = Locale(identifier: "en_US")
-    ) -> String {
-        [
-            asUnbreakableSegment(
-                String(localized: "Checked \(checkedWhenText(at: date, now: now, calendar: calendar, locale: locale))")
-            ),
-            asUnbreakableSegment(String(localized: "No token values shown")),
-        ].joined(separator: " · ")
-    }
-
-    /// Key metadata line with optional " · Checked …" suffix when a stored check exists.
-    static func keyMetadataLine(
-        bits: Int?,
-        fingerprint: String?,
-        importedAt: Date?,
-        checkedAt: Date?,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        locale: Locale = Locale(identifier: "en_US")
-    ) -> String {
-        var line = keyMetadataLine(bits: bits, fingerprint: fingerprint, importedAt: importedAt)
-        if let checkedAt {
-            line += " · " + asUnbreakableSegment(
-                String(localized: "Checked \(checkedWhenText(at: checkedAt, now: now, calendar: calendar, locale: locale))")
-            )
-        }
-        return line
     }
 
     // MARK: relay main window
@@ -909,6 +864,18 @@ enum UIFormatting {
         String(localized: "Relay → \(gateName)")
     }
 
+    /// Title of the relay status strip; mixed mode names itself (D14).
+    static func relayStripTitle(gateName: String?, mixed: Bool) -> String {
+        guard let gateName else {
+            return mixed
+                ? String(localized: "Mixed mode · No gate paired")
+                : String(localized: "Relay · No gate paired")
+        }
+        return mixed
+            ? String(localized: "Mixed mode · Relay → \(gateName)")
+            : relayPairedTitle(gateName: gateName)
+    }
+
     /// Reachability pill copy. Unpaired uses a separate empty state.
     static func relayReachabilityLabel(_ reachability: RelayClientCoordinator.Reachability) -> String {
         switch reachability {
@@ -924,21 +891,4 @@ enum UIFormatting {
         text.replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
-    private static func checkedClockFormatter(calendar: Calendar, locale: Locale) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = locale
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }
-
-    private static func checkedDayFormatter(calendar: Calendar, locale: Locale) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = locale
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }
 }

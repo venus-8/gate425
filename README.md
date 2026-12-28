@@ -4,7 +4,7 @@ A macOS menu-bar app and command-line tool that keeps master credentials out of 
 
 The one way keys leave the Keychain is a backup you make yourself: Settings › Sources › *Export backup…* writes an encrypted file that opens only with the recovery key shown at export; *Restore from backup…* brings the sources back without overwriting anything.
 
-**[Download Gate425 0.6.0](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg)** for macOS. The disk image is signed with Developer ID and notarized by Apple. [SHA-256 checksum](https://raw.githubusercontent.com/heaven-8/acu-lux-files/89afa4dabe1d73abc115fc2e099d8354ec5d7e93/gate425/Gate425-0.6.0-566.dmg.sha256). Open the image and drag Gate425 to Applications.
+**[Download Gate425 0.7.8](https://raw.githubusercontent.com/heaven-8/acu-lux-files/20c0904b4b3f80b1beb085c926efddaef6ef8f09/gate425/Gate425-0.7.8-741.dmg)** for macOS. The disk image is signed with Developer ID and notarized by Apple. [SHA-256 checksum](https://raw.githubusercontent.com/heaven-8/acu-lux-files/20c0904b4b3f80b1beb085c926efddaef6ef8f09/gate425/Gate425-0.7.8-741.dmg.sha256). Open the image and drag Gate425 to Applications.
 
 ## Why
 
@@ -23,16 +23,18 @@ Gate425 moves the storage into the macOS Keychain, gated by biometry, and adds a
 
 ## Features
 
-**GitHub Apps and token derivation.** Import a GitHub App private key once. It is stored in the Keychain, biometry-gated and bound to this device. An agent asks for an installation token for named repositories and permissions (presets: `read_repo`, `open_pr`, `manage_issues`) and receives one that expires, about an hour for GitHub itself and never past the grant. A normal-tier request is approved once per grant; a wider request (owner-wide repositories, admin) needs a separate approval. Extending a live grant is logged. A token can be written to a file so it never enters the chat context.
+**GitHub Apps and token derivation.** Import a GitHub App private key once. It is stored in the Keychain, biometry-gated and bound to this device (on a Mac without biometry you can opt in to approving it with your macOS password instead, which is weaker). An agent asks for an installation token for named repositories and permissions (`read_repo`, `open_pr`, `manage_issues`). GitHub issues hour-long tokens. Gate425 attempts to revoke all outstanding tokens when the grant ends. A normal-tier request is approved once per grant, whether or not it names repositories (without them the token covers every repository of the installation). A wider request (admin, permissions beyond the normal tier) needs a separate approval. Extending a live grant is logged. A token can be written to a file so it never enters the chat context.
 
 **Terraform: credentials for state and variables.** The state backend credentials (AWS or R2 profile, delivered through `credential_process` or as `export` lines) and the variables a plan needs (named secrets delivered as `export` lines) are fetched on demand and are not left in `~/.aws`, a `.env` file or the shell history. Gate425 does not encrypt the state itself; it controls who can reach the credentials that open it.
+
+**A Mac without biometry.** With *Allow password approval* on (off by default), every source type (GitHub App, Infisical, Kubernetes, AWS/R2, KV) can be added there and approved with the macOS account password. This is weaker than Touch ID: whoever knows the password can approve. A password never opens a secret stored behind Touch ID, and backups leave these sources out.
 
 **Kubernetes derivation.** Import a cluster-admin kubeconfig. The agent never receives it: Gate425 asks the cluster for a short-lived ServiceAccount token scoped to one namespace and one ServiceAccount and hands out only that.
 
 Also:
 
 - **Infisical** supports access tokens or restricted reads of individual secret keys for an imported machine identity.
-- **Relay** from a second Mac: the agent calls on one Mac, the approval and the keys stay on the other.
+- **Relay** from a second Mac: the agent calls on one Mac, the approval and the keys stay on the other. In mixed mode the second Mac can also hold records of its own (GitHub Apps, Kubernetes clusters, Infisical identities, AWS/R2 profiles, KV sources): a request that names one is approved and served there, for when the other Mac is out of reach.
 - **Policy** written in CUE: TTL bounds and permission tiers an agent cannot widen.
 - **Audit**: every request is recorded with the client, process chain and stated reason.
 
@@ -45,6 +47,12 @@ The repository holds no secrets and does not call Gate425: state backend credent
 ## Agent interface
 
 MCP is primary: `gate425 mcp`. Tools: `catalog`, `github_token`, `infisical_token`, `kubernetes_token`, `kv_env`, `aws_credential`, `repositories`, `status`. The CLI also ships `--version`, `infisical-secrets`, `infisical-token`, `kv-env`, `aws-credential` and `aws-env`. GitHub login lifetimes use seconds in the MCP `ttl_seconds` argument and the CLI `--ttl-seconds` flag; the catalog reports login and elevation bounds in seconds.
+
+### GitHub token lifetime
+
+By default, `github_token` reuses a matching token only when it has **more than 45 minutes** left. Otherwise Gate425 requests a new one without another prompt under a covering live grant. Both inline and file replies include `cached` (true for reuse) and `expires_at` (GitHub's expiry).
+
+For a job on another machine, pass `"min_remaining_minutes": 55` to require at least 55 minutes until token expiry. An integer from 1 to 59 replaces the default threshold. Check `grant_expires_at` too. A grant can end earlier, and this option leaves its lifetime unchanged.
 
 ### Restricted Infisical reads
 

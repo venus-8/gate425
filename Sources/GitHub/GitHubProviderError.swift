@@ -15,6 +15,8 @@ enum GitHubProviderError: Error, Equatable, Sendable {
     case malformedResponse(String)
     /// `installationToken` after `drainEndedGrant` / `endGrant`, or a mint whose `store` saw ended.
     case grantEnded
+    /// GitHub minted a token that cannot satisfy the caller's requested minimum lifetime.
+    case minimumRemainingLifetimeNotMet(minutes: Int)
 
     /// Wire / CLI vocabulary for this failure. Broker maps through this.
     var code: AgentErrorCode {
@@ -23,6 +25,7 @@ enum GitHubProviderError: Error, Equatable, Sendable {
         case .upstream: .upstreamError
         case .malformedResponse: .internalError
         case .grantEnded: .denied
+        case .minimumRemainingLifetimeNotMet: .upstreamError
         }
     }
 
@@ -39,6 +42,8 @@ enum GitHubProviderError: Error, Equatable, Sendable {
             return detail
         case .grantEnded:
             return "GitHub grant has ended"
+        case .minimumRemainingLifetimeNotMet(let minutes):
+            return "GitHub issued a token with less than the requested \(minutes) minutes remaining. Retry without min_remaining_minutes or use a shorter minimum."
         }
     }
 }

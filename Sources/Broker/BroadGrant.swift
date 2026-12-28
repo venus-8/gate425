@@ -4,7 +4,8 @@ import Foundation
 enum BroadReason: Sendable, Equatable, Hashable {
     /// The owner marked the selected App, or an automatic selection candidate, high-risk.
     case highRiskSource
-    /// Repositories are owner-wide (`["*"]`).
+    /// Repositories are owner-wide (`["*"]`). Listed only beside another reason or a
+    /// high-risk source: owner-wide alone is a normal login (#577).
     case allRepositories
     /// A permission is at `admin`.
     case adminPermission(String)
@@ -24,22 +25,22 @@ enum BroadGrantSeverity: Sendable, Equatable {
 ///
 /// Detection always runs on the **effective** scope the grant will carry
 /// (`PolicyAllowance.repositories` / `.permissions`), never on the raw wire/CLI request map.
-/// A CLI call with no `--permission` mints the `normal` set — that path is elevated only when
-/// repositories are owner-wide.
+/// Naming no repository does not elevate by itself (#577): the token then covers every
+/// repository of the installation, inside the same permission tier.
 enum BroadGrant {
     /// Reasons that make a request elevated. Stable order: owner-wide, then named permissions (sorted).
+    /// Owner-wide repositories are a reason only when a permission is one already, or when
+    /// the source is high-risk.
     /// - Parameters:
     ///   - permissions: Effective levels from `PolicyAllowance.permissions` (what will be minted).
     ///   - normal: The bundled normal-tier ceiling (`PolicyDocument.normal`).
     static func reasons(
         repositories: [String],
         permissions: [String: PolicyPermissionLevel],
-        normal: [String: PolicyPermissionLevel]
+        normal: [String: PolicyPermissionLevel],
+        highRiskSource: Bool = false
     ) -> [BroadReason] {
         var out: [BroadReason] = []
-        if repositories == ["*"] {
-            out.append(.allRepositories)
-        }
 
         let effective = normalized(permissions)
         let normalLevels = normalized(normal)
@@ -57,6 +58,9 @@ enum BroadGrant {
             if level > ceiling {
                 out.append(.elevatedPermission(name: displayName, level: level.rawValue))
             }
+        }
+        if repositories == ["*"], highRiskSource || !out.isEmpty {
+            out.insert(.allRepositories, at: 0)
         }
         return out
     }

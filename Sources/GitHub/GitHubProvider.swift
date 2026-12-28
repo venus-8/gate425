@@ -5,8 +5,8 @@ import OSLog
 ///
 /// Pipeline step 6: the App installed at the owner (first in list
 /// order, or the one `preferredApp` names, cached per owner) → JWT of that App
-/// `AppJWTSource` → scoped `POST …/access_tokens` → in-memory token cache until
-/// `expires_at − 15 min`. Ending the grant drains still-live tokens for revoke.
+/// `AppJWTSource` → scoped `POST …/access_tokens` → in-memory token cache while the
+/// request's minimum remaining lifetime is met. Ending the grant drains live tokens for revoke.
 struct GitHubProvider: Sendable {
     private static let logger = Logger(subsystem: "app.gate425", category: "github")
 
@@ -40,12 +40,14 @@ struct GitHubProvider: Sendable {
     ///   - preferredApp: when set, only this App is used; not installed → `notInstalled`
     ///     naming `preferredAppLabel` (or the App id), with no fallback to another App.
     ///   - preferredAppLabel: display label for the not-installed message (alias or App id).
+    ///   - minRemainingMinutes: inclusive minimum lifetime; omitted uses the strict 45-minute default.
     func installationToken(
         owner: String,
         repositories: [String]? = nil,
         permissions: [String: String]? = nil,
         preferredApp: GitHubAppRecord.ID? = nil,
-        preferredAppLabel: String? = nil
+        preferredAppLabel: String? = nil,
+        minRemainingMinutes: Int? = nil
     ) async throws -> GitHubInstallationToken {
         if await cache.hasEnded() {
             throw GitHubProviderError.grantEnded
@@ -60,7 +62,7 @@ struct GitHubProvider: Sendable {
             repositories: repositories,
             permissions: permissions
         )
-        if let hit = await cache.token(for: key) {
+        if let hit = await cache.token(for: key, minimumRemainingMinutes: minRemainingMinutes) {
             return hit
         }
         let jwt = try await jwtSource.appJWT(for: installation.app)
@@ -70,6 +72,11 @@ struct GitHubProvider: Sendable {
             repositories: repositories,
             permissions: permissions
         )
+        if let minRemainingMinutes,
+           !(await cache.meetsMinimumRemainingLifetime(minted, minutes: minRemainingMinutes)) {
+            await revokeBestEffort(minted.token)
+            throw GitHubProviderError.minimumRemainingLifetimeNotMet(minutes: minRemainingMinutes)
+        }
         // Do not cancel the URLSession task: cancelling can drop the token before revoke.
         let stored = await cache.store(minted, for: key)
         if stored == .ended {

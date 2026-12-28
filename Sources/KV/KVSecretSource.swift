@@ -24,7 +24,9 @@ struct KeychainKVSecretSource: KVSecretSource {
     func store(_ credential: KVCredential, for record: KVSourceRecord, authorization: VaultAuthorization? = nil) throws {
         let blob = try credential.serialize()
         defer { blob.wipe() }
-        try store.store(pkcs1DER: blob, account: record.keychainAccount, authorization: authorization)
+        try store.write(
+            blob, account: record.keychainAccount, protection: record.atRestMode, authorization: authorization
+        )
     }
 
     func load(for record: KVSourceRecord, authorization: VaultAuthorization) throws -> KVCredential {

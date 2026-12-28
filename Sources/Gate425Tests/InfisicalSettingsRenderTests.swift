@@ -3,84 +3,47 @@ import SwiftUI
 import Testing
 @testable import Gate425
 
-/// PNG renders for Settings › Infisical. Light theme only.
-/// Files under NSTemporaryDirectory (never under ~/git).
 @MainActor
 struct InfisicalSettingsRenderTests {
-    @Test func rendersTwoIdentitiesAndEmptyStateLight() throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("gate425-infisical-settings-146", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    @Test(arguments: [ColorScheme.light, .dark])
+    func rendersTheAddSourceSheet(scheme: ColorScheme) throws {
+        let appearance = scheme == .light ? "light" : "dark"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gate425-infisical-add-source-\(appearance).png")
+        let view = ImportInfisicalIdentitySheet(appDelegate: Gate425AppDelegate(), replacing: nil, scrolls: false) { _ in }
+            .environment(\.settingsSourceImportContext, SettingsSourceImportContext(
+                kind: .constant(.infisical), label: .constant(nil), labelOptions: []
+            ))
+        try SettingsRender.write(view, scheme: scheme, to: url)
+        print("gate425-infisical-settings png: \(url.path)")
+    }
 
-        let now = Date(timeIntervalSince1970: 1_796_083_200) // 2026-12-01 00:00:00 UTC
-        let idA = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
-        let idB = UUID(uuidString: "BBBBBBBB-CCCC-DDDD-EEEE-FFFFFFFFFFFF")!
-        let identities = [
-            InfisicalIdentityRecord(
-                id: idA,
-                alias: "prod-ci",
-                displayHost: "https://app.infisical.com",
-                keychainAccount: InfisicalIdentityRecord.keychainAccount(for: idA),
-                importedAt: now.addingTimeInterval(-86400 * 3)
-            ),
-            InfisicalIdentityRecord(
-                id: idB,
-                alias: nil,
-                displayHost: "https://infisical.example:8443",
-                keychainAccount: InfisicalIdentityRecord.keychainAccount(for: idB),
-                importedAt: now.addingTimeInterval(-3600)
-            ),
-        ]
-
-        let listView = InfisicalSettingsContent(
-            identities: identities,
-            statusMessage: nil,
-            statusIsError: false,
-            scrolls: false,
-            onAdd: {},
-            onReplace: { _ in },
-            onRename: { _ in },
-            onRemove: { _ in }
-        )
-        .frame(width: Theme.Layout.settingsWindowMinWidth)
-
-        let emptyView = InfisicalSettingsContent(
-            identities: [],
-            statusMessage: nil,
-            statusIsError: false,
-            scrolls: false,
-            onAdd: {},
-            onReplace: { _ in },
-            onRename: { _ in },
-            onRemove: { _ in }
-        )
-        .frame(width: Theme.Layout.settingsWindowMinWidth)
-
-        let cases: [(name: String, view: AnyView)] = [
-            ("infisical-two-identities", AnyView(listView)),
-            ("infisical-empty", AnyView(emptyView)),
-        ]
-
-        var written: [String] = []
-        for item in cases {
-            let wrapped = item.view
-                .environment(\.colorScheme, .light)
-                .background(Theme.Colors.surface)
-            let renderer = ImageRenderer(content: wrapped)
-            renderer.scale = 2
-            let image = renderer.nsImage
-            #expect(image != nil)
-            let nsImage = try #require(image)
-            let tiff = try #require(nsImage.tiffRepresentation)
-            let rep = try #require(NSBitmapImageRep(data: tiff))
-            let png = try #require(rep.representation(using: .png, properties: [:]))
-            let url = dir.appendingPathComponent("\(item.name).png")
-            try png.write(to: url)
-            written.append(url.path)
+    @Test(arguments: [ColorScheme.light, .dark])
+    func disabledPrimaryTextHasAtLeastThreeToOneContrast(scheme: ColorScheme) throws {
+        let button = SettingsPrimaryButton(title: "Seal & Import", isEnabled: false, action: {})
+            .fixedSize()
+        let bitmap = try SettingsRender.bitmap(button, scheme: scheme)
+        // Sample inside the rounded rect, where the only colors are the fill and glyphs.
+        let inset = Int(Theme.Spacing.gutterXS * 2)
+        var darkest = 1.0
+        var lightest = 0.0
+        for y in inset..<(bitmap.pixelsHigh - inset) {
+            for x in inset..<(bitmap.pixelsWide - inset) {
+                let color = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let luminance = relativeLuminance(color)
+                darkest = min(darkest, luminance)
+                lightest = max(lightest, luminance)
+            }
         }
-        for path in written {
-            #expect(FileManager.default.fileExists(atPath: path))
-            print("gate425-infisical-settings-146 png: \(path)")
+        #expect((lightest + 0.05) / (darkest + 0.05) >= 3)
+    }
+
+    private func relativeLuminance(_ color: NSColor) -> Double {
+        func linear(_ component: CGFloat) -> Double {
+            let value = Double(component)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
+        return 0.2126 * linear(color.redComponent)
+            + 0.7152 * linear(color.greenComponent)
+            + 0.0722 * linear(color.blueComponent)
     }
 }

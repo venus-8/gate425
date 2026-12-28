@@ -9,7 +9,8 @@ struct AuthorizationRequestPanel: View {
     /// Window chrome header; false in the main grants list (section title already names it).
     var showsHeader: Bool = true
     var githubAppAvatar: Data? = nil
-    /// Whether Touch ID can be evaluated on this Mac; Allow is disabled otherwise.
+    /// Whether Touch ID can be evaluated on this Mac; Allow is disabled otherwise, unless the
+    /// request asks for the password.
     var biometryAvailable: Bool = false
     /// Owner clicked Allow; system biometry sheet is (or will be) active.
     var isVerifying: Bool = false
@@ -29,6 +30,8 @@ struct AuthorizationRequestPanel: View {
                 onAllow: onAllow,
                 onDeny: onDeny
             )
+        } else if case .kv = item.request.subject {
+            kvBody(item.request)
         } else {
             normalBody
         }
@@ -47,17 +50,86 @@ struct AuthorizationRequestPanel: View {
                 AuthorizationBatchMemberList(members: request.batchMembers)
                 approvingBlock(request)
                 requestBlock(request)
-                touchIDRow
+                authorizerRow
             }
             .padding(Theme.Spacing.gutterXL)
             footer
         }
-        .background(Theme.Colors.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
+        .modifier(ApprovalPanelSurface())
+    }
+
+    private func kvBody(_ request: AuthorizationRequest) -> some View {
+        let keys = request.kvRequestedKeys
+        return VStack(spacing: 0) {
+            if showsHeader {
+                header(owner: request.loginTitleOwner)
+                    .layoutPriority(1)
+            }
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                if request.highRiskSource {
+                    HighRiskCautionBanner(sourceName: request.highRiskSourceName)
+                        .layoutPriority(1)
+                }
+                kvRequestTop(request)
+                    .layoutPriority(1)
+                requestedByBlock(request, showsDivider: false)
+                    .layoutPriority(1)
+                if !request.batchMembers.isEmpty {
+                    Text("Also approving \(SettingsLabelFormatting.sourceCount(request.batchMembers.count))")
+                        .font(Theme.Typography.labelSM)
+                        .layoutPriority(1)
+                }
+                Text("Keys (\(String(keys.count)))")
+                    .font(Theme.Typography.labelSM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                    .accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
+                ViewThatFits(in: .vertical) {
+                    kvRequestDetails(request)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+                        if !keys.isEmpty {
+                            Text("Scroll to review this request and its \(String(keys.count)) keys.")
+                                .font(Theme.Typography.bodySM)
+                                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ApprovalDetailsScrollView {
+                            kvRequestDetails(request)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Spacing.gutterXL)
+            .padding(.vertical, Theme.Spacing.gutterSM)
+            authorizerRow
+                .padding(.horizontal, Theme.Spacing.gutterXL)
+                .padding(.bottom, Theme.Spacing.gutterMD)
+                .layoutPriority(1)
+            footer
+                .layoutPriority(1)
+        }
+        .modifier(ApprovalPanelSurface())
+        .frame(
+            minHeight: Theme.Layout.approvalWindowMinHeight,
+            idealHeight: Theme.Layout.approvalWindowDefaultHeight,
+            maxHeight: Theme.Layout.approvalWindowDefaultHeight
         )
+    }
+
+    private func kvRequestDetails(_ request: AuthorizationRequest) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+            kvRequestedKeys(request.kvRequestedKeys)
+            AuthorizationBatchMemberList(members: request.batchMembers, scrolls: false)
+            if let reason = request.unverifiedReason, !reason.isEmpty {
+                ApprovalClientReason(reason: reason)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var authorizerRow: some View {
+        if usesPassword { passwordRow } else { touchIDRow }
     }
 
     // MARK: - Header
@@ -127,10 +199,7 @@ struct AuthorizationRequestPanel: View {
             case .github:
                 githubRequestTop(request)
             }
-            requestedByBlock(request)
-            if let reason = request.unverifiedReason, !reason.isEmpty {
-                ApprovalClientReason(reason: reason)
-            }
+            requestFacts(request)
         }
         .padding(Theme.Spacing.gutterLG)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,6 +212,14 @@ struct AuthorizationRequestPanel: View {
     }
 
     @ViewBuilder
+    private func requestFacts(_ request: AuthorizationRequest) -> some View {
+        requestedByBlock(request)
+        if let reason = request.unverifiedReason, !reason.isEmpty {
+            ApprovalClientReason(reason: reason)
+        }
+    }
+
+    @ViewBuilder
     private func approvingBlock(_ request: AuthorizationRequest) -> some View {
         switch request.subject {
         case .infisical:
@@ -152,7 +229,7 @@ struct AuthorizationRequestPanel: View {
         case .r2:
             r2ApprovingCard(request)
         case .kv:
-            kvApprovingCard(request)
+            EmptyView()
         case .github:
             githubApprovingCard(request)
         }
@@ -200,10 +277,12 @@ struct AuthorizationRequestPanel: View {
             ) {
                 HStack(spacing: Theme.Spacing.gutterSM) {
                     providerBadge(request)
-                    Text(request.owner)
-                        .font(Theme.Typography.labelLG)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CopyableText(
+                        request.owner,
+                        font: Theme.Typography.labelLG,
+                        foreground: Theme.Colors.onSurface
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             hairlineDivider
@@ -244,11 +323,13 @@ struct AuthorizationRequestPanel: View {
                         .font(Theme.Typography.labelSM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .textCase(.uppercase)
-                    Text(request.loginTitleOwner)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CopyableText(
+                        request.loginTitleOwner,
+                        font: Theme.Typography.headlineMD,
+                        foreground: Theme.Colors.onSurface
+                    )
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 providerBadge(request)
@@ -328,11 +409,13 @@ struct AuthorizationRequestPanel: View {
                         .font(Theme.Typography.labelSM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .textCase(.uppercase)
-                    Text(request.loginTitleOwner)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CopyableText(
+                        request.loginTitleOwner,
+                        font: Theme.Typography.headlineMD,
+                        foreground: Theme.Colors.onSurface
+                    )
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 providerBadge(request)
@@ -384,80 +467,58 @@ struct AuthorizationRequestPanel: View {
         )
     }
 
-    /// KV primary top: source name, uid and the key names this call asks for. Names only;
-    /// the sheet never holds a value.
+    /// KV source name and UID, pinned above the requested key names.
     private func kvRequestTop(_ request: AuthorizationRequest) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterSM) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
             HStack(alignment: .top, spacing: Theme.Spacing.gutterMD) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
                     Text("Target KV source")
                         .font(Theme.Typography.labelSM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                         .textCase(.uppercase)
-                    Text(request.loginTitleOwner)
-                        .font(Theme.Typography.headlineMD)
-                        .foregroundStyle(Theme.Colors.onSurface)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CopyableText(
+                        request.loginTitleOwner,
+                        font: Theme.Typography.headlineMD,
+                        foreground: Theme.Colors.onSurface
+                    )
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 providerBadge(request)
             }
-            hairlineDivider
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.gutterMD) {
                 Text("UID")
                     .font(Theme.Typography.labelSM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     .textCase(.uppercase)
+                CopyableText(request.kvUID ?? "")
                 Spacer(minLength: Theme.Spacing.gutterSM)
-                Text(verbatim: request.kvUID ?? "")
-                    .font(Theme.Typography.monoSM)
-                    .foregroundStyle(Theme.Colors.onSurface)
-                    .textSelection(.enabled)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.gutterMD) {
-                Text("Keys")
+                Text("Valid for")
                     .font(Theme.Typography.labelSM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    .textCase(.uppercase)
-                Spacer(minLength: Theme.Spacing.gutterSM)
-                Text(verbatim: UIFormatting.kvRequestedKeysLine(request.kvRequestedKeys))
-                    .font(Theme.Typography.monoSM)
+                Text("\(String(request.ttlSeconds)) s")
+                    .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurface)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(6)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-grant-lifetime-value")
             }
         }
     }
 
-    private func kvApprovingCard(_ request: AuthorizationRequest) -> some View {
-        VStack(spacing: 0) {
-            Text(UIFormatting.loginApprovingTitleKV(ttlSeconds: request.ttlSeconds))
-                .font(Theme.Typography.labelLG)
+    @ViewBuilder
+    private func kvRequestedKeys(_ keys: [String]) -> some View {
+        if keys.isEmpty {
+            Text(UIFormatting.kvRequestedKeysLine(keys))
+                .font(Theme.Typography.monoSM)
                 .foregroundStyle(Theme.Colors.onSurface)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.gutterLG)
-                .padding(.vertical, Theme.Spacing.gutterSM)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Theme.Colors.outlineVariant)
-                        .frame(height: Theme.Layout.hairline)
+        } else {
+            ChipFlowLayout(spacing: Theme.Spacing.gutterSM, alignment: .leading, wrapsOversizedItems: true) {
+                ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                    CopyableText(key)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            approvingRow(
-                label: String(localized: "Valid for"),
-                value: String(localized: "\(String(request.ttlSeconds)) s"),
-                valueFont: Theme.Typography.bodySM,
-                valueAccessibilityID: "approval-grant-lifetime-value"
-            )
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainerLow)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
     }
 
     @ViewBuilder
@@ -514,9 +575,9 @@ struct AuthorizationRequestPanel: View {
     }
 
     /// Quiet "Requested by <agent> (<client>)" + mono path; relay chip when present.
-    private func requestedByBlock(_ request: AuthorizationRequest) -> some View {
+    private func requestedByBlock(_ request: AuthorizationRequest, showsDivider: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-            hairlineDivider
+            if showsDivider { hairlineDivider }
             HStack(alignment: .center, spacing: Theme.Spacing.gutterSM) {
                 Text(
                     UIFormatting.loginRequestedByLine(
@@ -568,8 +629,7 @@ struct AuthorizationRequestPanel: View {
     private func approvingRow(
         label: String,
         value: String,
-        valueFont: Font,
-        valueAccessibilityID: String? = nil
+        valueFont: Font
     ) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             Text(label)
@@ -581,7 +641,6 @@ struct AuthorizationRequestPanel: View {
                 .foregroundStyle(Theme.Colors.onSurface)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(3)
-                .accessibilityIdentifier(valueAccessibilityID ?? "")
         }
         .padding(.horizontal, Theme.Spacing.gutterLG)
         .padding(.vertical, Theme.Spacing.gutterXS)
@@ -613,6 +672,7 @@ struct AuthorizationRequestPanel: View {
                 .font(Theme.Typography.titleSM)
                 .foregroundStyle(Theme.Colors.onSurface)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 Text(
                     UIFormatting.approvalTouchIDDescription(
                         ttlSeconds: item.request.ttlSeconds,
@@ -644,6 +704,73 @@ struct AuthorizationRequestPanel: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 .disabled(!biometryAvailable)
+            }
+        }
+        .padding(Theme.Spacing.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.card)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .stroke(Theme.Colors.primary, lineWidth: Theme.Layout.hairline)
+        )
+    }
+
+    private var usesPassword: Bool { item.request.factor == .password }
+
+    /// `touchIDRow` for a password-approved GitHub App: same states, the password's words.
+    private var passwordRow: some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
+            ZStack {
+                Circle()
+                    .fill(Theme.Colors.approvalBiometryCircleFill)
+                    .frame(
+                        width: Theme.Layout.approvalBiometryCircle,
+                        height: Theme.Layout.approvalBiometryCircle
+                    )
+                Image(systemName: "key.fill")
+                    .font(.system(size: Theme.Layout.approvalBiometryGlyphPointSize))
+                    .foregroundStyle(isVerifying ? Theme.Colors.error : Theme.Colors.primary)
+            }
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                Text(
+                    isVerifying
+                        ? "Password prompt open — type it to approve"
+                        : "Password approval — click to prompt"
+                )
+                .font(Theme.Typography.titleSM)
+                .foregroundStyle(Theme.Colors.onSurface)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                Text(
+                    UIFormatting.approvalTouchIDDescription(
+                        ttlSeconds: item.request.ttlSeconds,
+                        owner: item.request.owner
+                    )
+                )
+                    .font(Theme.Typography.bodySM)
+                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !isVerifying {
+                Button(action: onAllow) {
+                    HStack(spacing: Theme.Spacing.gutterXS) {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: Theme.Layout.approvalPromptGlyphPointSize))
+                        Text("Prompt Password")
+                            .font(Theme.Typography.labelLG)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.Colors.approvalPromptOnFill)
+                    .padding(.horizontal, Theme.Spacing.gutterMD)
+                    .padding(.vertical, Theme.Spacing.gutterXS)
+                    .background(Theme.Colors.approvalPromptFill)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
             }
         }
         .padding(Theme.Spacing.gutterMD)
@@ -692,33 +819,96 @@ struct AuthorizationRequestPanel: View {
     }
 }
 
+private struct ApprovalPanelSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        content
+            .background(Theme.Colors.surface)
+            .clipShape(shape)
+            .overlay(shape.stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline))
+    }
+}
+
+private struct ApprovalDetailsScrollView<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var geometry: ScrollGeometry?
+    @State private var position = ScrollPosition()
+
+    var body: some View {
+        ScrollView {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.never)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, value in
+            geometry = value
+        }
+        .padding(.trailing, Theme.Spacing.gutterMD)
+        .overlay(alignment: .trailing) {
+            // SwiftUI's visible indicator still follows macOS's auto-hide preference.
+            GeometryReader { proxy in
+                let viewport = proxy.size.height
+                let fullHeight = max(viewport, geometry?.contentSize.height ?? viewport)
+                let travel = max(fullHeight - viewport, 0)
+                let thumbHeight = min(viewport, max(Theme.Spacing.gutterMD, viewport * viewport / max(fullHeight, 1)))
+                let thumbTravel = viewport - thumbHeight
+                let offset = min(max(geometry?.contentOffset.y ?? 0, 0), travel)
+                let fraction = travel > 0 ? offset / travel : 0
+                ZStack(alignment: .top) {
+                    Capsule().fill(Theme.Colors.outlineVariant)
+                    Capsule()
+                        .fill(Theme.Colors.outline)
+                        .frame(height: thumbHeight)
+                        .offset(y: thumbTravel * fraction)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    guard thumbTravel > 0 else { return }
+                    let fraction = min(max((value.location.y - thumbHeight / 2) / thumbTravel, 0), 1)
+                    position.scrollTo(y: fraction * travel)
+                })
+            }
+            .frame(width: Theme.Spacing.gutterSM)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 struct AuthorizationBatchMemberList: View {
     let members: [AuthorizationBatchMember]
+    var scrolls = true
 
     var body: some View {
         if !members.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
                 Text("Also approving")
                     .font(Theme.Typography.labelSM)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-                        ForEach(members) { member in
-                            HStack {
-                                Text("\(member.label) · \(Self.sourceType(member.subject))")
-                                Spacer(minLength: Theme.Spacing.gutterSM)
-                                Text(member.highRisk ? "High risk" : "Ordinary")
-                                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                            }
-                            .font(Theme.Typography.bodySM)
-                        }
+                Group {
+                    if scrolls {
+                        ScrollView { memberRows }.frame(maxHeight: 120)
+                    } else {
+                        memberRows
                     }
                 }
-                .frame(maxHeight: 120)
                 .accessibilityLabel("Additional approved sources")
             }
             .padding(Theme.Spacing.gutterMD)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.Colors.surfaceContainerLow)
+        }
+    }
+
+    private var memberRows: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
+            ForEach(members) { member in
+                HStack {
+                    Text("\(member.label) · \(Self.sourceType(member.subject))")
+                    Spacer(minLength: Theme.Spacing.gutterSM)
+                    Text(member.highRisk ? "High risk" : "Ordinary")
+                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                }
+                .font(Theme.Typography.bodySM)
+            }
         }
     }
 
@@ -739,6 +929,8 @@ struct AuthorizationBatchMemberList: View {
 /// Reports the width the chips actually use so an HStack neighbour is not pushed into a column.
 struct ChipFlowLayout: Layout {
     let spacing: CGFloat
+    var alignment: HorizontalAlignment = .trailing
+    var wrapsOversizedItems = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let layoutWidth = flowWidth(for: proposal.width)
@@ -751,15 +943,20 @@ struct ChipFlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(width: bounds.width, subviews: subviews) {
-            // justify-end: each row packs to the trailing edge.
-            var x = bounds.maxX - row.width
+            var x = alignment == .leading ? bounds.minX : bounds.maxX - row.width
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = itemSize(subviews[index], maxWidth: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += row.height + spacing
         }
+    }
+
+    private func itemSize(_ subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard wrapsOversizedItems, ideal.width > maxWidth else { return ideal }
+        return subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
     }
 
     private func flowWidth(for proposed: CGFloat?) -> CGFloat {
@@ -779,7 +976,7 @@ struct ChipFlowLayout: Layout {
         var rows: [Row] = []
         var current = Row()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = itemSize(subviews[index], maxWidth: maxWidth)
             let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
             if !current.indices.isEmpty && needed > maxWidth {
                 rows.append(current)

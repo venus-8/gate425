@@ -238,6 +238,32 @@ struct RelayRequestHandlerTests {
         #expect(gateway.calls.count == 1)
     }
 
+    /// #408: the relay's `ping` adds `gate`, and the client's validator has to accept it.
+    @Test func relayPingReplyPassesThePingValidator() throws {
+        for info in [
+            RelayPingInfo(gateName: "studio", reachable: true),
+            RelayPingInfo(gateName: nil, reachable: false),
+        ] {
+            let wire = try AgentJSONCoding.encode(RelayRequestHandler.pingResult(info: info))
+            #expect(AgentOp.isPingResult(try AgentJSONCoding.decode(AgentJSON.self, from: wire)))
+        }
+    }
+
+    @Test func pingValidatorRejectsAMalformedGate() {
+        let version = AgentJSON.number(Double(AgentProtocol.version))
+        let malformed: [AgentJSON] = [
+            .string("studio"),
+            .object([:]),
+            .object(["reachable": .string("yes")]),
+            .object(["reachable": .bool(true), "name": .number(1)]),
+            .object(["reachable": .bool(true), "extra": .bool(true)]),
+        ]
+        for gate in malformed {
+            #expect(!AgentOp.isPingResult(.object(["version": version, "gate": gate])))
+        }
+        #expect(!AgentOp.isPingResult(.object(["gate": .object(["reachable": .bool(true)])])))
+    }
+
     @Test func wireIdentityMapsVerifiedPeerNotRequestClient() {
         let identity = RelayBrokerBridge.wireIdentity(from: peer)
         #expect(identity.key == "agentCLI:/opt/claude")

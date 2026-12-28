@@ -277,7 +277,10 @@ private struct KVHarness {
         infisicalIdentities: [InfisicalIdentityRecord] = [],
         kubernetesClusters: [KubernetesClusterRecord] = [],
         brokerAuthorizer: (any Authorizer)? = nil,
-        highRiskSeconds: Int = HighRiskGrantDuration.defaultSeconds
+        highRiskSeconds: Int = HighRiskGrantDuration.defaultSeconds,
+        protection: @escaping @Sendable () -> ApprovalProtection = {
+            ApprovalProtection(biometry: true, passwordApproval: false)
+        }
     ) {
         let authorizer = FakeAuthorizer(script)
         let minters = FakeMinterFactory(clock: clock)
@@ -289,7 +292,7 @@ private struct KVHarness {
         let records = MutableBox(initial)
         self.authorizer = authorizer
         self.records = records
-        let githubFactory: Broker.MinterFactory = { minters.make() }
+        let githubFactory: Broker.MinterFactory = { factor in minters.make(factor) }
         let sources: @Sendable () -> [KVSourceRecord] = { records.value }
         self.broker = Broker(
             policy: BrokerTests.policy,
@@ -316,7 +319,8 @@ private struct KVHarness {
             kvSecrets: source,
             highRiskSources: highRiskSources,
             sourceGroupSettings: sourceGroupSettings,
-            highRiskSeconds: { highRiskSeconds }
+            highRiskSeconds: { highRiskSeconds },
+            protection: protection
         )
     }
 
@@ -380,6 +384,58 @@ private extension Result where Failure == BrokerFailure {
         #expect(h.authorizer.callCount == 1)
         #expect(h.source.loads == 3)
         #expect(await h.broker.snapshot().grants.count == 3)
+    }
+
+    @Test func aPasswordSourceIsApprovedByPasswordOnAMacWithoutTouchID() async throws {
+        var record = KVFixture.record()
+        record.atRestMode = .password
+        let h = KVHarness(records: [record], protection: {
+            ApprovalProtection(biometry: false, passwordApproval: true)
+        })
+
+        _ = try await h.kvEnv().get()
+
+        #expect(h.authorizer.requests.map(\.factor) == [.password])
+        #expect(await h.broker.snapshot().grants.map(\.approvedVia) == [.password])
+    }
+
+    @Test(arguments: [VaultAtRestMode.password, .biometric])
+    func aPasswordApprovalTakesInOnlyPasswordGroupMembers(member: VaultAtRestMode) async throws {
+        let suite = "Gate425Tests.kv.password-group.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var clusterDraft = BrokerTests.clusterRecord(BrokerTests.clusterA)
+        clusterDraft.atRestMode = .password
+        var identityDraft = BrokerTests.identityRecord(BrokerTests.identityA)
+        identityDraft.atRestMode = member
+        let cluster = clusterDraft
+        let identity = identityDraft
+        let groups = SourceGroupSettingsStore(defaults: defaults)
+        groups.enabled = true
+        #expect(groups.save([
+            SourceGroup(label: "infra", risk: .ordinary, sourceIDs: [cluster.id, identity.id])
+        ]))
+        let h = KVHarness(
+            highRiskSources: HighRiskSourceStore(defaults: defaults),
+            sourceGroupSettings: groups,
+            infisicalIdentities: [identity],
+            kubernetesClusters: [cluster],
+            protection: { ApprovalProtection(biometry: false, passwordApproval: true) }
+        )
+        // The production loads leave the authorization to the broker, and a group loads twice.
+        h.infisicalSource.setInvalidateOnLoad(false)
+        h.kubernetesSource.setInvalidateOnLoad(false)
+
+        _ = try await h.broker.kubernetesToken(
+            ValidatedKubernetesTokenArguments(cluster: nil, ttlSeconds: nil, expirationSeconds: nil),
+            reason: "run agents", peer: BrokerTests.claudePeer, host: nil, relayName: nil
+        ).get()
+
+        let together = member == .password
+        #expect(h.authorizer.requests.map(\.batchMembers.count) == [together ? 1 : 0])
+        #expect(h.infisicalSource.loads == (together ? 1 : 0))
+        #expect(await h.broker.snapshot().grants.map(\.approvedVia)
+            == Array(repeating: .password, count: together ? 2 : 1))
     }
 
     @Test func sourceGroupCombinedLimitIncludesTriggerAndFallsBackToRequestedSource() async throws {
@@ -731,7 +787,7 @@ private extension Result where Failure == BrokerFailure {
         #expect(h.source.loads == 1)
 
         let request = try #require(h.authorizer.requests.first)
-        #expect(request.requiresLocalBiometry)
+        #expect(request.opensOwnCredential)
         #expect(request.owner == "cloudflare-demo")
         #expect(request.kvUID == "kv_7f3a9c")
         #expect(request.kvRequestedKeys == ["CF_DNS_TOKEN", "HCLOUD_TOKEN"])

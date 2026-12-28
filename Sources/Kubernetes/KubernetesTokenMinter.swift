@@ -7,13 +7,16 @@ import OSLog
 /// broker call (`token(expirationSeconds:grantEndsAt:)`), never earlier.
 ///
 /// Lifetime clamped to the grant is `min(requested expiration_seconds or 3600, seconds left in
-/// the grant, rounded up)`: a 720 s grant still mints a minute after it starts. The value sent is that clamp minus 60 s (clock skew). The 600 s floor
-/// applies after the margin. A request under 600 is `bad_request` and does not call the API.
-/// A post-margin lifetime under 600 does not call the API either: a still-unexpired cached
-/// token whose expiry is at or before the grant end is served, otherwise `bad_request` names
-/// the floor and a new login. A returned `expirationTimestamp` after the grant end is refused;
+/// the grant, rounded up)`: a 720 s grant still mints a minute after it starts. The value sent is
+/// that clamp minus 60 s (clock skew), raised to the 600 s floor when the request is 600...659.
+/// A request under 600 is `bad_request` and does not call the API.
+/// A grant whose seconds left minus 60 are under 600 does not call the API either: a
+/// still-unexpired cached token whose expiry is at or before the grant end is served, otherwise
+/// `bad_request` names the floor and a new login. A returned `expirationTimestamp` after the grant end is refused;
 /// the margin is not added to that window. One cached token, re-minted when remaining life is
-/// `≤ min(15 min, lifetime/4)`, single-flight.
+/// `≤ min(15 min, lifetime/4)`, or when the call names an `expiration_seconds` and the remaining
+/// life is under that minus 60 s while the grant allows longer (#341). Single-flight: a call joins
+/// a mint in flight unless it names a longer lifetime than that mint asked for.
 ///
 /// A response whose `expirationTimestamp` has passed or is after the grant end is rejected
 /// as `upstream_error` before caching. `endGrant`
@@ -38,7 +41,8 @@ actor KubernetesTokenMinter {
     private var grantEndsAt: Date
 
     private var cached: KubernetesAccessToken?
-    private var mintTask: Task<KubernetesAccessToken, Error>?
+    /// The mint in flight and the lifetime it sent.
+    private var mint: (seconds: Int, task: Task<KubernetesAccessToken, Error>)?
     private var ended = false
 
     init(
@@ -74,42 +78,48 @@ actor KubernetesTokenMinter {
             throw KubernetesProviderError.badRequest("expiration_seconds must be at least 600")
         }
         let requested = expirationSeconds ?? Self.defaultExpirationSeconds
-        let clamped = expirationToRequest(requested: requested)
-        if clamped < Self.minimumExpirationSeconds {
+        let room = secondsTheGrantAllows()
+        if room < Self.minimumExpirationSeconds {
             if let cached, serveDespiteShortGrant(cached) {
                 return cached
             }
             // Invariant: the minter's end follows the broker's grant end at each call, so this
             // line and the broker's refusal line agree on the end.
             Self.logger.error(
-                "kubernetes minter refused: short grant clamped=\(clamped)s requested=\(requested)s minter_grant_ends_at=\(self.grantEndsAt.formatted(.iso8601), privacy: .public) now=\(self.clock.now().formatted(.iso8601), privacy: .public) cached=\(self.cached != nil)"
+                "kubernetes minter refused: short grant clamped=\(room)s requested=\(requested)s minter_grant_ends_at=\(self.grantEndsAt.formatted(.iso8601), privacy: .public) now=\(self.clock.now().formatted(.iso8601), privacy: .public) cached=\(self.cached != nil)"
             )
             throw KubernetesProviderError.badRequest(
                 "token lifetime is under 600 seconds; a new login is required"
             )
         }
-        if let cached, isReusable(cached) {
+        let wanted = min(requested - Self.clockSkewSeconds, room)
+        let toSend = max(Self.minimumExpirationSeconds, wanted)
+        // A call that names a lifetime needs a token covering it, as far as the grant allows. One
+        // that names none takes any reusable token.
+        let needed = expirationSeconds == nil ? 0 : wanted
+        if let cached, isReusable(cached),
+           cached.expiresAt.timeIntervalSince(clock.now()).rounded(.up) >= Double(needed) {
             return cached
         }
-        if let mintTask {
-            let minted = try await mintTask.value
+        if let mint, mint.seconds >= needed {
+            let minted = try await mint.task.value
             try accept(minted)
             return minted
         }
         let credential = self.credential
         let client = self.client
         let task = Task {
-            try await client.createToken(credential, expirationSeconds: clamped)
+            try await client.createToken(credential, expirationSeconds: toSend)
         }
-        mintTask = task
+        mint = (toSend, task)
+        // A longer mint may have replaced this one while it was in flight.
+        defer { if mint?.task == task { mint = nil } }
         do {
             let minted = try await task.value
-            mintTask = nil
             try accept(minted)
             cached = minted
             return minted
         } catch {
-            mintTask = nil
             if ended { throw KubernetesProviderError.grantEnded }
             throw error
         }
@@ -121,18 +131,17 @@ actor KubernetesTokenMinter {
     /// Async so it matches `KubernetesGrantMinting` / Infisical's fire-and-forget end.
     func endGrant() async {
         ended = true
-        mintTask = nil
+        mint = nil
         cached = nil
         credential.wipeSecret()
         client.endAccess()
     }
 
-    /// `min(requested, seconds left rounded up) - 60`. The floor is applied by the caller to this
-    /// result, not to the pre-margin clamp: a 650 s request becomes 590 and is not sent.
-    private func expirationToRequest(requested: Int) -> Int {
+    /// Seconds left in the grant, rounded up, minus the skew: the longest lifetime to send.
+    private func secondsTheGrantAllows() -> Int {
         let remaining = grantEndsAt.timeIntervalSince(clock.now())
         let whole = remaining > 0 ? Int(remaining.rounded(.up)) : 0
-        return min(requested, whole) - Self.clockSkewSeconds
+        return whole - Self.clockSkewSeconds
     }
 
     /// Reuse while remaining life is greater than `min(15 min, lifetime/4)` and the expiry

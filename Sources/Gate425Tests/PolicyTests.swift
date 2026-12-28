@@ -130,7 +130,7 @@ struct PolicyTests {
         #expect(allowance.tier == .normal)
     }
 
-    @Test func ownerWideIsElevated() {
+    @Test func ownerWideWithinNormalIsANormalLogin() {
         let decision = PolicyEvaluator.evaluate(
             policy: Self.fixture,
             owner: "acme",
@@ -143,12 +143,25 @@ struct PolicyTests {
             return
         }
         #expect(allowance.repositories == ["*"])
-        #expect(allowance.ttlHours == 1)
-        guard case .elevated(let reasons) = allowance.tier else {
-            Issue.record("expected elevated, got \(allowance.tier)")
+        #expect(allowance.ttlHours == 8)
+        #expect(allowance.tier == .normal)
+    }
+
+    @Test func ownerWideOfAHighRiskSourceStaysElevated() {
+        let decision = PolicyEvaluator.evaluate(
+            policy: Self.fixture,
+            owner: "acme",
+            requestedRepositories: nil,
+            requestedPermissions: ["contents": .write],
+            requestedTTLSeconds: 8 * 3_600,
+            highRiskSource: true
+        )
+        guard case .allow(let allowance) = decision else {
+            Issue.record("expected allow, got \(decision)")
             return
         }
-        #expect(reasons == [.allRepositories])
+        #expect(allowance.ttlHours == 1)
+        #expect(allowance.tier == .elevated(reasons: [.allRepositories]))
     }
 
     @Test func permissionAboveNormalIsElevated() {
@@ -256,7 +269,7 @@ struct PolicyTests {
             policy: Self.fixture,
             owner: "globex",
             repo: nil,
-            requestedPermissions: ["contents": .write],
+            requestedPermissions: ["workflows": .write],
             requestedTTLHours: 24
         )
         guard case .allow(let allowance) = decision else {

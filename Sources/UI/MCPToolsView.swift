@@ -131,6 +131,7 @@ struct MCPToolsView: View {
 
     @State private var selectedClient: MCPClientPreset = .claudeCode
     @State private var didCopy = false
+    @State private var copyResetTask: Task<Void, Never>?
     @State private var isBinaryReady: Bool
     private let tokenFolder: TokenFolderStore
     @State private var folderState: TokenFolderState
@@ -212,12 +213,16 @@ struct MCPToolsView: View {
                             .textSelection(.enabled)
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        SettingsOutlineButton(
-                            title: didCopy ? String(localized: "Copied") : String(localized: "Copy"),
-                            systemImage: "doc.on.doc"
-                        ) {
-                            copySelectedSnippet()
+                        Button(action: copySelectedSnippet) {
+                            HStack(spacing: Theme.Spacing.gutterXS) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
+                                Text(didCopy ? String(localized: "Copied") : String(localized: "Copy"))
+                                    .font(Theme.Typography.labelSM)
+                            }
+                            .foregroundStyle(didCopy ? Theme.Colors.success : Theme.Colors.onSurface)
                         }
+                        .buttonStyle(.bordered)
                     }
                     .padding(.horizontal, Theme.Spacing.gutterMD)
                     .padding(.vertical, Theme.Spacing.gutterSM)
@@ -260,37 +265,13 @@ struct MCPToolsView: View {
     }
 
     private var clientSwitcher: some View {
-        HStack(spacing: Theme.Spacing.gutterXXS) {
+        Picker(String(localized: "AI client"), selection: $selectedClient) {
             ForEach(MCPClientPreset.allCases) { client in
-                Button {
-                    selectedClient = client
-                } label: {
-                    Text(client.title)
-                        .font(Theme.Typography.labelSM)
-                        .foregroundStyle(
-                            selectedClient == client
-                                ? Theme.Colors.onSurface
-                                : Theme.Colors.onSurfaceVariant
-                        )
-                        .padding(.horizontal, Theme.Spacing.gutterSM)
-                        .padding(.vertical, Theme.Spacing.gutterXXS + 2)
-                        .background(
-                            selectedClient == client
-                                ? Theme.Colors.surfaceContainerLowest
-                                : Color.clear
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-                }
-                .buttonStyle(.plain)
+                Text(client.title).tag(client)
             }
         }
-        .padding(Theme.Spacing.gutterXXS)
-        .background(Theme.Colors.surfaceContainer)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     // MARK: - Token files
@@ -303,7 +284,7 @@ struct MCPToolsView: View {
                 HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
                     VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
                         tokenFolderValue
-                        Text("delivery=file writes short-lived tokens into gate425-tokens inside this folder. Expired files are deleted.")
+                        Text("delivery=file writes short-lived tokens to gate425-tokens in this folder. Expired files are deleted.")
                             .font(Theme.Typography.bodySM)
                             .foregroundStyle(Theme.Colors.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
@@ -442,11 +423,19 @@ struct MCPToolsView: View {
     @MainActor
     private func copySelectedSnippet() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(selectedClient.snippet, forType: .string)
-        didCopy = true
-        Task {
-            try? await Task.sleep(for: .seconds(1))
+        copyResetTask?.cancel()
+        guard NSPasteboard.general.setString(selectedClient.snippet, forType: .string) else {
             didCopy = false
+            return
+        }
+        didCopy = true
+        copyResetTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(1200))
+                didCopy = false
+            } catch {
+                return
+            }
         }
     }
 }

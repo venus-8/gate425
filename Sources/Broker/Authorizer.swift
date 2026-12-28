@@ -1,14 +1,14 @@
 import Foundation
 
 enum AuthorizationOutcome: Sendable {
-    /// The owner confirmed this request with Touch ID on this Mac (an `LAContext` evaluated with
-    /// `.deviceOwnerAuthenticationWithBiometrics`); the grant may be issued. Single-use: an
+    /// The owner confirmed this request on this Mac (an `LAContext` evaluated with the policy of the
+    /// request's `factor`: Touch ID, or the password); the grant may be issued. Single-use: an
     /// authorization the broker does not consume (the key is already loaded, the request timed
     /// out, another leg won the race) is invalidated, so an evaluated context never lingers.
     case verified(VaultAuthorization)
     /// The owner refused, cancelled, or the check failed.
     case denied
-    /// This authorizer cannot ask anyone right now (no enrolled biometry).
+    /// This authorizer cannot ask anyone right now (no enrolled biometry, or password approval off).
     case unavailable
     /// The authorizer's own deadline passed with no answer.
     case timeout
@@ -138,6 +138,10 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     /// Why this request is broad. Empty → normal screen 7; non-empty → screen 7b.
     let broadReasons: [BroadReason]
     let highRiskSource: Bool
+    /// The confirmation asked for (`ApprovalProtection.factor`). `password` only for a request a
+    /// `password` source serves on a Mac without biometry; `nil` when password approval is off and
+    /// the source opens only with it.
+    let factor: VaultAtRestMode?
     /// Paired relay display name when this request arrived over the remote gate. From the
     /// gate's `paired-relays` record, never from a relay-sent field. `nil` for local callers. E3
     /// shows it on the sheet; Equatable includes it.
@@ -212,6 +216,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         kvRequestedKeys: [String] = [],
         ttlMinutes: Int? = nil,
         highRiskSource: Bool = false,
+        factor: VaultAtRestMode? = .biometric,
         batchMembers: [AuthorizationBatchMember] = [],
         batchGroupID: UUID? = nil,
         batchGroupSourceIDs: Set<UUID> = [],
@@ -239,6 +244,7 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
         self.appAlias = appAlias
         self.broadReasons = broadReasons
         self.highRiskSource = highRiskSource
+        self.factor = factor
         self.relayHost = relayHost
         self.host = host
         self.subject = subject ?? .github(owner: owner, appID: appID)
@@ -281,8 +287,9 @@ struct AuthorizationRequest: Sendable, Equatable, Identifiable {
     /// Non-empty `broadReasons` → show the broad-grant sheet (Stitch 7b).
     var isBroad: Bool { !broadReasons.isEmpty }
 
-    /// Infisical, Kubernetes, R2 and KV open only with Touch ID on this Mac.
-    var requiresLocalBiometry: Bool {
+    /// Infisical, Kubernetes, R2 and KV each open their own keychain item; GitHub goes through
+    /// the key source.
+    var opensOwnCredential: Bool {
         switch subject {
         case .infisical, .kubernetes, .r2, .kv: return true
         case .github: return false

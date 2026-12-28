@@ -53,10 +53,12 @@ struct GrantDetailHeader: View {
                     .padding(.vertical, Theme.Spacing.gutterXXS)
                     .background(Theme.Colors.secondaryContainer)
                     .clipShape(Capsule())
-                Text(grant.clientName)
-                    .font(Theme.Typography.titleSM)
-                    .foregroundStyle(Theme.Colors.onSurface)
-                    .lineLimit(1)
+                CopyableText(
+                    grant.clientName,
+                    font: Theme.Typography.titleSM,
+                    foreground: Theme.Colors.onSurface
+                )
+                .lineLimit(1)
             }
 
             Spacer(minLength: Theme.Spacing.gutterSM)
@@ -105,33 +107,30 @@ struct GrantDetailContent: View {
     private var statusSummary: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.gutterMD) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
-                Group {
-                    switch grant.provider {
-                    case .infisical:
-                        Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.infisicalIdentityLabel(grant.owner))")
-                    case .kubernetes:
-                        Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.kubernetesClusterLabel(grant.owner))")
-                    case .r2:
-                        Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.r2ProfileLabel(grant.owner))")
-                    case .kv:
-                        Text(verbatim: "\(grant.clientProduct) · \(UIFormatting.kvGrantLabel(grant.owner))")
-                    case .github:
-                        Text("\(grant.clientProduct) · \(grant.owner)")
-                    }
-                }
-                .font(Theme.Typography.headlineMD)
-                .foregroundStyle(Theme.Colors.onSurface)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(
-                        UIFormatting.grantDetailStatusLine(
-                            id: grant.id,
-                            expiresAt: grant.expiresAt,
-                            now: context.date
-                        )
+                HStack(spacing: Theme.Spacing.gutterXS) {
+                    let prefix = grant.provider == .github
+                        ? grant.clientProduct
+                        : "\(grant.clientProduct) · \(UIFormatting.grantProviderBadge(grant.provider))"
+                    Text(verbatim: "\(prefix) ·")
+                        .font(Theme.Typography.headlineMD)
+                        .foregroundStyle(Theme.Colors.onSurface)
+                    CopyableText(
+                        grant.owner,
+                        font: Theme.Typography.headlineMD,
+                        foreground: Theme.Colors.onSurface
                     )
-                    .font(Theme.Typography.bodySM)
-                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                    .monospacedDigit()
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    VStack(alignment: .leading, spacing: Theme.Spacing.gutterXXS) {
+                        CopyableText(
+                            UIFormatting.grantIDShortText(grant.id),
+                            display: String(localized: "Grant ID \(UIFormatting.grantIDShortText(grant.id))")
+                        )
+                        Text(UIFormatting.remainingTimeText(until: grant.expiresAt, now: context.date))
+                            .font(Theme.Typography.bodySM)
+                            .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                            .monospacedDigit()
+                    }
                 }
             }
             Spacer(minLength: Theme.Spacing.gutterSM)

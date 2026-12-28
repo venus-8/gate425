@@ -6,7 +6,8 @@ import Foundation
 ///
 /// Token key: `(installationID, sorted repositories, sorted permission pairs)`. An installation id
 /// belongs to one App, so the key needs no App.
-/// A cached token is reused until `expiresAt − reuseSkew` (default 15 minutes).
+/// A cached token is reused only while its remaining lifetime meets the request threshold;
+/// the omitted threshold defaults to strictly more than 45 minutes.
 ///
 /// `issued` keeps every token `store` accepted (including ones replaced in `tokens` and ones
 /// inside the reuse skew). `drainEndedGrant` returns the still-unexpired strings so the minter
@@ -18,8 +19,8 @@ actor GitHubTokenCache {
         let installationID: Int
     }
 
-    /// How long before `expires_at` a cached token stops being reused.
-    static let defaultReuseSkew: TimeInterval = 15 * 60
+    /// Default lifetime required to reuse a token when the caller supplied no minimum.
+    static let defaultReuseLifetime: TimeInterval = 45 * 60
 
     /// Result of `store`: `.kept` while the grant is live; `.ended` after `drainEndedGrant`.
     enum StoreResult: Sendable, Equatable {
@@ -57,11 +58,8 @@ actor GitHubTokenCache {
     private var issued: [GitHubInstallationToken] = []
     private var ended = false
     private let clock: any GitHubClock
-    private let reuseSkew: TimeInterval
-
-    init(clock: any GitHubClock, reuseSkew: TimeInterval = GitHubTokenCache.defaultReuseSkew) {
+    init(clock: any GitHubClock) {
         self.clock = clock
-        self.reuseSkew = reuseSkew
     }
 
     func hasEnded() -> Bool { ended }
@@ -74,14 +72,17 @@ actor GitHubTokenCache {
         installations[owner] = installation
     }
 
-    /// Returns the cached token when it still has more than `reuseSkew` life left.
-    func token(for key: TokenKey) -> GitHubInstallationToken? {
+    /// Explicit thresholds are inclusive; the default uses a strict 45-minute edge.
+    func token(for key: TokenKey, minimumRemainingMinutes: Int? = nil) -> GitHubInstallationToken? {
         guard let cached = tokens[key] else { return nil }
-        let remaining = cached.expiresAt.timeIntervalSince(clock.now())
-        if remaining <= reuseSkew {
-            return nil
-        }
-        return cached
+        guard meetsMinimumRemainingLifetime(cached, minutes: minimumRemainingMinutes) else { return nil }
+        var hit = cached
+        hit.cached = true
+        return hit
+    }
+
+    func meetsMinimumRemainingLifetime(_ token: GitHubInstallationToken, minutes: Int?) -> Bool {
+        token.hasMinimumRemainingLifetime(minutes: minutes, at: clock.now())
     }
 
     /// Caches `token` and appends it to `issued` while the grant is live. After drain, does neither.

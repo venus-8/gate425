@@ -59,7 +59,7 @@ struct GrantsModelAttentionTests {
             policy: BrokerTests.policy,
             authorizer: FakeAuthorizer(.hang),
             keySource: FakeKeySource(),
-            makeMinter: { minters.make() },
+            makeMinter: { _ in minters.make() },
             audit: FakeAuditSink(),
             clock: clock,
             ttlRange: { .standard },

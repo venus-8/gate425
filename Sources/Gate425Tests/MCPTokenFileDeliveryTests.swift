@@ -138,7 +138,11 @@ struct MCPTokenFileDeliveryTests {
         let root = Self.tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let delivery = MCPTokenFileDelivery(root: root)
-        let result = Self.inlineResult(token: Self.fakeToken, expiresAt: Self.expiresAt)
+        var result = Self.inlineResult(token: Self.fakeToken, expiresAt: Self.expiresAt)
+        if case .object(var object) = result {
+            object["cached"] = .bool(true)
+            result = .object(object)
+        }
         let rewritten = try delivery.deliverFileReply(from: result, now: Date(timeIntervalSince1970: 1_000))
         let text = String(decoding: try AgentJSONCoding.encode(rewritten), as: UTF8.self)
         #expect(!MCPTokenFileDelivery.replyContainsTokenMaterial(text, token: Self.fakeToken))
@@ -148,6 +152,7 @@ struct MCPTokenFileDeliveryTests {
             return
         }
         #expect(object["token"] == nil)
+        #expect(object["cached"] == .bool(true))
         #expect(object["token_file"] != nil)
         #expect(object["git_config_file"] != nil)
         #expect(object["curl_header_file"] != nil)
@@ -590,10 +595,11 @@ struct MCPTokenFileDeliveryTests {
             return reply
         }
         let line = server.handle(
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_token","arguments":{"owner":"o","permissions":{"contents":"read"},"reason":"r","delivery":"file"}}}"#
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_token","arguments":{"owner":"o","permissions":{"contents":"read"},"min_remaining_minutes":45,"reason":"r","delivery":"file"}}}"#
         )
         #expect(seen?.delivery == "file")
         #expect(seen?.args?["delivery"] == nil)
+        #expect(seen?.args?["min_remaining_minutes"] == .number(45))
         #expect(try Self.toolText(line) == Gate425MCPCodec.text(of: reply))
     }
 
@@ -625,6 +631,7 @@ struct MCPTokenFileDeliveryTests {
     @Test func mcpInlineAndAbsentDeliveryMatchTodaysReply() throws {
         let payload: AgentJSON = .object([
             "token": .string(Self.fakeToken),
+            "cached": .bool(true),
             "expires_at": .string("2100-01-01T00:00:00Z"),
             "repositories": .array([.string("gate425")]),
             "permissions": .object(["contents": .string("read")]),
@@ -637,6 +644,7 @@ struct MCPTokenFileDeliveryTests {
             #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github_token","arguments":{"owner":"o","permissions":{"contents":"read"},"reason":"r","delivery":"inline"}}}"#
         ))
         #expect(inlineText == expected)
+        #expect(inlineText.contains("\"cached\":true"))
 
         let absentServer = Gate425MCPServer(versionLine: "t") { _, _ in payload }
         let absentText = try Self.toolText(absentServer.handle(
@@ -644,6 +652,7 @@ struct MCPTokenFileDeliveryTests {
         ))
         #expect(absentText == expected)
         #expect(absentText.contains(Self.fakeToken))
+        #expect(absentText.contains("\"cached\":true"))
     }
 
     @Test func mcpToolsListKeepsTheFileDeliveryCommands() throws {

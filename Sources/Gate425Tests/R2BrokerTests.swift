@@ -12,7 +12,7 @@ struct R2BrokerTests {
 
         let first = try await h.awsCredential(profile: "TG_PETS_V2").get()
         #expect(h.authorizer.callCount == 1)
-        #expect(h.authorizer.requests[0].requiresLocalBiometry == true)
+        #expect(h.authorizer.requests[0].opensOwnCredential == true)
         #expect(h.authorizer.requests[0].loginTitleOwner == "AWS · tg_pets_v2")
         #expect(h.authorizer.requests[0].ttlSeconds == 15 * 60)
         #expect(h.authorizer.requests[0].r2Alias == "tg_pets_v2")

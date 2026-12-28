@@ -8,6 +8,14 @@ import Testing
 @MainActor
 struct RemoteMacsSettingsRenderTests {
     @Test func rendersRemoteMacsWithOneRelayAndPairingCodeLight() throws {
+        let gate = RelayModeSettingsSection.ModeChoice.gate.caption
+        let relayCaption = RelayModeSettingsSection.ModeChoice.relay.caption
+        let mixed = RelayModeSettingsSection.ModeChoice.mixed.caption
+        #expect(gate.contains("holds sources"))
+        #expect(!gate.contains("forwards"))
+        #expect(relayCaption.contains("forwards"))
+        #expect(mixed.contains("mixing local and remote sources are refused"))
+
         let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("gate425-remote-macs-10", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -67,26 +75,10 @@ struct RemoteMacsSettingsRenderTests {
             ("remote-macs-pairing-code", AnyView(pairingView)),
         ]
 
-        var written: [String] = []
         for item in cases {
-            let wrapped = item.view
-                .environment(\.colorScheme, .light)
-                .background(Theme.Colors.surface)
-            let renderer = ImageRenderer(content: wrapped)
-            renderer.scale = 2
-            let image = renderer.nsImage
-            #expect(image != nil)
-            let nsImage = try #require(image)
-            let tiff = try #require(nsImage.tiffRepresentation)
-            let rep = try #require(NSBitmapImageRep(data: tiff))
-            let png = try #require(rep.representation(using: .png, properties: [:]))
             let url = dir.appendingPathComponent("\(item.name).png")
-            try png.write(to: url)
-            written.append(url.path)
-        }
-        for path in written {
-            #expect(FileManager.default.fileExists(atPath: path))
-            print("gate425-remote-macs-10 png: \(path)")
+            try SettingsRender.write(item.view, scheme: .light, to: url)
+            print("gate425-remote-macs-10 png: \(url.path)")
         }
     }
 }

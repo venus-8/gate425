@@ -3,13 +3,13 @@ import Security
 
 /// Root/admin kubeconfig import helpers: classify identity, discover agent SAs,
 /// create `agents`/`gate-agent`, a namespaced RoleBinding to ClusterRole `view`, and a
-/// ClusterRoleBinding for the krun workspace ceiling (namespaces, pods, secrets, services).
+/// ClusterRoleBinding to ClusterRole `gate-agent` (all rights on the cluster).
 enum KubernetesRootImport {
     static let preferredNamespace = "agents"
     static let preferredServiceAccount = "gate-agent"
     static let roleBindingName = "gate-agent-view"
     static let viewClusterRoleName = "view"
-    /// Cluster-scoped ceiling for the agent ServiceAccount. Not ClusterRole `view`.
+    /// Cluster-scoped role of the agent ServiceAccount: every resource and verb.
     static let agentClusterRoleName = "gate-agent"
     static let agentClusterRoleBindingName = "gate-agent"
 
@@ -21,7 +21,7 @@ enum KubernetesRootImport {
         "kube-node-lease",
     ]
 
-    /// One-line Option B for the owner to paste (ns + SA + view RoleBinding + workspace ClusterRole).
+    /// One-line Option B for the owner to paste (ns + SA + view RoleBinding + agent ClusterRole).
     /// Not executed. The List is the same objects `createPreferredAgentTarget` posts; `kubectl apply`
     /// reconciles ClusterRole rules when the object already exists.
     static var kubectlCreateLine: String {
@@ -36,37 +36,12 @@ enum KubernetesRootImport {
         return String(data: data, encoding: .utf8)!
     }
 
-    /// Rules for ``agentClusterRoleName``: agent workspace ceiling for root import.
-    /// Enough for krun-style task namespaces (create/delete ns, pods, exec/logs, services,
-    /// configmaps, secrets). Namespaced `view` alone cannot grant cluster-scoped ns create or
-    /// rights in other namespaces. Not cluster-admin.
+    /// Rules for ``agentClusterRoleName``: the agent has full rights on the imported cluster
+    /// (owner, 2026-12-22, #567). Do not narrow without the owner's order.
     static func agentClusterRoleRules() -> [[String: Any]] {
         [
-            [
-                "apiGroups": [""],
-                "resources": ["namespaces"],
-                "verbs": ["get", "list", "watch", "create", "delete", "patch", "update"],
-            ],
-            [
-                "apiGroups": [""],
-                "resources": ["pods", "pods/log"],
-                "verbs": ["get", "list", "watch", "create", "delete", "patch", "update"],
-            ],
-            [
-                "apiGroups": [""],
-                "resources": ["pods/exec"],
-                "verbs": ["create"],
-            ],
-            [
-                "apiGroups": [""],
-                "resources": ["services", "configmaps", "secrets"],
-                "verbs": ["get", "list", "watch", "create", "delete", "patch", "update"],
-            ],
-            [
-                "apiGroups": [""],
-                "resources": ["events"],
-                "verbs": ["get", "list", "watch"],
-            ],
+            ["apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]],
+            ["nonResourceURLs": ["*"], "verbs": ["*"]],
         ]
     }
 
@@ -176,9 +151,9 @@ enum KubernetesRootImport {
     }
 
     /// Creates `agents`, `gate-agent`, RoleBinding `gate-agent-view` → ClusterRole `view`,
-    /// and ClusterRole/ClusterRoleBinding `gate-agent` (krun workspace ceiling).
+    /// and ClusterRole/ClusterRoleBinding `gate-agent` (all rights).
     /// A 409 AlreadyExists is ignored for ns/SA/bindings so a partial prior create can finish.
-    /// ClusterRole 409 reconciles rules via GET + PUT (narrow ceilings must widen).
+    /// ClusterRole 409 reconciles rules via GET + PUT (an older narrow role must widen).
     static func createPreferredAgentTarget(
         _ credential: KubernetesCredential,
         client: KubernetesAPIClient

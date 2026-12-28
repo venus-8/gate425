@@ -1,6 +1,6 @@
 import XCTest
 
-/// The owner's backup round trip through Settings → Sources, with the real save and open panels.
+/// The owner's backup round trip through Settings → Backup, with the real save and open panels.
 /// The app runs with `-gate425-ui-test-stub`: the source lists live in a throwaway defaults suite,
 /// the secrets in memory and Touch ID is replaced by an unevaluated context. Runs in the repo's
 /// Tart guest (`make e2e-guest`), never on the host: it takes mouse, keyboard and focus.
@@ -15,7 +15,6 @@ final class BackupUITests: XCTestCase {
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-gate425-ui-test-stub", "YES",
-            "-settings.selectedTab", "sources",
         ]
         app.launch()
         defer { app.terminate() }
@@ -23,11 +22,13 @@ final class BackupUITests: XCTestCase {
         let settings = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Settings'")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings button not found; tree:\n\(app.debugDescription)")
         settings.click()
+        app.buttons["Sources"].click()
         addKVSource(app)
+        app.buttons["Backup"].click()
         attach(app.windows["com_apple_SwiftUI_Settings_window"], name: "backup-header")
 
         // Export: the key sheet, then the real save panel.
-        let export = app.buttons["Export backup…"].firstMatch
+        let export = app.buttons["Export Backup…"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 10), "no Export button; tree:\n\(app.debugDescription)")
         export.click()
         let keyText = app.staticTexts["backup-recovery-key"]
@@ -46,6 +47,7 @@ final class BackupUITests: XCTestCase {
         done.click()
 
         // Lose the source.
+        app.buttons["Sources"].click()
         app.buttons["Remove"].firstMatch.click()
         let dialog = app.sheets.firstMatch
         XCTAssertTrue(dialog.waitForExistence(timeout: 10), "no removal question")
@@ -53,7 +55,8 @@ final class BackupUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForNonExistence(timeout: 10), "the source was not removed")
 
         // Restore: the real open panel, the key, the preview, the write.
-        app.buttons["Restore from backup…"].firstMatch.click()
+        app.buttons["Backup"].click()
+        app.buttons["Restore from Backup…"].firstMatch.click()
         let open = panel("open-panel", in: app)
         let file = open.descendants(matching: .any)
             .matching(NSPredicate(format: "value ENDSWITH '.gate425backup'")).firstMatch
@@ -78,6 +81,7 @@ final class BackupUITests: XCTestCase {
         app.buttons["Done"].click()
 
         // The restored source holds its value.
+        app.buttons["Sources"].click()
         let edit = app.buttons["Edit"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 15), "the source did not come back")
         edit.click()

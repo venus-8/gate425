@@ -22,6 +22,18 @@ struct KubernetesClusterImporter {
     let verifyTokenTarget: (KubernetesCredential) async throws -> Void
     var now: () -> Date = Date.init
     var readFile: (String) throws -> Data = { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+    /// The "Allow password approval" switch, read only when biometry is unavailable.
+    var passwordApproval: () -> Bool = { false }
+    /// The password sheet; `nil` when cancelled or failed.
+    var confirmWithPassword: () async -> VaultAuthorization? = { nil }
+
+    private var confirmation: SettingsConfirmation {
+        SettingsConfirmation(
+            protection: ApprovalProtection(biometry: biometryAvailable(), passwordApproval: passwordApproval()),
+            confirmWithBiometry: confirmWithBiometry,
+            confirmWithPassword: confirmWithPassword
+        )
+    }
 
     static var confirmationTitle: String {
         String(localized: "Import Kubernetes cluster into gate425")
@@ -87,13 +99,14 @@ struct KubernetesClusterImporter {
             throw error
         }
 
-        guard biometryAvailable() else {
+        let previous = clusterStore.clusters().first { $0.id == id }
+        let mode: VaultAtRestMode
+        let authorization: VaultAuthorization
+        do {
+            (mode, authorization) = try await confirmation.forImport(replacing: previous?.atRestMode)
+        } catch {
             credential.wipeSecret()
-            throw VaultError.noBiometry
-        }
-        guard let authorization = await confirmWithBiometry() else {
-            credential.wipeSecret()
-            throw VaultError.cancelled
+            throw error
         }
 
         let record = KubernetesClusterRecord(
@@ -103,12 +116,23 @@ struct KubernetesClusterImporter {
             namespace: credential.namespace,
             serviceAccount: credential.serviceAccount,
             keychainAccount: KubernetesClusterRecord.keychainAccount(for: id),
-            importedAt: now()
+            importedAt: now(),
+            atRestMode: mode
         )
 
         do {
             defer { authorization.invalidate() }
-            try secretSource.store(credential, for: record, authorization: replacing == nil ? nil : authorization)
+            if replacing == nil {
+                try confirmation.storeNew(mode) {
+                    try secretSource.store(credential, for: record, authorization: nil)
+                } readBack: {
+                    try secretSource.load(for: record, authorization: authorization).wipeSecret()
+                } remove: {
+                    try secretSource.remove(for: record)
+                }
+            } else {
+                try secretSource.store(credential, for: record, authorization: authorization)
+            }
         } catch {
             credential.wipeSecret()
             throw error
@@ -157,8 +181,7 @@ struct KubernetesClusterImporter {
         }
         let first = try renameCheck(id: id, alias: normalized)
         if !first.changes { return first.record }
-        guard biometryAvailable() else { throw VaultError.noBiometry }
-        guard let authorization = await confirmWithBiometry() else { throw VaultError.cancelled }
+        let authorization = try await confirmation.forItem(first.record.atRestMode)
         defer { authorization.invalidate() }
         // The list may have changed while the sheet was up; check again against the current one.
         let (current, changes) = try renameCheck(id: id, alias: normalized)

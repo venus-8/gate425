@@ -16,19 +16,23 @@ enum PolicyEvaluator {
     ///     Otherwise the requested map is used as-is (levels above or outside `normal` elevate).
     ///   - requestedTTLSeconds: For a normal request, clamped to the policy maximum. Ignored for
     ///     elevation, which uses the policy's exact elevation duration.
+    ///   - highRiskSource: The App that serves the request (or an automatic candidate) is
+    ///     high-risk. Then an owner-wide request stays elevated.
     static func evaluate(
         policy: PolicyDocument,
         owner: String,
         requestedRepositories: [String]?,
         requestedPermissions: [String: PolicyPermissionLevel]?,
-        requestedTTLSeconds: Int?
+        requestedTTLSeconds: Int?,
+        highRiskSource: Bool = false
     ) -> PolicyDecision {
         let repositories = effectiveRepositories(requestedRepositories: requestedRepositories)
         let permissions = effectivePermissions(normal: policy.normal, requested: requestedPermissions)
         let reasons = BroadGrant.reasons(
             repositories: repositories,
             permissions: permissions,
-            normal: policy.normal
+            normal: policy.normal,
+            highRiskSource: highRiskSource
         )
         let tier: PolicyTier = reasons.isEmpty ? .normal : .elevated(reasons: reasons)
         let ttl: Int
@@ -95,7 +99,6 @@ enum PolicyEvaluator {
 
     /// Short strings catalog returns as `elevated_when`.
     static let elevatedWhenDescriptions: [String] = [
-        "owner-wide repositories",
         "admin",
         "any permission outside normal or above its level",
     ]

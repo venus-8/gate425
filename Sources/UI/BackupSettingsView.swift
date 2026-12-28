@@ -1,28 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Settings → Sources header: the two ways keys leave and come back, both owner-made.
-struct BackupSettingsButtons: View {
-    /// Why export and restore are off on this Mac; `nil` when they work.
-    let unavailableReason: String?
-    let onExport: () -> Void
-    let onRestore: () -> Void
-
-    var body: some View {
-        HStack(spacing: Theme.Spacing.gutterXS) {
-            SettingsOutlineButton(title: String(localized: "Export backup…"), action: onExport)
-            SettingsOutlineButton(title: String(localized: "Restore from backup…"), action: onRestore)
-        }
-        .disabled(unavailableReason != nil)
-        .opacity(unavailableReason == nil ? 1 : 0.5)
-        .help(unavailableReason ?? String(localized: "Every source key in one encrypted file, opened only with a recovery key shown at export."))
-    }
-
-    static var relayClientReason: String {
-        String(localized: "This Mac is a relay client and holds no keys. Export and restore on the gate Mac.")
-    }
-}
-
 /// The file the owner picked for a restore.
 struct BackupRestoreSelection: Identifiable {
     let id = UUID()
@@ -73,19 +51,20 @@ struct ExportBackupSheet: View {
     @State private var saveError: String?
     @State private var savedPath: String?
     @State private var copied = false
+    var onSaved: (Data) -> Void = { _ in }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-            Text("Export Backup")
-                .font(Theme.Typography.titleSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-            if let export {
-                recoveryKey(export)
-            } else if let errorMessage {
-                BackupNote(text: errorMessage, isError: true)
-            } else {
-                ProgressView("Waiting for Touch ID…")
+        SettingsSheetScaffold(title: String(localized: "Export Backup")) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
+                if let export {
+                    recoveryKey(export)
+                } else if let errorMessage {
+                    BackupNote(text: errorMessage, isError: true)
+                } else {
+                    ProgressView("Waiting for Touch ID…")
+                }
             }
+        } footer: {
             HStack {
                 if savedPath == nil {
                     Button(export == nil ? String(localized: "Close") : String(localized: "Discard")) { dismiss() }
@@ -101,8 +80,6 @@ struct ExportBackupSheet: View {
                 }
             }
         }
-        .padding(Theme.Spacing.gutterLG)
-        .frame(width: 520)
         .interactiveDismissDisabled(export != nil)
         .task {
             guard export == nil, errorMessage == nil else { return }
@@ -157,7 +134,10 @@ struct ExportBackupSheet: View {
     private func save(_ file: Data) {
         saveError = nil
         do {
-            savedPath = try BackupPanels.save(file)?.path
+            if let url = try BackupPanels.save(file) {
+                savedPath = url.path
+                onSaved(file)
+            }
         } catch {
             saveError = String(localized: "Could not write the file: \(error.localizedDescription)")
         }
@@ -177,26 +157,26 @@ struct RestoreBackupSheet: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-            Text("Restore from Backup")
-                .font(Theme.Typography.titleSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-            BackupNote(text: selection.fileName)
-            if let report {
-                results(report)
-            } else if let contents {
-                preview(contents)
-            } else {
-                SecureField("Recovery key", text: $keyText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Theme.Typography.monoSM)
-                    .accessibilityIdentifier("backup-restore-key")
-                    .onSubmit { open() }
+        SettingsSheetScaffold(title: String(localized: "Restore from Backup")) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
+                BackupNote(text: selection.fileName)
+                if let report {
+                    results(report)
+                } else if let contents {
+                    preview(contents)
+                } else {
+                    SecureField("Recovery key", text: $keyText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(Theme.Typography.monoSM)
+                        .accessibilityIdentifier("backup-restore-key")
+                        .onSubmit { open() }
+                }
+                if let errorMessage {
+                    BackupNote(text: errorMessage, isError: true)
+                        .accessibilityIdentifier("backup-restore-error")
+                }
             }
-            if let errorMessage {
-                BackupNote(text: errorMessage, isError: true)
-                    .accessibilityIdentifier("backup-restore-error")
-            }
+        } footer: {
             HStack {
                 if report == nil {
                     Button("Cancel") { dismiss() }
@@ -216,8 +196,6 @@ struct RestoreBackupSheet: View {
                 }
             }
         }
-        .padding(Theme.Spacing.gutterLG)
-        .frame(width: 520)
         .interactiveDismissDisabled(busy)
         .onDisappear {
             keyText = ""
@@ -321,17 +299,11 @@ private struct BackupList: View {
     let title: String
     let lines: [String]
     var isError = false
-    private static let visibleLines = 8
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
             SettingsChrome.sectionHeader(title)
-            if lines.count > Self.visibleLines {
-                ScrollView { rows }
-                    .frame(height: 160)
-            } else {
-                rows
-            }
+            rows
         }
     }
 
@@ -388,6 +360,7 @@ enum BackupFormatting {
         switch reason {
         case .noKey: String(localized: "no key stored on this Mac")
         case .damaged: String(localized: "the stored key is damaged")
+        case .passwordApproved: String(localized: "approved with the Mac password, never backed up")
         }
     }
 

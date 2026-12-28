@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Settings → Sources → KV: the add and edit sheets. The list row lives in
-/// `SourcesSettingsView`. No value is ever shown in clear text: the value fields are
-/// `SecureField`s and there is no reveal button.
+/// `SourcesSettingsView`. Values are masked until the user reveals them.
 
 // MARK: - Add sheet
 
@@ -11,56 +10,32 @@ struct ImportKVSourceSheet: View {
     let onImported: (KVSourceRecord) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.settingsSourceImportContext) private var context
     @State private var model = KVFormModel()
     @State private var highRisk = false
     @State private var isImporting = false
     @State private var errorMessage: String?
+    @State private var usesPassword = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            KVSheetHeader(title: String(localized: "Add KV Source"))
-            SettingsCardDivider()
-
+        SettingsSheetScaffold(title: String(localized: "Add Source")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                KVFormFields(
-                    model: $model,
-                    uidText: String(localized: "Assigned on import"),
-                    showsFields: true
-                )
-                HighRiskSourceField(isOn: $highRisk)
-                KVSealNote()
+                if let context {
+                    SettingsSourceTypeSelector(selection: context.kind, isEnabled: !isImporting)
+                }
+                KVFormFields(model: $model, uidText: nil, showsFields: true)
+                SettingsRiskAndLabelRow(isHighRisk: $highRisk)
                 if let errorMessage {
-                    Text(errorMessage)
-                        .font(Theme.Typography.bodyMD)
-                        .foregroundStyle(Theme.Colors.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(errorMessage).font(Theme.Typography.bodyMD)
+                        .foregroundStyle(Theme.Colors.error).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(Theme.Spacing.gutterLG)
-
-            SettingsCardDivider()
-
-            HStack {
-                SettingsOutlineButton(title: String(localized: "Cancel")) {
-                    clearValues()
-                    dismiss()
-                }
-                Spacer()
-                SettingsPrimaryButton(
-                    title: isImporting
-                        ? String(localized: "Sealing…")
-                        : String(localized: "Seal & Import"),
-                    isEnabled: !isImporting && model.canSubmit
-                ) {
-                    Task { await runImport() }
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.gutterLG)
-            .padding(.vertical, Theme.Spacing.gutterMD)
-            .background(Theme.Colors.surfaceContainerLow)
+        } footer: {
+            SettingsSealFooter(usesPassword: usesPassword,
+                primaryTitle: isImporting ? String(localized: "Sealing…") : String(localized: "Seal & Import"), isPrimaryEnabled: !isImporting && model.canSubmit, isCancelEnabled: !isImporting,
+                onCancel: { clearValues(); dismiss() }, onPrimary: { Task { await runImport() } })
         }
-        .frame(minWidth: KVSheetLayout.minWidth)
-        .background(Theme.Colors.card)
+        .task { usesPassword = ApprovalProtection.system().asksPassword() }
         .onDisappear { clearValues() }
     }
 
@@ -75,7 +50,9 @@ struct ImportKVSourceSheet: View {
             onImported(record)
             dismiss()
         } catch {
-            errorMessage = KVSettingsFormatting.errorSentence(error)
+            errorMessage = UIFormatting.sentence(
+                error, usesPassword: usesPassword, otherwise: KVSettingsFormatting.errorSentence
+            )
         }
     }
 
@@ -108,6 +85,7 @@ struct EditKVSourceSheet: View {
     @State private var highRisk = false
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var usesPassword = false
 
     init(
         appDelegate: Gate425AppDelegate,
@@ -121,50 +99,23 @@ struct EditKVSourceSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            KVSheetHeader(title: String(localized: "Edit KV Source"))
-            SettingsCardDivider()
-
+        SettingsSheetScaffold(title: String(localized: "Edit KV Source")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-                KVFormFields(
-                    model: $model,
-                    uidText: record.uid,
-                    showsFields: phase == .loaded,
-                    belowName: { statusBlock }
-                )
-                HighRiskSourceField(isOn: $highRisk)
-                KVSealNote()
+                KVFormFields(model: $model, uidText: record.uid, showsFields: phase == .loaded, belowName: { statusBlock })
+                SettingsRiskAndLabelRow(isHighRisk: $highRisk)
                 if let errorMessage {
-                    Text(errorMessage)
-                        .font(Theme.Typography.bodyMD)
-                        .foregroundStyle(Theme.Colors.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(errorMessage).font(Theme.Typography.bodyMD)
+                        .foregroundStyle(Theme.Colors.error).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(Theme.Spacing.gutterLG)
-
-            SettingsCardDivider()
-
-            HStack {
-                SettingsOutlineButton(title: String(localized: "Cancel")) {
-                    end()
-                    dismiss()
-                }
-                Spacer()
-                SettingsPrimaryButton(
-                    title: isSaving ? String(localized: "Saving…") : String(localized: "Save"),
-                    isEnabled: canSave
-                ) {
-                    Task { await runSave() }
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.gutterLG)
-            .padding(.vertical, Theme.Spacing.gutterMD)
-            .background(Theme.Colors.surfaceContainerLow)
+        } footer: {
+            SettingsSealFooter(usesPassword: usesPassword,
+                biometricNotice: String(localized: "Touch ID seals in hardware on save"),
+                primaryTitle: isSaving ? String(localized: "Saving…") : String(localized: "Save"), isPrimaryEnabled: canSave, isCancelEnabled: !isSaving,
+                onCancel: { end(); dismiss() }, onPrimary: { Task { await runSave() } })
         }
-        .frame(minWidth: KVSheetLayout.minWidth)
-        .background(Theme.Colors.card)
         .task { highRisk = await appDelegate.isHighRisk(record.id) }
+        .task { usesPassword = ApprovalProtection.system().asksPassword(for: record.atRestMode) }
         .task { await load() }
         .onDisappear { end() }
     }
@@ -175,7 +126,11 @@ struct EditKVSourceSheet: View {
         case .loading:
             HStack(spacing: Theme.Spacing.gutterSM) {
                 ProgressView().controlSize(.small)
-                Text("Waiting for Touch ID to read the sealed values…")
+                Text(
+                    usesPassword
+                        ? String(localized: "Waiting for your Mac password to read the sealed values…")
+                        : String(localized: "Waiting for Touch ID to read the sealed values…")
+                )
                     .font(Theme.Typography.bodySM)
                     .foregroundStyle(Theme.Colors.onSurfaceVariant)
             }
@@ -218,7 +173,11 @@ struct EditKVSourceSheet: View {
             phase = .loaded
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed(KVSettingsFormatting.errorSentence(error))
+            phase = .failed(UIFormatting.sentence(
+                error,
+                usesPassword: ApprovalProtection.system().asksPassword(for: record.atRestMode),
+                otherwise: KVSettingsFormatting.errorSentence
+            ))
         }
     }
 
@@ -238,7 +197,9 @@ struct EditKVSourceSheet: View {
             onSaved(saved)
             dismiss()
         } catch {
-            errorMessage = KVSettingsFormatting.errorSentence(error)
+            errorMessage = UIFormatting.sentence(
+                error, usesPassword: usesPassword, otherwise: KVSettingsFormatting.errorSentence
+            )
         }
     }
 
@@ -252,64 +213,17 @@ struct EditKVSourceSheet: View {
 
 // MARK: - Shared pieces
 
-private enum KVSheetLayout {
-    static let minWidth: CGFloat = 480
-    /// Rows past this many scroll instead of growing the sheet.
-    static let visibleRows = 6
-    static let rowHeight: CGFloat = 40
-}
-
-struct KVSheetHeader: View {
-    let title: String
-
-    var body: some View {
-        HStack {
-            Text(title)
-                .font(Theme.Typography.titleSM)
-                .foregroundStyle(Theme.Colors.onSurface)
-            Spacer()
-            Image(systemName: "lock.fill")
-                .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                .foregroundStyle(Theme.Colors.primary)
-        }
-        .padding(.horizontal, Theme.Spacing.gutterLG)
-        .padding(.vertical, Theme.Spacing.gutterMD)
-        .background(Theme.Colors.surfaceContainerLow)
-    }
-}
-
-private struct KVSealNote: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.gutterSM) {
-            Image(systemName: "touchid")
-                .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                .foregroundStyle(Theme.Colors.primary)
-            Text("Touch ID seals these secrets on this Mac. Agents get them only through gate425 kv-env under a Touch ID grant.")
-                .font(Theme.Typography.bodySM)
-                .foregroundStyle(Theme.Colors.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Theme.Spacing.gutterMD)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.surfaceContainer)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-        )
-    }
-}
-
 /// UID (read-only), Name and the Key / Value rows.
 private struct KVFormFields<Below: View>: View {
+    @FocusState private var nameFocused: Bool
     @Binding var model: KVFormModel
-    let uidText: String
+    let uidText: String?
     let showsFields: Bool
     @ViewBuilder var belowName: () -> Below
 
     init(
         model: Binding<KVFormModel>,
-        uidText: String,
+        uidText: String?,
         showsFields: Bool,
         @ViewBuilder belowName: @escaping () -> Below
     ) {
@@ -321,23 +235,13 @@ private struct KVFormFields<Below: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterMD) {
-            fieldBlock(title: String(localized: "UID")) {
-                HStack {
-                    Text(verbatim: uidText)
-                        .font(Theme.Typography.monoSM)
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .textSelection(.enabled)
-                    Spacer(minLength: Theme.Spacing.gutterSM)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: Theme.Layout.settingsActionGlyphPointSize))
-                        .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                        .accessibilityHidden(true)
-                }
+            if let uidText {
+                CopyableText(uidText, display: String(localized: "UID: \(uidText)"), accessibilityID: "source-uid")
             }
-            .accessibilityElement(children: .combine)
 
-            fieldBlock(title: String(localized: "Name")) {
+            SettingsFormField(String(localized: "Name")) {
                 TextField("e.g. app-secrets", text: $model.name)
+                    .focused($nameFocused)
                     .textFieldStyle(.plain)
                     .font(Theme.Typography.bodyMD)
                     .accessibilityIdentifier("kv-name-field")
@@ -349,6 +253,7 @@ private struct KVFormFields<Below: View>: View {
                 fieldsSection
             }
         }
+        .settingsInitialFieldFocus($nameFocused)
     }
 
     private var fieldsSection: some View {
@@ -362,14 +267,7 @@ private struct KVFormFields<Below: View>: View {
                     model.addRow()
                 }
             }
-            if model.rows.count > KVSheetLayout.visibleRows {
-                ScrollView {
-                    rowList
-                }
-                .frame(height: CGFloat(KVSheetLayout.visibleRows) * KVSheetLayout.rowHeight)
-            } else {
-                rowList
-            }
+            rowList
         }
     }
 
@@ -377,36 +275,34 @@ private struct KVFormFields<Below: View>: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
             ForEach($model.rows) { $row in
                 HStack(spacing: Theme.Spacing.gutterXS) {
-                    box {
-                        TextField("Key", text: $row.key)
-                            .textFieldStyle(.plain)
-                            .font(Theme.Typography.monoSM)
-                            .accessibilityLabel("Secret key")
-                            .accessibilityIdentifier("kv-key-field")
-                    }
-                    box {
-                        HStack(spacing: Theme.Spacing.gutterXS) {
-                            Group {
-                                if row.isValueRevealed {
-                                    TextField("Value", text: $row.value)
-                                } else {
-                                    SecureField("Value", text: $row.value)
-                                }
+                    TextField("Key", text: $row.key)
+                        .textFieldStyle(.plain)
+                        .font(Theme.Typography.monoSM)
+                        .accessibilityLabel("Secret key")
+                        .accessibilityIdentifier("kv-key-field")
+                        .settingsFormFieldChrome()
+                    HStack(spacing: Theme.Spacing.gutterXS) {
+                        Group {
+                            if row.isValueRevealed {
+                                TextField("Value", text: $row.value)
+                            } else {
+                                SecureField("Value", text: $row.value)
                             }
-                            .textFieldStyle(.plain)
-                            .font(Theme.Typography.monoSM)
-                            .accessibilityLabel("Secret value")
-                            .accessibilityIdentifier("kv-value-field")
-                            Button {
-                                row.isValueRevealed.toggle()
-                            } label: {
-                                Image(systemName: row.isValueRevealed ? "eye.slash" : "eye")
-                                    .foregroundStyle(Theme.Colors.onSurfaceVariant)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(row.isValueRevealed ? "Hide value" : "Show value")
                         }
+                        .textFieldStyle(.plain)
+                        .font(Theme.Typography.monoSM)
+                        .accessibilityLabel("Secret value")
+                        .accessibilityIdentifier("kv-value-field")
+                        Button {
+                            row.isValueRevealed.toggle()
+                        } label: {
+                            Image(systemName: row.isValueRevealed ? "eye.slash" : "eye")
+                                .foregroundStyle(Theme.Colors.onSurfaceVariant)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(row.isValueRevealed ? "Hide value" : "Show value")
                     }
+                    .settingsFormFieldChrome()
                     Button {
                         model.removeRow(id: row.id)
                     } label: {
@@ -415,37 +311,17 @@ private struct KVFormFields<Below: View>: View {
                             .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     }
                     .buttonStyle(.plain)
+                    .disabled(model.rows.count == 1)
                     .accessibilityLabel("Remove field")
                     .help("Remove field")
                 }
             }
         }
     }
-
-    private func fieldBlock<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.gutterXS) {
-            Text(title)
-                .font(Theme.Typography.labelLG)
-                .foregroundStyle(Theme.Colors.onSurface)
-            box(content: content)
-        }
-    }
-
-    private func box<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(.horizontal, Theme.Spacing.gutterMD)
-            .padding(.vertical, Theme.Spacing.gutterXS)
-            .background(Theme.Colors.surfaceContainerLow)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                    .stroke(Theme.Colors.outlineVariant, lineWidth: Theme.Layout.hairline)
-            )
-    }
 }
 
 extension KVFormFields where Below == EmptyView {
-    init(model: Binding<KVFormModel>, uidText: String, showsFields: Bool) {
+    init(model: Binding<KVFormModel>, uidText: String?, showsFields: Bool) {
         self.init(model: model, uidText: uidText, showsFields: showsFields) { EmptyView() }
     }
 }

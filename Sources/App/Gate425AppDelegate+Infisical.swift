@@ -17,7 +17,11 @@ extension Gate425AppDelegate {
             confirmWithBiometry: {
                 await Self.confirmImportWithTouchID(reason: InfisicalIdentityImporter.revealConfirmationTitle)
             },
-            endIdentityGrants: {}
+            endIdentityGrants: {},
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: InfisicalIdentityImporter.revealConfirmationTitle, factor: .password)
+            }
         )
         return try await importer.revealClientSecret(id: id)
     }
@@ -48,6 +52,10 @@ extension Gate425AppDelegate {
                 if let replacing {
                     await broker.endGrants(forInfisicalIdentity: replacing)
                 }
+            },
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: InfisicalIdentityImporter.confirmationTitle, factor: .password)
             }
         )
         return try await importer.importIdentity(
@@ -74,7 +82,11 @@ extension Gate425AppDelegate {
             confirmWithBiometry: {
                 await Self.confirmImportWithTouchID(reason: InfisicalIdentityImporter.renameConfirmationTitle)
             },
-            endIdentityGrants: {}
+            endIdentityGrants: {},
+            passwordApproval: { PasswordApprovalSetting.load() },
+            confirmWithPassword: {
+                await Self.confirm(reason: InfisicalIdentityImporter.renameConfirmationTitle, factor: .password)
+            }
         )
         return try await importer.renameIdentity(id: id, alias: alias)
     }

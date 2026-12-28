@@ -71,6 +71,7 @@ struct GateRelayCoordinatorTests {
             let relayName: String?
             let reason: String?
             let clientKey: String
+            let minRemainingMinutes: Int?
         }
         private let lock = NSLock()
         private(set) var tokenCalls: [TokenCall] = []
@@ -103,7 +104,8 @@ struct GateRelayCoordinatorTests {
                     host: host,
                     relayName: relayName,
                     reason: reason,
-                    clientKey: peer.client.key
+                    clientKey: peer.client.key,
+                    minRemainingMinutes: arguments.minRemainingMinutes
                 ))
                 tokenEntered = true
             }
@@ -434,6 +436,7 @@ struct GateRelayCoordinatorTests {
             "owner": .string("acme"),
             "repo": .string("gate425"),
             "permissions": .object(["contents": .string("read")]),
+            "min_remaining_minutes": .number(45),
         ]))
         let call = try #require(ApprovalRelayWire.relayCall(
             callID: "call-1",
@@ -450,6 +453,7 @@ struct GateRelayCoordinatorTests {
         #expect(broker.tokenCalls.first?.relayName == "mini.local")
         #expect(broker.tokenCalls.first?.reason == "review PR")
         #expect(broker.tokenCalls.first?.clientKey == "agentCLI:/opt/claude")
+        #expect(broker.tokenCalls.first?.minRemainingMinutes == 45)
         let reply = transport.sent.last { $0.connection == id && $0.envelope.type == .relayReply }?.envelope
         #expect(reply?.callID == "call-1")
         #expect(reply?.relayResult != nil)

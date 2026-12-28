@@ -47,6 +47,8 @@ struct GitHubAppCheckReport: Sendable, Equatable {
     let owners: [String]?
     /// Present once the Check has signed a JWT. Unlock and signing errors are transient UI feedback.
     var signingKey: GitHubAppSigningKey?
+    /// The confirmation the Check asked for; words the unlock failure.
+    var factor: VaultAtRestMode? = .biometric
 
     func isCurrent(in apps: [GitHubAppRecord]) -> Bool {
         guard let signingKey else { return true }
@@ -65,15 +67,19 @@ struct GitHubAppCheckReport: Sendable, Equatable {
             let detail = failed.message ?? String(localized: "failed")
             let github = failed.status.map { String(localized: "GitHub HTTP \(String($0)): ") } ?? ""
             // step.rawValue is the Check step id (unlock / jwt / …), left as data.
-            return "\(failed.step.rawValue): \(github)\(detail)\n\(Self.whatToDo(for: failed))"
+            return "\(failed.step.rawValue): \(github)\(detail)\n\(Self.whatToDo(for: failed, factor: factor))"
         }
         return String(localized: "Check did not run.")
     }
 
-    private static func whatToDo(for failed: GitHubAppCheckStepResult) -> String {
+    private static func whatToDo(for failed: GitHubAppCheckStepResult, factor: VaultAtRestMode?) -> String {
         switch failed.step {
         case .unlock:
-            return String(localized: "Approve with Touch ID.")
+            switch factor {
+            case .biometric: return String(localized: "Approve with Touch ID.")
+            case .password: return String(localized: "Approve with your Mac password.")
+            case nil: return String(localized: "Turn on Allow password approval in Settings → Sources.")
+            }
         case .jwt:
             return String(localized: "Import the App's private key again in Settings → GitHub Apps.")
         case .getApp:
@@ -96,13 +102,14 @@ enum GitHubAppCheck {
         String(localized: "Check GitHub App in gate425")
     }
 
-    /// Runs the Check for `id`. `confirm` is the Touch ID sheet (import pattern); `hasLiveGrant`
+    /// Runs the Check for `id`. `confirm` is the sheet of `factor` (import pattern); `hasLiveGrant`
     /// decides whether `vault.drop()` runs after the GitHub steps (keys stay while a grant lives).
     /// Returns nil when the App no longer has the signing key used for this Check.
     static func run(
         id: GitHubAppRecord.ID,
         vault: Vault,
         client: GitHubAPIClient,
+        factor: VaultAtRestMode? = .biometric,
         confirm: @Sendable () async -> VaultAuthorization?,
         hasLiveGrant: @Sendable () async -> Bool
     ) async -> GitHubAppCheckReport? {
@@ -117,18 +124,20 @@ enum GitHubAppCheck {
 
         guard let authorization = await confirm() else {
             return GitHubAppCheckReport(
-                steps: [.failed(.unlock, message: String(localized: "Touch ID was refused or unavailable."))],
+                steps: [.failed(.unlock, message: refusedMessage(factor))],
                 appName: nil,
-                owners: nil
+                owners: nil,
+                factor: factor
             )
         }
         do {
             try await vault.load(authorization: authorization)
         } catch {
             return GitHubAppCheckReport(
-                steps: [.failed(.unlock, message: ownerMessage(for: error))],
+                steps: [.failed(.unlock, message: ownerMessage(for: error, factor: factor))],
                 appName: nil,
-                owners: nil
+                owners: nil,
+                factor: factor
             )
         }
 
@@ -254,16 +263,29 @@ enum GitHubAppCheck {
             return .failed(step, message: detail)
         case .grantEnded:
             return .failed(step, message: error.message)
+        case .minimumRemainingLifetimeNotMet:
+            return .failed(step, message: error.message)
         }
     }
 
-    private static func ownerMessage(for error: Error) -> String {
+    private static func refusedMessage(_ factor: VaultAtRestMode?) -> String {
+        switch factor {
+        case .biometric: String(localized: "Touch ID was refused or unavailable.")
+        case .password: String(localized: "The password prompt was refused or unavailable.")
+        case nil: String(localized: "Password approval is off.")
+        }
+    }
+
+    private static func ownerMessage(for error: Error, factor: VaultAtRestMode? = .biometric) -> String {
         if let github = error as? GitHubProviderError {
             return github.message
         }
         switch error as? VaultError {
-        case .cancelled: return String(localized: "Touch ID was refused or unavailable.")
-        case .authorizationRequired: return String(localized: "Touch ID authorization failed.")
+        case .cancelled: return refusedMessage(factor)
+        case .authorizationRequired:
+            return factor == .password
+                ? String(localized: "Password authorization failed.")
+                : String(localized: "Touch ID authorization failed.")
         case .notConfigured: return String(localized: "No key imported.")
         case .keyNotLoaded: return String(localized: "The key is not loaded.")
         case .noBiometry: return String(localized: "This Mac has no Touch ID.")

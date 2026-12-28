@@ -3,6 +3,12 @@ import Foundation
 /// How the owner approved the grant.
 enum GrantApprovedVia: String, Sendable, Equatable {
     case touchID
+    /// The macOS account password, for a `password` source.
+    case password
+
+    init(_ factor: VaultAtRestMode) {
+        self = factor == .password ? .password : .touchID
+    }
 }
 
 /// A live grant as the UI and `status` show it. No token, no key.
@@ -240,8 +246,9 @@ struct GitHubTokenReply: Sendable, Equatable, CustomStringConvertible, CustomDeb
     let repositories: [String]
     let permissions: [String: String]
     let grantExpiresAt: Date
+    let cached: Bool
 
-    /// `{token, expires_at, repositories, permissions, grant_expires_at}`; dates ISO 8601.
+    /// `{token, expires_at, repositories, permissions, grant_expires_at, cached}`; dates ISO 8601.
     var json: AgentJSON {
         .object([
             "token": .string(token),
@@ -249,12 +256,13 @@ struct GitHubTokenReply: Sendable, Equatable, CustomStringConvertible, CustomDeb
             "repositories": .array(repositories.map(AgentJSON.string)),
             "permissions": .object(permissions.mapValues(AgentJSON.string)),
             "grant_expires_at": .string(grantExpiresAt.formatted(.iso8601)),
+            "cached": .bool(cached),
         ])
     }
 
     var description: String {
         "GitHubTokenReply(redacted, expiresAt: \(expiresAt.timeIntervalSince1970), "
-            + "repositories: \(repositories.count), permissions: \(permissions.count))"
+            + "repositories: \(repositories.count), permissions: \(permissions.count), cached: \(cached))"
     }
 
     var debugDescription: String { description }

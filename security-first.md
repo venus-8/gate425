@@ -9,6 +9,7 @@ Gate425 is not a key vault. It is a gate to the macOS Keychain. Your master cred
 - **This Mac only** (`WhenUnlockedThisDeviceOnly`, not synchronizable): never synced to iCloud, never restored onto another Mac from a backup, unreadable while the Mac is locked.
 - **One way out, and it is yours.** Settings › Sources › *Export backup…* asks for Touch ID and writes every source key into one file encrypted with AES-256-GCM under a random recovery key shown once. Whoever holds both the file and that recovery key has every key, so keep them apart. The app has no CLI command or MCP tool for export or restore.
 - **Touch ID on every read of a GitHub App key** (`biometryCurrentSet`). Enrolling a new fingerprint invalidates the item, so a fingerprint added later cannot open it.
+- **One opt-in exception, for a Mac without biometry.** With Settings › Sources › *Allow password approval* on (off by default), a source added there (GitHub App, Infisical, Kubernetes, AWS/R2, KV) is protected by your macOS account password instead (`userPresence`). This is weaker than Touch ID: whoever knows the password can approve. A password never opens a secret stored behind Touch ID, and backups leave these sources out.
 
 ## Agents get tokens, never keys
 

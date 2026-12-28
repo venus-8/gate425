@@ -78,7 +78,7 @@ struct RecentRequestDetailTests {
         _ = try await h.broker.githubToken(
             ValidatedGitHubTokenArguments(
                 owner: "acme", repo: nil, repos: nil,
-                permissions: ["contents": .write], ttlHours: nil
+                permissions: ["workflows": .write], ttlHours: nil
             ),
             reason: "owner-wide",
             peer: BrokerTests.claudePeer

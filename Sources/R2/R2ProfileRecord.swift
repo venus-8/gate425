@@ -2,7 +2,7 @@ import Foundation
 
 /// Display data for one imported R2 profile in UserDefaults. Never holds the secret or
 /// session token — alias, uid and access key id for the UI. The keychain account must be exactly `r2-profile.<uuid lowercase>`.
-struct R2ProfileRecord: Codable, Equatable, Sendable, Identifiable {
+struct R2ProfileRecord: Codable, Equatable, Sendable, Identifiable, ProtectedRecord {
     let id: UUID
     var alias: String
     var keychainAccount: String
@@ -11,6 +11,7 @@ struct R2ProfileRecord: Codable, Equatable, Sendable, Identifiable {
     /// read. Not secret. `nil` for a profile imported by an older version until its next replace, edit or
     /// Check.
     var accessKeyId: String?
+    var atRestMode: VaultAtRestMode
 
     static let keychainAccountPrefix = "r2-profile."
 
@@ -38,17 +39,19 @@ struct R2ProfileRecord: Codable, Equatable, Sendable, Identifiable {
         alias: String,
         keychainAccount: String,
         importedAt: Date,
-        accessKeyId: String? = nil
+        accessKeyId: String? = nil,
+        atRestMode: VaultAtRestMode = .biometric
     ) {
         self.id = id
         self.alias = alias
         self.keychainAccount = keychainAccount
         self.importedAt = importedAt
         self.accessKeyId = accessKeyId
+        self.atRestMode = atRestMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, alias, keychainAccount, importedAt, accessKeyId
+        case id, alias, keychainAccount, importedAt, accessKeyId, atRestMode
     }
 
     /// Refuses a mismatched `keychainAccount` or an alias that no longer validates so the store
@@ -59,6 +62,7 @@ struct R2ProfileRecord: Codable, Equatable, Sendable, Identifiable {
         keychainAccount = try container.decode(String.self, forKey: .keychainAccount)
         importedAt = try container.decode(Date.self, forKey: .importedAt)
         accessKeyId = try container.decodeIfPresent(String.self, forKey: .accessKeyId)
+        atRestMode = try container.decodeIfPresent(VaultAtRestMode.self, forKey: .atRestMode) ?? .biometric
         guard Self.isValidKeychainAccount(keychainAccount, for: id) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .keychainAccount,

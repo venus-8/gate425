@@ -69,6 +69,8 @@ enum Theme {
 
         /// Compact outline button fill in Settings rows (Add / Check / Replace).
         static let settingsActionFill = color(light: 0xFFFFFF, dark: 0x282A2C)
+        static let disabledPrimary = surfaceContainerHighest
+        static let onDisabledPrimary = onSurfaceVariant
         /// Policy notice / sealed-key tip fill in Settings (surface-container-low).
         static let settingsNoticeFill = color(light: 0xF3F4F5, dark: 0x191C1D)
 
@@ -89,6 +91,7 @@ enum Theme {
     // MARK: - Opacity
 
     enum Opacity {
+        static let pressedPrimary: Double = 0.8
         /// Deny shortcut hint ("Esc · ↩") — frame `opacity-90`.
         static let broadDenyShortcutHint: Double = 0.9
         /// Invisible hit-target / keyboard-shortcut host (not a painted surface).
@@ -150,6 +153,7 @@ enum Theme {
         /// Authorization Request window (Stitch screen 7: one column of max-w-6xl ≈ 560 pt).
         static let approvalWindowMinWidth: CGFloat = 520
         static let approvalWindowIdealWidth: CGFloat = 560
+        static let approvalWindowMinHeight: CGFloat = 480
         static let approvalWindowDefaultHeight: CGFloat = 520
         static let statusDotSize: CGFloat = 8
         static let emptyGlyphCircle: CGFloat = 40
@@ -178,15 +182,26 @@ enum Theme {
         /// Prompt Touch ID button fingerprint glyph (16pt).
         static let approvalPromptGlyphPointSize: CGFloat = 16
 
-        /// Settings window minimum width (design system 600–640).
         static let settingsWindowMinWidth: CGFloat = 600
-        static let settingsWindowMinHeight: CGFloat = 420
+        static let settingsWindowIdealWidth: CGFloat = 620
+        static let settingsWindowMaxWidth: CGFloat = 640
+        static let settingsWindowMinHeight: CGFloat = 520
+        static let settingsWindowIdealHeight: CGFloat = 640
+        static let settingsWindowMaxHeight: CGFloat = 700
+        static let settingsSheetMinWidth: CGFloat = 480
+        static let settingsSheetWidth: CGFloat = 520
+        static let settingsSheetMaxWidth: CGFloat = 540
+        static let settingsSheetMaxHeight: CGFloat = 540
+        static let settingsLabelPopoverWidth: CGFloat = 264
+        static let settingsLabelOptionsMaxHeight: CGFloat = 136
+        static let settingsLabelDashLength: CGFloat = 3
         /// App icon on Settings › About (#531).
         static let aboutIconSide: CGFloat = 96
         /// Settings section header letter-spacing (`label-sm` 0.2).
         static let settingsSectionTracking: CGFloat = 0.2
         /// Settings tab / row action glyph sizes from Stitch screens 3–6.
         static let settingsActionGlyphPointSize: CGFloat = 16
+        static let settingsSourceTypeGlyphSide: CGFloat = 24
         /// GitHub App row avatar (Stitch screen 3, `w-8`).
         static let githubAppAvatarSide: CGFloat = 32
         /// Avatar preview on the GitHub App import sheet (Stitch screen 3, `w-9`).
@@ -196,11 +211,6 @@ enum Theme {
         static let settingsBadgeDotSize: CGFloat = 8
         /// Import sheet minimum width (screen 3 companion). Rename and the other import sheets.
         static let settingsImportSheetMinWidth: CGFloat = 360
-        /// Kubernetes add/replace sheet. Stitch screen 3c companion is `max-w-lg` (32rem).
-        static let kubernetesImportSheetWidth: CGFloat = 512
-        /// Tall enough for kubeconfig, detected identity, and the token section together.
-        /// A 420 cap showed only section 3.
-        static let kubernetesImportSheetHeight: CGFloat = 760
 
         /// Key glyph on a Sealed Keys row (Stitch 2c: 15–16pt).
         static let sealedKeyRowGlyphPointSize: CGFloat = 15
@@ -210,6 +220,10 @@ enum Theme {
         // MARK: (screen 7b)
         /// Reason-list bullet (`w-1.5 h-1.5` = 6 pt).
         static let broadReasonBulletSize: CGFloat = 6
+    }
+
+    enum Motion {
+        static let copyConfirmation: Duration = .milliseconds(1200)
     }
 
     // MARK: - Helpers

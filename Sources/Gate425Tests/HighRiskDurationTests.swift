@@ -130,6 +130,18 @@ import Testing
         #expect(reply.grantExpiresAt == h.clock.start.addingTimeInterval(TimeInterval(served)))
     }
 
+    /// Naming no repository is a normal login (#577), but not for a high-risk App.
+    @Test func aHighRiskOwnerWideRequestStaysElevated() async throws {
+        let (defaults, suite) = try Self.defaults("ownerwide")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Self.github(setting: 1_800, defaults)
+
+        _ = try await h.token(BrokerTests.claudePeer, app: "work").get()
+        let request = try #require(h.authorizer.requests.first)
+        #expect(request.broadReasons == [.highRiskSource, .allRepositories])
+        #expect(await h.broker.snapshot().recentRequests.first?.tier == .elevation)
+    }
+
     @Test func infisicalUsesItsOwnDurationAndIsNeverExtended() async throws {
         let (defaults, suite) = try Self.defaults("infisical")
         defer { defaults.removePersistentDomain(forName: suite) }

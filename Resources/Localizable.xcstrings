@@ -34,6 +34,9 @@
     "%@ Kubernetes" : {
 
     },
+    "%@ Label could not be saved. %@" : {
+
+    },
     "%@ Macs are paired, the maximum." : {
 
     },
@@ -49,7 +52,19 @@
     "%@ s limit" : {
 
     },
+    "%@ s max grant lifetime" : {
+
+    },
+    "%@ selected" : {
+
+    },
+    "%@ sources" : {
+
+    },
     "%@ Sources" : {
+
+    },
+    "%@ sources were deselected after changing risk." : {
 
     },
     "%@ tools" : {
@@ -82,25 +97,31 @@
     "1 key (%@)" : {
 
     },
+    "1 source" : {
+
+    },
     "1 Source" : {
 
     },
-    "1. Kubeconfig" : {
-
-    },
-    "1. Source Type" : {
-
-    },
-    "2. Detected Cluster & Identity" : {
-
-    },
-    "3. Token for Agent" : {
+    "1 source was deselected after changing risk." : {
 
     },
     "a keychain item is already here, listed again if it matches" : {
 
     },
+    "A label can have at most %@ sources." : {
+
+    },
+    "A label with that name already exists." : {
+
+    },
+    "A label with this name has a different risk level." : {
+
+    },
     "A recovery key has %@ characters, this has %@." : {
+
+    },
+    "A request without a lifetime gets %@ s. AWS credentials default to %@ s (%@…%@). A live grant keeps the seconds shown at approval." : {
 
     },
     "a short-lived ServiceAccount token" : {
@@ -112,43 +133,13 @@
     "About" : {
 
     },
-    "Access key id" : {
-
-    },
-    "Add" : {
-
-    },
-    "Add a GitHub App" : {
-
-    },
-    "Add a Kubernetes cluster from a kubeconfig" : {
+    "Access Key ID" : {
 
     },
     "Add a source in Settings to start approving agent requests." : {
 
     },
-    "Add an Infisical machine identity" : {
-
-    },
-    "Add AWS Profile" : {
-
-    },
-    "Add cluster…" : {
-
-    },
-    "Add GitHub App Key" : {
-
-    },
-    "Add identity…" : {
-
-    },
-    "Add Infisical Identity" : {
-
-    },
-    "Add Kubernetes Cluster" : {
-
-    },
-    "Add KV Source" : {
+    "Add label…" : {
 
     },
     "Add Source" : {
@@ -166,7 +157,13 @@
     "Admin / Root" : {
 
     },
-    "Agents cannot raise Settings above the bundled signed policy ceiling (%@ s). Any MCP request asking for a longer TTL is clamped before biometry is prompted." : {
+    "Advanced" : {
+
+    },
+    "Agent requests are forwarded to this gate." : {
+
+    },
+    "Agents cannot exceed the bundled signed policy ceiling (%@ s). Longer MCP requests are clamped before biometry is prompted." : {
 
     },
     "Agents discover full MCP schemas automatically on connect." : {
@@ -182,6 +179,9 @@
 
     },
     "AI agents can ask Gate425 for a token as a file, so it does not land in the chat." : {
+
+    },
+    "AI client" : {
 
     },
     "AKIA…" : {
@@ -211,7 +211,19 @@
     "All repositories of %@" : {
 
     },
+    "Allow agents to request all sources sharing a label in one approval." : {
+
+    },
+    "Allow elevated access with password" : {
+
+    },
     "Allow elevated access with Touch ID" : {
+
+    },
+    "Allow new password sources and grants for them on this Mac. Anyone who knows your Mac password can approve. Backups exclude password sources." : {
+
+    },
+    "Allow password approval" : {
 
     },
     "Allowed lifetime (seconds)" : {
@@ -221,6 +233,9 @@
 
     },
     "Also approving" : {
+
+    },
+    "Also approving %@" : {
 
     },
     "an access token of this machine identity" : {
@@ -238,12 +253,6 @@
     "Answer within %@ s. Tries left: %@." : {
 
     },
-    "API Server" : {
-
-    },
-    "App" : {
-
-    },
     "App %@" : {
 
     },
@@ -259,10 +268,16 @@
     "App ID or alias already in use. Choose a unique alias or rename the conflicting App." : {
 
     },
+    "Approval: Mac password" : {
+
+    },
     "Approve or deny on %@." : {
 
     },
     "Approve with Touch ID." : {
+
+    },
+    "Approve with your Mac password." : {
 
     },
     "Approved by you" : {
@@ -281,6 +296,9 @@
     "Approved Via" : {
 
     },
+    "approved with the Mac password, never backed up" : {
+
+    },
     "Approving opens a %@ s login for %@" : {
 
     },
@@ -290,16 +308,10 @@
     "Approving opens a %@ s login for this identity" : {
 
     },
-    "Approving opens a %@ s login for this KV source" : {
-
-    },
     "Approving opens a %@ s login for this profile" : {
 
     },
     "Asks for" : {
-
-    },
-    "Assigned on import" : {
 
     },
     "Auth-provider plugins are not accepted. Import a client certificate or a token." : {
@@ -329,13 +341,22 @@
     "AWS seconds" : {
 
     },
-    "AWS temporary credentials default to %@ s (1…%@). A live grant keeps the seconds shown at approval." : {
+    "Backup" : {
+
+    },
+    "Backup files use AES-256-GCM. A random recovery key is shown once. Touch ID authorizes access before source keys are read." : {
 
     },
     "Blank keeps the current allowed secrets." : {
 
     },
     "Blank uses the identity’s Infisical access." : {
+
+    },
+    "Build" : {
+
+    },
+    "Build & Security" : {
 
     },
     "Cancel" : {
@@ -366,9 +387,6 @@
 
     },
     "Check KV secrets in gate425" : {
-
-    },
-    "Check Report · %@" : {
 
     },
     "Check the App's installation permissions on GitHub (metadata: read is enough for Check)." : {
@@ -416,13 +434,28 @@
     "Claude Code" : {
 
     },
+    "Clear label" : {
+
+    },
+    "Clear Label" : {
+
+    },
     "Clear search" : {
 
     },
     "Clear session token" : {
 
     },
+    "Click a name, UID, or key name to copy it. Use labels to group sources." : {
+
+    },
     "Click to copy" : {
+
+    },
+    "Click to copy checksum" : {
+
+    },
+    "Click to copy name" : {
 
     },
     "Client certificate data is incomplete." : {
@@ -453,7 +486,7 @@
     "Close" : {
 
     },
-    "Configured GitHub Apps" : {
+    "Compatible labels" : {
 
     },
     "Configured Sources (%@)" : {
@@ -504,6 +537,9 @@
     "Copy" : {
 
     },
+    "Copy all" : {
+
+    },
     "Could not keep access to that folder." : {
 
     },
@@ -519,10 +555,13 @@
     "Covers" : {
 
     },
+    "Create %@" : {
+
+    },
     "Create agents/gate-agent" : {
 
     },
-    "Creates namespace agents, ServiceAccount gate-agent, and ClusterRole gate-agent. In every namespace that role can get, list, watch, create, delete, patch, and update namespaces, pods, pods/log, services, configmaps, and secrets. It can create pods/exec. It can get, list, and watch events. Not cluster-admin." : {
+    "Create it with kubectl instead" : {
 
     },
     "Cursor" : {
@@ -534,7 +573,7 @@
     "default permissions" : {
 
     },
-    "delivery=file writes short-lived tokens into gate425-tokens inside this folder. Expired files are deleted." : {
+    "delivery=file writes short-lived tokens to gate425-tokens in this folder. Expired files are deleted." : {
 
     },
     "Denied" : {
@@ -576,6 +615,9 @@
     "Edit KV Source" : {
 
     },
+    "Edit Label" : {
+
+    },
     "Elevated access for %@" : {
 
     },
@@ -601,6 +643,9 @@
     "Encrypted PEM keys are not supported: export an unencrypted key." : {
 
     },
+    "Encrypted vault archive" : {
+
+    },
     "End" : {
 
     },
@@ -617,6 +662,12 @@
 
     },
     "Enter a JSON array with project_id, environment, secret_path, and secret_name." : {
+
+    },
+    "Enter a label name." : {
+
+    },
+    "Enter a whole number from %@ to %@." : {
 
     },
     "Enter an alias for this cluster." : {
@@ -653,10 +704,16 @@
     "Esc · ↩" : {
 
     },
-    "Every source key in one encrypted file, opened only with a recovery key shown at export." : {
+    "Exec plugins are not accepted. Import a client certificate or a token." : {
 
     },
-    "Exec plugins are not accepted. Import a client certificate or a token." : {
+    "Existing allowed secrets, if any, are kept unless replaced in Advanced." : {
+
+    },
+    "Existing labels" : {
+
+    },
+    "Existing sources are kept. Nothing already on this Mac is overwritten." : {
 
     },
     "expired" : {
@@ -674,7 +731,7 @@
     "Export Backup" : {
 
     },
-    "Export backup…" : {
+    "Export Backup…" : {
 
     },
     "Export every source key into an encrypted backup" : {
@@ -690,9 +747,6 @@
 
     },
     "Extra permission requested from" : {
-
-    },
-    "Fail" : {
 
     },
     "failed" : {
@@ -717,10 +771,7 @@
     "Filter grants by source, client, or scope…" : {
 
     },
-    "Found in GitHub → Developer settings → GitHub Apps → General (not inside the key file)." : {
-
-    },
-    "Fresh cluster: only %@ found. There is no agent ServiceAccount yet." : {
+    "Forwarded to %@" : {
 
     },
     "from %@" : {
@@ -756,9 +807,6 @@
     "Generic MCP stdio entry" : {
 
     },
-    "GET /app authenticated" : {
-
-    },
     "GitHub" : {
 
     },
@@ -780,6 +828,12 @@
     "GitHub HTTP %@: " : {
 
     },
+    "GitHub sources cannot be added to labels." : {
+
+    },
+    "Grant ID %@" : {
+
+    },
     "Grant ID %@ · Active (%@ left)" : {
 
     },
@@ -792,7 +846,16 @@
     "Grants" : {
 
     },
+    "Grants cluster-wide administrator rights to agents/gate-agent." : {
+
+    },
     "Grok" : {
+
+    },
+    "Groups cannot mix ordinary and high-risk sources." : {
+
+    },
+    "Hardware-sealed credential broker for local AI agents." : {
 
     },
     "Hide" : {
@@ -828,7 +891,7 @@
     "Host" : {
 
     },
-    "How long a temporary AWS credential stays valid after Touch ID" : {
+    "How long a temporary AWS credential stays valid after you approve" : {
 
     },
     "I understand this grants access to everything listed above" : {
@@ -837,7 +900,7 @@
     "Idle" : {
 
     },
-    "Import" : {
+    "Import and re-seal on this Mac" : {
 
     },
     "Import AWS profile into gate425" : {
@@ -867,9 +930,6 @@
     "imported %@" : {
 
     },
-    "Imported %@" : {
-
-    },
     "Imported %@." : {
 
     },
@@ -879,16 +939,13 @@
     "Importing…" : {
 
     },
-    "In Infisical, set this identity's Access Token TTL to 3600 seconds or less. gate425 revokes tokens when a grant ends, but a token issued before gate425 quits lives until its TTL." : {
-
-    },
-    "In relay mode this Mac forwards agent requests to a paired Mac that holds the vault." : {
-
-    },
     "In this backup (%@)" : {
 
     },
     "In this file (%@)" : {
+
+    },
+    "Includes Touch ID–protected sources and their keys, high-risk marks, and labels. Excludes password-approved sources and other app data." : {
 
     },
     "Infisical" : {
@@ -904,9 +961,6 @@
 
     },
     "Infisical host URL needs a host name." : {
-
-    },
-    "Infisical Identities" : {
 
     },
     "insecure-skip-tls-verify is not accepted." : {
@@ -945,13 +999,19 @@
     "Key" : {
 
     },
+    "Key Sealing" : {
+
+    },
     "key: %@" : {
 
     },
     "Keychain could not store or read the key." : {
 
     },
-    "Keys" : {
+    "Keys (%@)" : {
+
+    },
+    "Kubeconfig" : {
 
     },
     "kubeconfig loaded · %@ contexts · %@" : {
@@ -960,16 +1020,28 @@
     "Kubernetes" : {
 
     },
-    "Kubernetes Clusters" : {
-
-    },
     "KV" : {
 
     },
-    "Label" : {
+    "Label %@" : {
 
     },
-    "Label %@" : {
+    "Label name" : {
+
+    },
+    "Label removed for this risk level." : {
+
+    },
+    "Label…" : {
+
+    },
+    "Labels" : {
+
+    },
+    "Labels (%@)" : {
+
+    },
+    "Last exported: %@" : {
 
     },
     "Last request %@ ago" : {
@@ -999,9 +1071,6 @@
     "let %@ read environment secrets from %@ for %@ s" : {
 
     },
-    "List installations" : {
-
-    },
     "listed here without its key, the key will be restored" : {
 
     },
@@ -1015,6 +1084,9 @@
 
     },
     "LIVE GRANTS (%@)" : {
+
+    },
+    "Load" : {
 
     },
     "Load a kubeconfig to list namespaces and ServiceAccounts on the cluster." : {
@@ -1045,16 +1117,13 @@
     "Mac is paired." : {
 
     },
+    "macOS password" : {
+
+    },
     "macOS rejected this key." : {
 
     },
     "Made %@. Nothing already on this Mac is overwritten." : {
-
-    },
-    "Manage…" : {
-
-    },
-    "Master config only mints short-lived tokens for this ServiceAccount. Its RBAC is the agent's ceiling." : {
 
     },
     "Match" : {
@@ -1084,7 +1153,10 @@
     "Minimum seconds" : {
 
     },
-    "Mint + revoke metadata-only token" : {
+    "Mixed mode · No gate paired" : {
+
+    },
+    "Mixed mode · Relay → %@" : {
 
     },
     "Mode" : {
@@ -1108,13 +1180,16 @@
     "New field" : {
 
     },
-    "New groups allow up to 10 sources by default. Groups cannot mix ordinary and high-risk sources." : {
+    "New Label" : {
 
     },
-    "New label…" : {
+    "New Label…" : {
 
     },
     "Next page" : {
+
+    },
+    "No agent ServiceAccount found yet." : {
 
     },
     "No alias" : {
@@ -1132,19 +1207,16 @@
     "No AWS profiles in this filter." : {
 
     },
+    "No compatible labels." : {
+
+    },
     "No folder chosen" : {
 
     },
     "No GitHub Apps in this filter." : {
 
     },
-    "No GitHub Apps yet. Add one to import a key." : {
-
-    },
     "No Infisical identities in this filter." : {
-
-    },
-    "No Infisical identities yet. Add one to import a machine identity." : {
 
     },
     "No key imported" : {
@@ -1156,13 +1228,19 @@
     "no key stored on this Mac" : {
 
     },
+    "No keys requested" : {
+
+    },
+    "No kubeconfig" : {
+
+    },
     "No Kubernetes clusters in this filter." : {
 
     },
-    "No Kubernetes clusters yet. Add one to import a kubeconfig." : {
+    "No KV sources in this filter." : {
 
     },
-    "No KV sources in this filter." : {
+    "No labels yet. Create a label to group sources." : {
 
     },
     "No live grants" : {
@@ -1192,13 +1270,13 @@
     "No sources configured" : {
 
     },
+    "No sources match this risk level." : {
+
+    },
     "No sources match your search." : {
 
     },
     "No sources yet." : {
-
-    },
-    "No token values shown" : {
 
     },
     "Not a PNG, JPEG, GIF or WebP image under 256 KB." : {
@@ -1219,6 +1297,12 @@
     "Not offered: a source changed risk." : {
 
     },
+    "Not offered: the label configuration is invalid." : {
+
+    },
+    "Not offered: the label exceeds the %@-source limit." : {
+
+    },
     "Not paired" : {
 
     },
@@ -1237,10 +1321,16 @@
     "Nothing was exported: the key of %@ cannot be read. Remove or import that source again, then export." : {
 
     },
-    "On the other Mac open Gate425 → Settings → Gate → Pair with gate…" : {
+    "On the other Mac open Gate425 → Settings → %@ → %@" : {
 
     },
-    "On the other Mac, choose Pair with gate… and select this Mac." : {
+    "On the other Mac, choose %@ and select this Mac." : {
+
+    },
+    "Only high-risk sources can join a high-risk label." : {
+
+    },
+    "Only ordinary sources can join an ordinary label." : {
 
     },
     "Only RSA private keys are supported." : {
@@ -1274,12 +1364,6 @@
     "Open Settings…" : {
 
     },
-    "Option A: Create with this root kubeconfig" : {
-
-    },
-    "Option B:" : {
-
-    },
     "optional" : {
 
     },
@@ -1295,7 +1379,7 @@
     "Organization slug (optional)" : {
 
     },
-    "Own timer for high-risk sources, %@…%@ s, never longer than an ordinary grant" : {
+    "Own timer for high-risk sources (%@…%@ s), never longer than an ordinary grant." : {
 
     },
     "Owner" : {
@@ -1326,6 +1410,9 @@
     "Paired %@" : {
 
     },
+    "Paired Gate" : {
+
+    },
     "Paired with %@." : {
 
     },
@@ -1338,10 +1425,31 @@
     "Pairing with %@" : {
 
     },
-    "Parent keys stay in the keychain; a copy leaves only in an encrypted backup you make. An agent receives one only for the Touch ID grant." : {
+    "Password" : {
 
     },
-    "Pass" : {
+    "Password approval — click to prompt" : {
+
+    },
+    "Password approval is off: turn on Allow password approval in Sources." : {
+
+    },
+    "Password approval is off." : {
+
+    },
+    "Password approval was cancelled." : {
+
+    },
+    "Password authorization failed." : {
+
+    },
+    "Password prompt open — type it to approve" : {
+
+    },
+    "Password prompt open…" : {
+
+    },
+    "Password sources use Touch ID while it is available. Turning this off blocks new grants for them. Backups exclude password sources." : {
 
     },
     "Paste" : {
@@ -1359,9 +1467,6 @@
     "Permissions" : {
 
     },
-    "Policy ceiling %@ s; default request TTL %@ s clamped to this range." : {
-
-    },
     "Previous page" : {
 
     },
@@ -1371,7 +1476,16 @@
     "Process Chain" : {
 
     },
+    "Profile name" : {
+
+    },
+    "Prompt Password" : {
+
+    },
     "Prompt Touch ID" : {
+
+    },
+    "Public repository" : {
 
     },
     "Quit Gate425" : {
@@ -1423,6 +1537,9 @@
     "Remote Macs" : {
 
     },
+    "Remote-only requests go to this gate; local sources are handled on this Mac." : {
+
+    },
     "Remove" : {
 
     },
@@ -1432,7 +1549,13 @@
     "Remove field" : {
 
     },
+    "Remove Label?" : {
+
+    },
     "Removed %@." : {
+
+    },
+    "Removed %@. Label memberships could not be cleared. %@" : {
 
     },
     "Removed Mac" : {
@@ -1501,10 +1624,13 @@
     "Requests beyond this ask you again." : {
 
     },
+    "Requests naming local sources are handled here; remote-only requests go to the paired gate. Requests mixing local and remote sources are refused." : {
+
+    },
     "required" : {
 
     },
-    "Requires explicit approval" : {
+    "Resources" : {
 
     },
     "Restore" : {
@@ -1513,7 +1639,7 @@
     "Restore from Backup" : {
 
     },
-    "Restore from backup…" : {
+    "Restore from Backup…" : {
 
     },
     "Restore sources from a backup into gate425" : {
@@ -1537,10 +1663,10 @@
     "Review this source carefully before approving access." : {
 
     },
-    "Revoke test token" : {
+    "Risk changed; this label is not offered." : {
 
     },
-    "Risk" : {
+    "Risk level" : {
 
     },
     "RSA %@" : {
@@ -1564,7 +1690,7 @@
     "Save backup file…" : {
 
     },
-    "Save label" : {
+    "Save Label" : {
 
     },
     "Save the encrypted backup" : {
@@ -1582,6 +1708,9 @@
     "Saving…" : {
 
     },
+    "Scroll to review this request and its %@ keys." : {
+
+    },
     "Seal & Import" : {
 
     },
@@ -1597,7 +1726,10 @@
     "Sealing…" : {
 
     },
-    "Search by name, UID, host, or key…" : {
+    "Search by name, UID, label, host, or key…" : {
+
+    },
+    "Search configured sources" : {
 
     },
     "Searching for a gate…" : {
@@ -1606,10 +1738,16 @@
     "Secret access key" : {
 
     },
+    "Secret Access Key" : {
+
+    },
     "Secret key" : {
 
     },
     "Secret value" : {
+
+    },
+    "Secure Enclave with Touch ID" : {
 
     },
     "Served" : {
@@ -1638,13 +1776,10 @@
     "ServiceAccount (existing)" : {
 
     },
-    "Session token" : {
-
-    },
     "Session token (optional)" : {
 
     },
-    "Settings → Gate → Pair with gate…" : {
+    "Settings → %@ → %@" : {
 
     },
     "Settings…" : {
@@ -1659,13 +1794,10 @@
     "Show value" : {
 
     },
-    "Shown only here. Leave empty for “App %@”." : {
-
-    },
     "Shown only now; Gate425 does not keep it. Keep it apart from the backup file, for example in your password manager. Without it the backup cannot be opened; with both, anyone has every key." : {
 
     },
-    "Sign RS256 JWT with sealed key" : {
+    "Signed Policy Ceiling" : {
 
     },
     "Signed policy ceiling enforced" : {
@@ -1692,10 +1824,28 @@
     "skipped, the keychain holds a different item for it, left as it is" : {
 
     },
+    "Source Group Grants" : {
+
+    },
+    "Source group grants are off. Agents ask for each source separately." : {
+
+    },
     "Source labels" : {
 
     },
+    "Source type" : {
+
+    },
     "Sources" : {
+
+    },
+    "Sources (%@)" : {
+
+    },
+    "Sources must have the same risk level as their labels." : {
+
+    },
+    "Sources stay in Gate425 when the label is removed." : {
 
     },
     "Target cluster" : {
@@ -1866,9 +2016,6 @@
     "The imported credential is forbidden to mint tokens for that ServiceAccount." : {
 
     },
-    "The imported kubeconfig leaves this Mac only in an encrypted backup you make. Agents receive a short-lived ServiceAccount token under a Touch ID grant." : {
-
-    },
     "The key could not sign." : {
 
     },
@@ -1887,6 +2034,9 @@
     "The KV secrets could not be read or written." : {
 
     },
+    "The label configuration could not be saved." : {
+
+    },
     "The largest label has %@ sources, so the limit cannot go lower." : {
 
     },
@@ -1899,6 +2049,9 @@
     "The pairing window expired. Choose Pair Mac… to start again." : {
 
     },
+    "The password prompt was refused or unavailable." : {
+
+    },
     "The profile name is empty." : {
 
     },
@@ -1908,16 +2061,13 @@
     "The secret access key is empty." : {
 
     },
-    "The source code is open." : {
+    "The ServiceAccount's RBAC limits agent access." : {
 
     },
     "the stored key is damaged" : {
 
     },
     "The test token was minted; revoke it on GitHub if it is still listed." : {
-
-    },
-    "There is no agent ServiceAccount yet outside system namespaces." : {
 
     },
     "There is nothing to back up." : {
@@ -1959,16 +2109,34 @@
     "this KV source" : {
 
     },
+    "This label changed. Reopen it and try again." : {
+
+    },
+    "This label no longer exists." : {
+
+    },
     "This Mac" : {
 
     },
+    "This Mac forwards agent requests to the paired gate Mac." : {
+
+    },
     "This Mac has no Touch ID available." : {
+
+    },
+    "This Mac has no Touch ID: your Mac password will approve every use of this key. Gate425 never displays PEM material, and backups leave this key out." : {
+
+    },
+    "This Mac has no Touch ID: your Mac password will approve every use of this source. Anyone who knows the password can approve. Backups leave it out." : {
 
     },
     "This Mac has no Touch ID." : {
 
     },
     "This Mac holds keys" : {
+
+    },
+    "This Mac holds sources and handles requests from agents and paired Macs." : {
 
     },
     "This Mac is a relay client and holds no keys. Export and restore on the gate Mac." : {
@@ -1997,9 +2165,6 @@
 
     },
     "to" : {
-
-    },
-    "today, %@" : {
 
     },
     "Token files" : {
@@ -2039,13 +2204,10 @@
     "Touch ID paused — click to prompt" : {
 
     },
-    "Touch ID seals these secrets on this Mac. Agents get them only through gate425 kv-env under a Touch ID grant." : {
+    "Touch ID seals in hardware on import" : {
 
     },
-    "Touch ID seals this access key on this Mac. Agents get a temporary credential only through gate425 under a Touch ID grant." : {
-
-    },
-    "Touch ID seals this identity in the keychain. Reveal the saved client secret later with a separate Touch ID confirmation." : {
+    "Touch ID seals in hardware on save" : {
 
     },
     "Touch ID was cancelled." : {
@@ -2063,9 +2225,6 @@
     "Touch ID will seal this key in hardware. Gate425 never displays PEM material; it leaves this Mac only in an encrypted backup you make." : {
 
     },
-    "Touch ID will seal this kubeconfig in hardware. Gate425 never displays raw credentials; they leave this Mac only in an encrypted backup you make." : {
-
-    },
     "Touch ID: Available" : {
 
     },
@@ -2081,6 +2240,12 @@
     "Try again" : {
 
     },
+    "Turn on Allow password approval in Settings → Sources." : {
+
+    },
+    "Type label name…" : {
+
+    },
     "Typo in the recovery key: it never contains \"%@\" (only A–Z and 2–7)." : {
 
     },
@@ -2090,10 +2255,16 @@
     "UID" : {
 
     },
+    "UID: %@" : {
+
+    },
     "UID: %@ · %@" : {
 
     },
     "Unattributed" : {
+
+    },
+    "Unavailable source: %@" : {
 
     },
     "unknown" : {
@@ -2113,12 +2284,6 @@
 
     },
     "Unknown until Check or Edit reads the sealed key" : {
-
-    },
-    "Unlock sealed key" : {
-
-    },
-    "Unpair" : {
 
     },
     "Unreachable" : {
@@ -2145,6 +2310,9 @@
     "Use gate on another Mac" : {
 
     },
+    "Use gate on another Mac, plus sources on this Mac" : {
+
+    },
     "Username and password auth is not accepted." : {
 
     },
@@ -2163,9 +2331,6 @@
     "Verified: %@/%@ exists and accepts TokenRequest." : {
 
     },
-    "Version %@ (build %@)" : {
-
-    },
     "via %@" : {
 
     },
@@ -2179,6 +2344,15 @@
 
     },
     "Waiting for Touch ID…" : {
+
+    },
+    "Waiting for your Mac password to read the sealed credential…" : {
+
+    },
+    "Waiting for your Mac password to read the sealed values…" : {
+
+    },
+    "Waiting for your Mac password…" : {
 
     },
     "Waiting on %@ (%@)" : {
@@ -2209,6 +2383,9 @@
 
     },
     "You can do this later in Settings › MCP." : {
+
+    },
+    "Your Mac password will confirm the new name. Live grants keep running." : {
 
     }
   },

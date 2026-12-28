@@ -12,9 +12,13 @@ struct VersionClipboardTests {
         let generalChanges = NSPasteboard.general.changeCount
 
         let payload = "Gate425 v0.1.0 (87)"
-        VersionClipboard.copy(payload, to: board)
+        #expect(VersionClipboard.copy(payload, to: board))
 
         #expect(board.string(forType: .string) == payload)
+        #expect(NSPasteboard.general.changeCount == generalChanges)
+
+        #expect(VersionClipboard.copy("kv_d2809c", to: board))
+        #expect(board.string(forType: .string) == "kv_d2809c")
         #expect(NSPasteboard.general.changeCount == generalChanges)
     }
 }

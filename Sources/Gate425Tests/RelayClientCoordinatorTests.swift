@@ -783,11 +783,16 @@ struct RelayClientCoordinatorTests {
     @Test func settingsTabsHideRemoteMacsInRelayMode() {
         let gateTabs = SettingsTab.visibleTabs(mode: .gate)
         let relayTabs = SettingsTab.visibleTabs(mode: .relay)
-        #expect(gateTabs == [.sources, .grants, .gate, .mcp, .about])
+        #expect(gateTabs == [.sources, .labels, .grants, .gate, .mcp, .backup, .about])
         #expect(relayTabs == gateTabs)
+        #expect(SettingsTab.visibleTabs(mode: .mixed) == gateTabs)
+        #expect(gateTabs.map { SettingsTab.resolvedRawValue($0.rawValue) } == gateTabs.map(\.rawValue))
         #expect(SettingsTab.resolvedRawValue("remoteMacs") == SettingsTab.gate.rawValue)
         #expect(SettingsTab.resolvedRawValue("r2") == SettingsTab.sources.rawValue)
         #expect(SettingsTab.resolvedRawValue("githubApp") == SettingsTab.sources.rawValue)
+        #expect(SettingsTab.resolvedRawValue("kubernetes") == SettingsTab.sources.rawValue)
+        #expect(SettingsTab.resolvedRawValue("infisical") == SettingsTab.sources.rawValue)
+        #expect(SettingsTab.resolvedRawValue("unknown") == SettingsTab.sources.rawValue)
     }
 
     // MARK: - Forwarded-call log
@@ -1260,10 +1265,10 @@ struct RelayApprovalBudgetTests {
         let start = ContinuousClock.now
         let budget = RelayApprovalBudget { start.advanced(by: .seconds(clock.now().timeIntervalSince(clock.start))) }
         clock.advance(seconds: 590)
-        let first = Task { await h.code(BrokerTests.claudePeer, permissions: ["contents": "write"]) }
+        let first = Task { await h.code(BrokerTests.claudePeer, permissions: ["workflows": "write"]) }
         try await eventually { h.authorizer.callCount == 1 }
         let code = await RelayApprovalBudget.$current.withValue(budget) {
-            await h.code(BrokerTests.claudePeer, permissions: ["contents": "write", "workflows": "write"])
+            await h.code(BrokerTests.claudePeer, permissions: ["workflows": "write", "administration": "write"])
         }
         #expect(code == .timeout)
         #expect(h.authorizer.callCount == 1)

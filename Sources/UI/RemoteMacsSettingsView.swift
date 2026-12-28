@@ -62,7 +62,7 @@ struct RemoteMacsSettingsContent: View {
                 }
             }
 
-            Text("On the other Mac open Gate425 → Settings → Gate → Pair with gate…")
+            Text("On the other Mac open Gate425 → Settings → \(SettingsTab.gate.title) → \(RelayModeSettingsSection.pairActionTitle)")
                 .font(Theme.Typography.bodyMD)
                 .foregroundStyle(Theme.Colors.onSurfaceVariant)
 
@@ -288,7 +288,7 @@ private struct MacPairingWindowCard: View {
                     Text("Waiting for the other Mac…")
                         .font(Theme.Typography.bodyMD)
                         .foregroundStyle(Theme.Colors.onSurface)
-                    Text("On the other Mac, choose Pair with gate… and select this Mac.")
+                    Text("On the other Mac, choose \(RelayModeSettingsSection.pairActionTitle) and select this Mac.")
                         .font(Theme.Typography.bodySM)
                         .foregroundStyle(Theme.Colors.onSurfaceVariant)
                     let seconds = max(0, Int(window.deadline.timeIntervalSince(now).rounded(.up)))

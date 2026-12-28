@@ -27,8 +27,6 @@ struct HighRiskRenderTests {
     }
 
     @Test func rendersTheSettingsPiecesAndTheCaution() throws {
-        try render(HighRiskSourceField(isOn: .constant(true)).frame(width: 440), name: "field-on")
-        try render(HighRiskSourceField(isOn: .constant(false)).frame(width: 440), name: "field-off")
         try render(HighRiskSourceBadge(), name: "badge")
         try render(HighRiskCautionBanner(sourceName: "cloudflare-demo").frame(width: 440), name: "caution")
         try render(HighRiskCautionBanner(sourceName: nil).frame(width: 440), name: "caution-unnamed")

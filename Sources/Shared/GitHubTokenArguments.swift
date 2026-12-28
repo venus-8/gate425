@@ -11,6 +11,8 @@ struct GitHubTokenInvocation: Equatable, Sendable {
     var ttlSeconds: Int? = nil
     /// Optional App selector for MCP: GitHub App id or catalog alias. CLI leaves this nil.
     var app: String?
+    /// MCP-only minimum remaining token lifetime; does not change the grant lifetime.
+    var minRemainingMinutes: Int? = nil
     var reason: String
 }
 
@@ -45,6 +47,25 @@ enum GitHubTokenArguments {
     /// Upper bound for the MCP/wire `repos` array (broker validates the same ceiling).
     static let maxRepos = 10
     static let maxTTLSeconds = 24 * 365 * 3_600
+    static let minRemainingMinutesRange = 1...59
+
+    static func parseMinRemainingMinutes(_ value: AgentJSON?) throws(AgentCallError) -> Int? {
+        switch value {
+        case nil, .null?:
+            return nil
+        default:
+            break
+        }
+        guard case .number(let raw)? = value,
+              let minutes = Int(exactly: raw), minRemainingMinutesRange.contains(minutes)
+        else {
+            throw AgentCallError(AgentWireError(
+                code: .badRequest,
+                message: "min_remaining_minutes must be an integer from 1 to 59."
+            ))
+        }
+        return minutes
+    }
 
     /// `gate425 github-token (--repo owner/repo | --owner owner) [--permission k=v]… [--ttl-seconds N] --reason text`
     ///
@@ -163,6 +184,9 @@ enum GitHubTokenArguments {
         if let app = invocation.app {
             args["app"] = .string(app)
         }
+        if let minRemainingMinutes = invocation.minRemainingMinutes {
+            args["min_remaining_minutes"] = .number(Double(minRemainingMinutes))
+        }
         return AgentRequest(op: AgentOp.githubToken, args: args, reason: invocation.reason)
     }
 
@@ -205,6 +229,7 @@ enum GitHubTokenArguments {
         }
         let ttlSeconds = seconds ?? hours.map { $0 * 3_600 }
         let app = try optionalString(arguments, "app")
+        let minRemainingMinutes = try parseMinRemainingMinutes(arguments["min_remaining_minutes"])
         return makeRequest(
             GitHubTokenInvocation(
                 owner: owner,
@@ -213,6 +238,7 @@ enum GitHubTokenArguments {
                 permissions: permissions,
                 ttlSeconds: ttlSeconds,
                 app: app,
+                minRemainingMinutes: minRemainingMinutes,
                 reason: reason
             )
         )
